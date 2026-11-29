@@ -11,6 +11,7 @@ import { gstBreakdown } from '../services/gst.js';
 import { financialYear, validateInvoiceFormat } from '../services/invoiceNumber.js';
 import { deriveFromGstin, getCompany, getGstRules } from '../services/company.js';
 import { getPricing } from '../services/settings.js';
+import { COMMISSIONING_CONFIG_KEY, CommissioningConfigSchema, getCommissioningConfig } from '../services/commissioning.js';
 import { DEFAULTS, getSettings, saveSettings } from '../services/settingsStore.js';
 
 const ADMIN = requireRole('ADMIN');
@@ -73,13 +74,14 @@ export const settingsRouter = Router();
 settingsRouter.use(ADMIN); // the whole Settings area is Admin-only
 
 settingsRouter.get('/', validate({ query: none }), async (_req, res) => {
-  const [pricing, other, history, templates, company, gstRules] = await Promise.all([
+  const [pricing, other, history, templates, company, gstRules, commissioning] = await Promise.all([
     getPricing(),
     getSettings(Object.keys(DEFAULTS)),
     prisma.settingsHistory.findMany({ orderBy: { changedAt: 'desc' }, take: 50, include: { changedBy: { select: { name: true } } } }),
     loadTemplates(),
     getCompany(),
     getGstRules(),
+    getCommissioningConfig(),
   ]);
   const format = String(other.invoice_number_format);
   res.json({
@@ -108,6 +110,7 @@ settingsRouter.get('/', validate({ query: none }), async (_req, res) => {
     readSource: { value: other.read_source, available: false, note: 'Available after Firebase backup is set up (Step 6)' },
     company: { ...company, complete: !!deriveFromGstin(company.gstin) && !!company.legalName },
     gstRules,
+    commissioning,
     history: history.map((h) => ({ id: h.id, key: h.key, oldValue: h.oldValue, newValue: h.newValue, changedAt: h.changedAt, changedBy: h.changedBy?.name ?? null })),
   });
 });
@@ -189,6 +192,13 @@ settingsRouter.put('/email', validate({ body: EmailBody, query: none }), async (
       'email',
     ),
   );
+  res.json({ changed });
+});
+
+/** Mobile commissioning app config (served at GET /api/v1/mobile/commissioning/config). */
+settingsRouter.put('/commissioning-config', validate({ body: CommissioningConfigSchema, query: none }), async (req, res) => {
+  const b = req.body as z.infer<typeof CommissioningConfigSchema>;
+  const changed = await prisma.$transaction((tx) => saveSettings(tx, { [COMMISSIONING_CONFIG_KEY]: b }, req.user!, req.ip, 'commissioning_config'));
   res.json({ changed });
 });
 

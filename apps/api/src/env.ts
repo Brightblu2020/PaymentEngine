@@ -38,11 +38,18 @@ const EnvSchema = z.object({
   ZOHO_REFRESH_TOKEN: z.string().optional().default(''),
   ZOHO_ORG_ID: z.string().optional().default(''),
   ZOHO_DC: z.string().default('in'),
+
+  // Commissioning mobile app (Jolt Install Partner). Sent by the app in the X-App-Key header.
+  // Required (>= 32 characters) in production. Firebase App Check is added in step 7.
+  MOBILE_APP_KEY: z.string().optional().default(''),
 });
 
 const parsed = EnvSchema.superRefine((v, ctx) => {
   if (v.ZOHO_MODE === 'live') {
     ctx.addIssue({ code: 'custom', path: ['ZOHO_MODE'], message: 'ZOHO_MODE=live is not built yet (Step 4 is parked). Use mock.' });
+  }
+  if (v.NODE_ENV === 'production' && v.MOBILE_APP_KEY.length < 32) {
+    ctx.addIssue({ code: 'custom', path: ['MOBILE_APP_KEY'], message: 'MOBILE_APP_KEY is required in production and must be at least 32 characters' });
   }
   if (v.RAZORPAY_MODE !== 'mock') {
     for (const k of ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET'] as const) {

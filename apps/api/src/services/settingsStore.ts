@@ -4,6 +4,20 @@ import { prisma } from '../lib/db.js';
 type Db = PrismaClient | Prisma.TransactionClient;
 
 export const DEFAULT_INVOICE_FORMAT = '{BRAND}/{CLIENT}/{FY}/{SEQ:4}';
+/** Mobile commissioning app config. Same values as the migration seed; SKUs are placeholders. */
+export const DEFAULT_COMMISSIONING_CONFIG = {
+  minAppVersion: '1.0.0',
+  voltageRange: { min: 207, max: 253 },
+  neLimitV: 2.0,
+  skus: [
+    { code: 'JH7-HONDA-SP', label: 'Jolt Home 7 kW, Honda, single phase', models: ['JOLTHOME7'] },
+    { code: 'JH7-HONDA-SP-W', label: 'Jolt Home 7 kW, Honda, single phase, Wi-Fi', models: ['JOLTHOME7'] },
+    { code: 'JH11-HONDA-TP', label: 'Jolt Home 11 kW, Honda, three phase', models: ['JOLTHOME11'] },
+    { code: 'JH22-HONDA-TP', label: 'Jolt Home 22 kW, Honda, three phase', models: ['JOLTHOME22'] },
+  ],
+  photoRules: { maxBytes: 2097152 },
+};
+
 export const DEFAULTS: Record<string, Prisma.InputJsonValue> = {
   invoice_number_format: DEFAULT_INVOICE_FORMAT,
   invoice_brand: 'BB',
@@ -12,6 +26,7 @@ export const DEFAULTS: Record<string, Prisma.InputJsonValue> = {
   email_support_contact: 'support@brightblu.com',
   email_templates: {},
   read_source: 'POSTGRES',
+  commissioning_config: DEFAULT_COMMISSIONING_CONFIG,
 };
 
 export async function getSettings(keys: string[], db: Db = prisma): Promise<Record<string, Prisma.JsonValue>> {

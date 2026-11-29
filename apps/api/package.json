@@ -13,6 +13,7 @@
     "db:migrate": "dotenv -e ../../.env -- node scripts/with-owner-db.mjs prisma migrate dev",
     "db:deploy": "dotenv -e ../../.env -- node scripts/with-owner-db.mjs prisma migrate deploy",
     "db:seed": "dotenv -e ../../.env -- node scripts/with-owner-db.mjs tsx prisma/seed.ts",
+    "db:seed:commissioning": "dotenv -e ../../.env -- node scripts/with-owner-db.mjs tsx prisma/seed-commissioning.ts",
     "postinstall": "prisma generate",
     "db:app-role": "dotenv -e ../../.env -- node scripts/with-owner-db.mjs node scripts/set-app-role-password.mjs"
   },

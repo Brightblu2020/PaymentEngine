@@ -22,6 +22,7 @@ export default defineConfig({
       NOREPLY_FROM: 'BrightBlu Payments <no-reply@brightblu.test>',
       JOBS_ENABLED: 'false',
       STORAGE_ROOT: './.test-storage',
+      MOBILE_APP_KEY: 'test-mobile-app-key-0123456789abcdef0123',
     },
   },
 });

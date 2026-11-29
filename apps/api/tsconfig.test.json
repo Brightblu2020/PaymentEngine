@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "noEmit": true, "rootDir": "." },
-  "include": ["src", "test", "prisma/seed.ts"]
+  "include": ["src", "test", "prisma/seed.ts", "prisma/seed-commissioning.ts"]
 }
