@@ -1,0 +1,66 @@
+import { z } from 'zod';
+
+const EnvSchema = z.object({
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  PORT: z.coerce.number().int().positive().default(4000),
+  DATABASE_URL: z.string().min(1),
+  JWT_SECRET: z.string().min(16, 'JWT_SECRET must be at least 16 characters'),
+  AUTH_MODE: z.enum(['test']).default('test'),
+  CORS_ORIGIN: z.string().min(1),
+
+  // Razorpay. "mock" never calls Razorpay; "test"/"live" need the three keys below.
+  RAZORPAY_MODE: z.enum(['mock', 'test', 'live']).default('mock'),
+  RAZORPAY_KEY_ID: z.string().optional().default(''),
+  RAZORPAY_KEY_SECRET: z.string().optional().default(''),
+  RAZORPAY_WEBHOOK_SECRET: z.string().optional().default(''),
+
+  // Files (QR images, invoice PDFs). /var/lib/brightblu-payments on the server.
+  STORAGE_ROOT: z.string().min(1).default('./storage'),
+
+  // Email. "json" builds messages without sending (tests).
+  EMAIL_TRANSPORT: z.enum(['smtp', 'json']).default('smtp'),
+  NOREPLY_FROM: z.string().min(3).default('BrightBlu Payments <no-reply@brightblu.com>'),
+  SMTP_HOST: z.string().default('localhost'),
+  SMTP_PORT: z.coerce.number().int().positive().default(1025),
+  SMTP_SECURE: z.enum(['true', 'false']).default('false'),
+  SMTP_USER: z.string().optional().default(''),
+  SMTP_PASS: z.string().optional().default(''),
+
+
+  // Background job runner inside the API process.
+  JOBS_ENABLED: z.enum(['true', 'false']).default('true'),
+  RECON_CRON: z.string().default('0 2 * * *'),
+
+  // Zoho Books (Step 4, parked). "mock" keeps invoices local.
+  ZOHO_MODE: z.enum(['mock', 'live']).default('mock'),
+  ZOHO_CLIENT_ID: z.string().optional().default(''),
+  ZOHO_CLIENT_SECRET: z.string().optional().default(''),
+  ZOHO_REFRESH_TOKEN: z.string().optional().default(''),
+  ZOHO_ORG_ID: z.string().optional().default(''),
+  ZOHO_DC: z.string().default('in'),
+});
+
+const parsed = EnvSchema.superRefine((v, ctx) => {
+  if (v.ZOHO_MODE === 'live') {
+    ctx.addIssue({ code: 'custom', path: ['ZOHO_MODE'], message: 'ZOHO_MODE=live is not built yet (Step 4 is parked). Use mock.' });
+  }
+  if (v.RAZORPAY_MODE !== 'mock') {
+    for (const k of ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET'] as const) {
+      if (!v[k]) ctx.addIssue({ code: 'custom', path: [k], message: `${k} is required when RAZORPAY_MODE=${v.RAZORPAY_MODE}` });
+    }
+  }
+}).safeParse(process.env);
+if (!parsed.success) {
+  console.error('Invalid environment variables:', parsed.error.flatten().fieldErrors);
+  throw new Error('Invalid environment variables. See .env.example.');
+}
+
+export const env = {
+  ...parsed.data,
+  corsOrigins: parsed.data.CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean),
+  isProd: parsed.data.NODE_ENV === 'production',
+  /** Mock mode signs and checks webhooks with a fixed dev secret when none is set. */
+  webhookSecret: parsed.data.RAZORPAY_WEBHOOK_SECRET || (parsed.data.RAZORPAY_MODE === 'mock' ? 'mock_webhook_secret' : ''),
+  /** Dev-only tools (webhook simulator) are on only in mock mode outside production. */
+  devToolsEnabled: parsed.data.NODE_ENV !== 'production' && parsed.data.RAZORPAY_MODE === 'mock',
+};

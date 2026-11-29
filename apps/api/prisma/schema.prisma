@@ -1,0 +1,567 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  MANAGER
+  OPERATIONS
+  ACCOUNTANT
+}
+
+enum BookingSource {
+  MANUAL
+  API
+}
+
+enum StageType {
+  SURVEY
+  INSTALLATION_KIT
+}
+
+/// SURVEY stage: PAUSE (awaiting payment) -> INITIATE_SURVEY (paid).
+/// INSTALLATION_KIT stage: LOCKED -> KIT_PAYMENT_PENDING (unlocked) -> INITIATE_INSTALLATION (paid).
+enum StageStatus {
+  PAUSE
+  INITIATE_SURVEY
+  LOCKED
+  KIT_PAYMENT_PENDING
+  INITIATE_INSTALLATION
+}
+
+enum GstMode {
+  INCLUSIVE
+  EXCLUSIVE
+}
+
+enum PaymentChannel {
+  RAZORPAY_LINK
+  RAZORPAY_QR
+}
+
+enum PaymentRequestStatus {
+  CREATED
+  SENT
+  PAID
+  CANCELLED
+}
+
+enum PaymentStatus {
+  FAILED
+  CAPTURED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum InvoiceStatus {
+  PENDING
+  CREATED
+  FAILED
+}
+
+enum RefundStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+enum JobStatus {
+  QUEUED
+  RUNNING
+  DONE
+  FAILED
+}
+
+enum ReconRunType {
+  AUTO
+  MANUAL
+}
+
+enum ReconItemStatus {
+  OPEN
+  RESOLVED
+}
+
+enum FollowUpType {
+  CALL
+  WHATSAPP
+  EMAIL
+  VISIT
+  RESEND
+}
+
+enum EmailStatus {
+  SENT
+  FAILED
+}
+
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  email        String    @unique
+  name         String
+  role         Role
+  passwordHash String?   @map("password_hash")
+  active       Boolean   @default(true)
+  lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  bookingsCreated   Booking[]
+  requestsCreated   PaymentRequest[] @relation("RequestCreatedBy")
+  requestsCancelled PaymentRequest[] @relation("RequestCancelledBy")
+  settingsUpdated   Setting[]
+  refundsRequested  Refund[]         @relation("RefundRequestedBy")
+  refundsDecided    Refund[]         @relation("RefundDecidedBy")
+  reconRuns         ReconciliationRun[]
+  reconResolved     ReconciliationItem[]
+  settingsChanged   SettingsHistory[]
+  dealerImports     DealerImport[]
+  followUps         FollowUp[]
+
+  @@map("users")
+}
+
+model Dealer {
+  id             String   @id @default(uuid()) @db.Uuid
+  name           String
+  dealerCode     String   @unique @map("dealer_code")
+  emails         String[]
+  gstin          String?
+  billingAddress String?  @map("billing_address")
+  phone          String?
+  city           String?
+  state          String?
+  pincode        String?
+  active         Boolean  @default(true)
+  oemId          String   @default(dbgenerated("'00000000-0000-4000-8000-000000000001'::uuid")) @map("oem_id") @db.Uuid
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  oem       Oem        @relation(fields: [oemId], references: [id])
+  bookings  Booking[]
+  invoices  Invoice[]
+  followUps FollowUp[]
+
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "dealers_name_trgm")
+  @@index([dealerCode(ops: raw("gin_trgm_ops"))], type: Gin, map: "dealers_code_trgm")
+  @@map("dealers")
+}
+
+model Booking {
+  bookingId    String        @id @map("booking_id")
+  customerName String?       @map("customer_name")
+  phone        String?
+  email        String?
+  address      String?
+  city         String?
+  state        String?
+  pincode      String?
+  carModel     String?       @map("car_model")
+  remarks      String?
+  /// One email thread per booking (Survey + Kit + all follow-ups).
+  emailThreadRootMessageId String? @map("email_thread_root_message_id")
+  emailThreadSubject       String? @map("email_thread_subject")
+  emailThreadLastMessageId String? @map("email_thread_last_message_id")
+  /// Space-separated Message-IDs, root first, capped to the last ~10.
+  emailThreadReferences    String? @map("email_thread_references")
+  dealerId     String        @map("dealer_id") @db.Uuid
+  /// Prepared for multiple OEMs later; always Honda for now.
+  oemId        String        @default(dbgenerated("'00000000-0000-4000-8000-000000000001'::uuid")) @map("oem_id") @db.Uuid
+  source       BookingSource @default(MANUAL)
+  createdById  String?       @map("created_by") @db.Uuid
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  dealer    Dealer         @relation(fields: [dealerId], references: [id])
+  oem       Oem            @relation(fields: [oemId], references: [id])
+  createdBy User?          @relation(fields: [createdById], references: [id])
+  stages    BookingStage[]
+  followUps FollowUp[]
+
+  @@index([dealerId])
+  @@index([updatedAt])
+  @@index([createdAt])
+  // Global search (pg_trgm "contains" search)
+  @@index([bookingId(ops: raw("gin_trgm_ops"))], type: Gin, map: "bookings_booking_id_trgm")
+  @@index([customerName(ops: raw("gin_trgm_ops"))], type: Gin, map: "bookings_customer_name_trgm")
+  @@index([phone(ops: raw("gin_trgm_ops"))], type: Gin, map: "bookings_phone_trgm")
+  @@map("bookings")
+}
+
+model BookingStage {
+  id          String      @id @default(uuid()) @db.Uuid
+  bookingId   String      @map("booking_id")
+  stage       StageType
+  status      StageStatus
+  amountPaise BigInt      @map("amount_paise")
+  gstRate     Decimal     @default(18) @map("gst_rate") @db.Decimal(5, 2)
+  gstMode     GstMode     @default(INCLUSIVE) @map("gst_mode")
+  unlockedAt  DateTime?   @map("unlocked_at") @db.Timestamptz(6)
+  paidAt      DateTime?   @map("paid_at") @db.Timestamptz(6)
+
+  booking         Booking          @relation(fields: [bookingId], references: [bookingId], onDelete: Cascade)
+  paymentRequests PaymentRequest[]
+  payments        Payment[]
+  invoices        Invoice[]
+
+  @@unique([bookingId, stage])
+  @@map("booking_stages")
+}
+
+model PaymentRequest {
+  id             String               @id @default(uuid()) @db.Uuid
+  bookingStageId String               @map("booking_stage_id") @db.Uuid
+  channel        PaymentChannel
+  status         PaymentRequestStatus @default(CREATED)
+  amountPaise    BigInt               @map("amount_paise")
+  createdById    String?              @map("created_by") @db.Uuid
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastSentAt     DateTime?            @map("last_sent_at") @db.Timestamptz(6)
+
+  /// GST snapshot taken when the request was created.
+  gstRate        Decimal?  @map("gst_rate") @db.Decimal(5, 2)
+  gstMode        GstMode?  @map("gst_mode")
+  taxablePaise   BigInt?   @map("taxable_paise")
+  gstPaise       BigInt?   @map("gst_paise")
+  referenceId    String?   @unique @map("reference_id")
+  razorpayLinkId String?   @unique @map("razorpay_link_id")
+  shortUrl       String?   @map("short_url")
+  razorpayQrId   String?   @unique @map("razorpay_qr_id")
+  qrImagePath    String?   @map("qr_image_path")
+  qrCloseBy      DateTime? @map("qr_close_by") @db.Timestamptz(6)
+  reissueCount   Int       @default(0) @map("reissue_count")
+  /// Message-ID of the first email; later emails reply in this thread.
+  emailMessageId String?   @map("email_message_id")
+  emailSubject   String?   @map("email_subject")
+  sendCount      Int       @default(0) @map("send_count")
+  cancelledById  String?   @map("cancelled_by") @db.Uuid
+  cancelReason   String?   @map("cancel_reason")
+  /// The user ticked "include reason in email" when cancelling.
+  cancelReasonInEmail Boolean @default(false) @map("cancel_reason_in_email")
+  cancelledAt    DateTime? @map("cancelled_at") @db.Timestamptz(6)
+
+  bookingStage BookingStage @relation(fields: [bookingStageId], references: [id], onDelete: Cascade)
+  createdBy    User?        @relation("RequestCreatedBy", fields: [createdById], references: [id])
+  cancelledBy  User?        @relation("RequestCancelledBy", fields: [cancelledById], references: [id])
+  payments     Payment[]
+  followUps    FollowUp[]
+
+  @@index([status, lastSentAt])
+  @@index([status, createdAt])
+  @@index([bookingStageId])
+  @@map("payment_requests")
+}
+
+/// Append-only. The app only inserts rows here; it never updates or deletes them.
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  actorRole  Role?    @map("actor_role")
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String?  @map("entity_id")
+  before     Json?
+  after      Json?
+  ip         String?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+/// Admin-managed key/value settings (amounts, GST). `version` increments on every change.
+model Setting {
+  key         String   @id
+  value       Json
+  version     Int      @default(1)
+  updatedById String?  @map("updated_by") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  updatedBy User? @relation(fields: [updatedById], references: [id])
+
+  @@map("settings")
+}
+
+model Payment {
+  id                  String         @id @default(uuid()) @db.Uuid
+  paymentRequestId    String?        @map("payment_request_id") @db.Uuid
+  bookingStageId      String         @map("booking_stage_id") @db.Uuid
+  channel             PaymentChannel
+  status              PaymentStatus
+  amountPaise         BigInt         @map("amount_paise")
+  razorpayPaymentId   String         @unique @map("razorpay_payment_id")
+  method              String?
+  vpa                 String?
+  errorCode           String?        @map("error_code")
+  errorReason         String?        @map("error_reason")
+  feePaise            BigInt?        @map("fee")
+  taxPaise            BigInt?        @map("tax")
+  amountRefundedPaise BigInt         @default(0) @map("amount_refunded_paise")
+  capturedAt          DateTime?      @map("captured_at") @db.Timestamptz(6)
+  createdAt           DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// Filled by reconciliation from Razorpay's settlement recon report.
+  settlementId        String?        @map("settlement_id")
+
+  settlement     RazorpaySettlement? @relation(fields: [settlementId], references: [id])
+  paymentRequest PaymentRequest? @relation(fields: [paymentRequestId], references: [id], onDelete: Restrict)
+  bookingStage   BookingStage    @relation(fields: [bookingStageId], references: [id], onDelete: Restrict)
+  invoice        Invoice?
+  refunds        Refund[]
+
+  @@index([bookingStageId])
+  @@index([capturedAt])
+  @@map("payments")
+}
+
+model Invoice {
+  id             String        @id @default(uuid()) @db.Uuid
+  invoiceNumber  String        @unique @map("invoice_number")
+  fy             String
+  seq            Int
+  bookingStageId String        @map("booking_stage_id") @db.Uuid
+  paymentId      String        @unique @map("payment_id") @db.Uuid
+  dealerId       String        @map("dealer_id") @db.Uuid
+  taxablePaise   BigInt        @map("taxable")
+  cgstPaise      BigInt        @default(0) @map("cgst")
+  sgstPaise      BigInt        @default(0) @map("sgst")
+  igstPaise      BigInt        @default(0) @map("igst")
+  totalPaise     BigInt        @map("total")
+  zohoInvoiceId  String?       @map("zoho_invoice_id")
+  status         InvoiceStatus @default(PENDING)
+  pdfPath        String?       @map("pdf_path")
+  pdfSha256      String?       @map("pdf_sha256")
+  /// Invoice number format version used for this invoice (Settings > Invoice number format).
+  formatVersion  Int           @default(1) @map("format_version")
+  lastError      String?       @map("last_error")
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  bookingStage BookingStage @relation(fields: [bookingStageId], references: [id], onDelete: Restrict)
+  payment      Payment      @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  dealer       Dealer       @relation(fields: [dealerId], references: [id], onDelete: Restrict)
+
+  @@unique([fy, seq])
+  @@index([createdAt])
+  @@index([invoiceNumber(ops: raw("gin_trgm_ops"))], type: Gin, map: "invoices_number_trgm")
+  @@map("invoices")
+}
+
+/// Gap-free invoice sequence per financial year. Locked with SELECT ... FOR UPDATE.
+model InvoiceCounter {
+  fy      String @id
+  lastSeq Int    @default(0) @map("last_seq")
+
+  @@map("invoice_counters")
+}
+
+model Refund {
+  id               String       @id @default(uuid()) @db.Uuid
+  paymentId        String       @map("payment_id") @db.Uuid
+  amountPaise      BigInt       @map("amount_paise")
+  reason           String
+  status           RefundStatus @default(REQUESTED)
+  razorpayRefundId String?      @unique @map("razorpay_refund_id")
+  requestedById    String       @map("requested_by") @db.Uuid
+  approvedById     String?      @map("approved_by") @db.Uuid
+  decisionNote     String?      @map("decision_note")
+  /// Survey refund raised while the Installation Kit is already paid: the approver is warned.
+  kitAlreadyPaid   Boolean      @default(false) @map("kit_already_paid")
+  failureReason    String?      @map("failure_reason")
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  decidedAt        DateTime?    @map("decided_at") @db.Timestamptz(6)
+  processedAt      DateTime?    @map("processed_at") @db.Timestamptz(6)
+  updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  payment     Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  requestedBy User    @relation("RefundRequestedBy", fields: [requestedById], references: [id])
+  approvedBy  User?   @relation("RefundDecidedBy", fields: [approvedById], references: [id])
+
+  @@index([status])
+  @@index([processedAt])
+  @@map("refunds")
+}
+
+model WebhookEvent {
+  eventId        String    @id @map("event_id")
+  event          String
+  payload        Json
+  signatureValid Boolean   @map("signature_valid")
+  receivedAt     DateTime  @default(now()) @map("received_at") @db.Timestamptz(6)
+  processedAt    DateTime? @map("processed_at") @db.Timestamptz(6)
+  error          String?
+
+  @@map("webhook_events")
+}
+
+model Job {
+  id        String    @id @default(uuid()) @db.Uuid
+  type      String
+  refId     String    @map("ref_id")
+  status    JobStatus @default(QUEUED)
+  attempts  Int       @default(0)
+  nextRunAt DateTime  @default(now()) @map("next_run_at") @db.Timestamptz(6)
+  lastError String?   @map("last_error")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([status, nextRunAt])
+  @@index([type, refId])
+  @@map("jobs")
+}
+
+model EmailLog {
+  id               String      @id @default(uuid()) @db.Uuid
+  to               String[]
+  subject          String
+  template         String
+  bookingId        String?     @map("booking_id")
+  paymentRequestId String?     @map("payment_request_id") @db.Uuid
+  invoiceId        String?     @map("invoice_id") @db.Uuid
+  messageId        String?     @map("message_id")
+  inReplyTo        String?     @map("in_reply_to")
+  attachments      Json?
+  warning          String?
+  status           EmailStatus
+  attempts         Int         @default(1)
+  error            String?
+  sentAt           DateTime?   @map("sent_at") @db.Timestamptz(6)
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([paymentRequestId, template])
+  @@map("email_logs")
+}
+
+model SettingsHistory {
+  id          String   @id @default(uuid()) @db.Uuid
+  key         String
+  oldValue    Json?    @map("old_value")
+  newValue    Json     @map("new_value")
+  changedById String?  @map("changed_by") @db.Uuid
+  changedAt   DateTime @default(now()) @map("changed_at") @db.Timestamptz(6)
+
+  changedBy User? @relation(fields: [changedById], references: [id])
+
+  @@index([key, changedAt])
+  @@map("settings_history")
+}
+
+model ReconciliationRun {
+  id         String       @id @default(uuid()) @db.Uuid
+  type       ReconRunType
+  periodFrom DateTime     @map("period_from") @db.Timestamptz(6)
+  periodTo   DateTime     @map("period_to") @db.Timestamptz(6)
+  status     String       @default("RUNNING")
+  matched    Int          @default(0)
+  mismatched Int          @default(0)
+  autoResolved Int        @default(0) @map("auto_resolved")
+  error      String?
+  runById    String?      @map("run_by") @db.Uuid
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  finishedAt DateTime?    @map("finished_at") @db.Timestamptz(6)
+
+  runBy User?                @relation(fields: [runById], references: [id])
+  items ReconciliationItem[]
+
+  @@index([createdAt])
+  @@map("reconciliation_runs")
+}
+
+model ReconciliationItem {
+  id           String          @id @default(uuid()) @db.Uuid
+  runId        String          @map("run_id") @db.Uuid
+  kind         String
+  bookingId    String?         @map("booking_id")
+  razorpayId   String?         @map("razorpay_id")
+  expected     Json?
+  actual       Json?
+  status       ReconItemStatus @default(OPEN)
+  resolvedById String?         @map("resolved_by") @db.Uuid
+  note         String?
+  resolvedAt   DateTime?       @map("resolved_at") @db.Timestamptz(6)
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  run        ReconciliationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  resolvedBy User?             @relation(fields: [resolvedById], references: [id])
+
+  @@index([status, kind])
+  @@map("reconciliation_items")
+}
+
+/// Razorpay settlements, synced by reconciliation (used by the settlements report).
+model RazorpaySettlement {
+  id          String    @id
+  amountPaise BigInt    @map("amount_paise")
+  feesPaise   BigInt    @default(0) @map("fees_paise")
+  taxPaise    BigInt    @default(0) @map("tax_paise")
+  utr         String?
+  status      String
+  settledAt   DateTime? @map("settled_at") @db.Timestamptz(6)
+  fetchedAt   DateTime  @default(now()) @map("fetched_at") @db.Timestamptz(6)
+
+  payments Payment[]
+
+  @@index([settledAt])
+  @@map("razorpay_settlements")
+}
+
+/// Vehicle makers. Only Honda now; the table exists so multi-OEM can be added later.
+model Oem {
+  id                String  @id @db.Uuid
+  name              String
+  code              String  @unique
+  invoiceClientCode String  @map("invoice_client_code")
+  active            Boolean @default(true)
+
+  dealers  Dealer[]
+  bookings Booking[]
+
+  @@map("oems")
+}
+
+/// One dealer-master upload (Settings > Dealer master).
+model DealerImport {
+  id               String   @id @default(uuid()) @db.Uuid
+  fileName         String   @map("file_name")
+  added            Int      @default(0)
+  updated          Int      @default(0)
+  deactivated      Int      @default(0)
+  rejected         Int      @default(0)
+  deactivateMissing Boolean @default(false) @map("deactivate_missing")
+  rejectedRows     Json?    @map("rejected_rows")
+  uploadedById     String   @map("uploaded_by") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  uploadedBy User @relation(fields: [uploadedById], references: [id])
+
+  @@index([createdAt])
+  @@map("dealer_imports")
+}
+
+/// Dealer follow-ups for unpaid requests. RESEND rows are written automatically on every resend.
+model FollowUp {
+  id               String       @id @default(uuid()) @db.Uuid
+  dealerId         String       @map("dealer_id") @db.Uuid
+  bookingId        String?      @map("booking_id")
+  paymentRequestId String?      @map("payment_request_id") @db.Uuid
+  type             FollowUpType
+  note             String?
+  nextFollowUpDate DateTime?    @map("next_follow_up_date") @db.Date
+  createdById      String?      @map("created_by") @db.Uuid
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  dealer         Dealer          @relation(fields: [dealerId], references: [id])
+  booking        Booking?        @relation(fields: [bookingId], references: [bookingId], onDelete: SetNull)
+  paymentRequest PaymentRequest? @relation(fields: [paymentRequestId], references: [id], onDelete: SetNull)
+  createdBy      User?           @relation(fields: [createdById], references: [id])
+
+  @@index([dealerId, createdAt])
+  @@index([nextFollowUpDate])
+  @@map("follow_ups")
+}

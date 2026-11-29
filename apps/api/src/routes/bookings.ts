@@ -1,0 +1,471 @@
+import { Prisma, type StageStatus } from '@prisma/client';
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma } from '../lib/db.js';
+import { HttpError } from '../lib/errors.js';
+import { toPaise } from '../lib/money.js';
+import { none, validate } from '../lib/validate.js';
+import { gstBreakdown } from '../services/gst.js';
+import { canRequestPayment } from '../services/interlock.js';
+import { getPricing } from '../services/settings.js';
+
+const PAGE_SIZE = 20;
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const STAGE_STATUSES = ['PAUSE', 'INITIATE_SURVEY', 'LOCKED', 'KIT_PAYMENT_PENDING', 'INITIATE_INSTALLATION'] as const;
+
+/* ---------- validation ---------- */
+
+/** Accepts "+91 98450 12345", "098450 12345", "9845012345". Stores the 10 digits. */
+const IndianMobile = z
+  .string()
+  .trim()
+  .transform((v) => {
+    const d = v.replace(/\D/g, '');
+    if (d.length === 12 && d.startsWith('91')) return d.slice(2);
+    if (d.length === 11 && d.startsWith('0')) return d.slice(1);
+    return d;
+  })
+  .refine((d) => /^[6-9]\d{9}$/.test(d), 'Enter a valid 10-digit Indian mobile number');
+
+const text = (max: number) => z.string().trim().min(1, 'Required').max(max);
+
+/** Optional field: blank becomes null; a value that is present must still be valid. */
+const opt = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess((v) => (v == null || (typeof v === 'string' && v.trim() === '') ? null : v), schema.nullable().optional());
+
+/** Only Booking ID and Dealer are required. Customer and site details can be added later. */
+const CustomerFields = {
+  customerName: opt(text(120)),
+  phone: opt(IndianMobile),
+  email: opt(z.string().trim().toLowerCase().email('Enter a valid email').max(254)),
+  address: opt(text(500)),
+  city: opt(text(80)),
+  state: opt(text(80)),
+  pincode: opt(z.string().trim().regex(/^[1-9]\d{5}$/, 'Pincode must be 6 digits')),
+  carModel: opt(text(120)),
+  dealerId: z.string().uuid('Select a dealer'),
+  remarks: opt(z.string().trim().max(1000)),
+};
+
+/** Fields that make a booking's customer/site details "complete" (email and remarks stay optional). */
+export const DETAIL_FIELDS = ['customerName', 'phone', 'address', 'city', 'state', 'pincode', 'carModel'] as const;
+export const detailsComplete = (b: Record<(typeof DETAIL_FIELDS)[number], string | null>) => DETAIL_FIELDS.every((k) => !!b[k]);
+
+export const CreateBookingBody = z
+  .object({
+    bookingId: z
+      .string()
+      .trim()
+      .min(1, 'Required')
+      .max(40)
+      .regex(/^[A-Za-z0-9][A-Za-z0-9/_-]*$/, 'Use letters, numbers, - / _ only')
+      .transform((v) => v.toUpperCase()),
+    ...CustomerFields,
+  })
+  .strict();
+
+const UpdateBookingBody = z
+  .object(CustomerFields)
+  .partial()
+  .strict()
+  .refine((o) => Object.keys(o).length > 0, 'Nothing to update');
+
+const DateParam = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
+
+const ListQuery = z
+  .object({
+    q: z.string().trim().max(100).optional(),
+    surveyStatus: z.enum(STAGE_STATUSES).optional(),
+    kitStatus: z.enum(STAGE_STATUSES).optional(),
+    dealerId: z.string().uuid().optional(),
+    details: z.enum(['complete', 'incomplete']).optional(),
+    from: DateParam.optional(),
+    to: DateParam.optional(),
+    page: z.coerce.number().int().min(1).max(10_000).default(1),
+  })
+  .strict();
+
+const IdParams = z.object({ id: z.string().trim().min(1).max(40) });
+
+/** "2026-11-01" -> start of that day in IST, as a UTC Date. */
+const istDayStart = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - IST_OFFSET_MS);
+
+/* ---------- helpers ---------- */
+
+const BOOKING_FIELDS = ['customerName', 'phone', 'email', 'address', 'city', 'state', 'pincode', 'carModel', 'dealerId', 'remarks'] as const;
+
+async function assertActiveDealer(db: Prisma.TransactionClient | typeof prisma, dealerId: string) {
+  const dealer = await db.dealer.findUnique({ where: { id: dealerId }, select: { active: true } });
+  if (!dealer || !dealer.active) {
+    throw new HttpError(422, 'INVALID_DEALER', 'Selected dealer does not exist or is inactive');
+  }
+}
+
+function duplicate(bookingId: string): never {
+  throw new HttpError(409, 'DUPLICATE_BOOKING', 'Booking already exists', { existingBookingId: bookingId });
+}
+
+function stageView(s: { id: string; stage: string; status: StageStatus; amountPaise: bigint; gstRate: Prisma.Decimal; gstMode: 'INCLUSIVE' | 'EXCLUSIVE'; unlockedAt: Date | null; paidAt: Date | null }) {
+  return {
+    id: s.id,
+    stage: s.stage,
+    status: s.status,
+    amountPaise: toPaise(s.amountPaise),
+    gst: gstBreakdown(toPaise(s.amountPaise), Number(s.gstRate), s.gstMode),
+    unlockedAt: s.unlockedAt,
+    paidAt: s.paidAt,
+  };
+}
+
+/* ---------- routes ---------- */
+
+export const bookingRouter = Router();
+
+/** Pricing preview for the New Booking form. */
+bookingRouter.get('/pricing', validate({ query: none }), async (_req, res) => {
+  const p = await getPricing();
+  res.json({
+    survey: gstBreakdown(p.surveyAmountPaise, p.gstRate, p.gstMode),
+    kit: gstBreakdown(p.kitAmountPaise, p.gstRate, p.gstMode),
+  });
+});
+
+bookingRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
+  const f = ListQuery.parse(req.query);
+  const and: Prisma.BookingWhereInput[] = [];
+
+  if (f.q) {
+    const contains = { contains: f.q, mode: 'insensitive' as const };
+    const digits = f.q.replace(/\D/g, '');
+    and.push({
+      OR: [
+        { bookingId: contains },
+        { customerName: contains },
+        { dealer: { name: contains } },
+        ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : []),
+      ],
+    });
+  }
+  if (f.surveyStatus) and.push({ stages: { some: { stage: 'SURVEY', status: f.surveyStatus } } });
+  if (f.kitStatus) and.push({ stages: { some: { stage: 'INSTALLATION_KIT', status: f.kitStatus } } });
+  if (f.dealerId) and.push({ dealerId: f.dealerId });
+  if (f.details === 'complete') and.push(...DETAIL_FIELDS.map((k) => ({ [k]: { not: null } })));
+  if (f.details === 'incomplete') and.push({ OR: DETAIL_FIELDS.map((k) => ({ [k]: null })) });
+  if (f.from) and.push({ createdAt: { gte: istDayStart(f.from) } });
+  if (f.to) and.push({ createdAt: { lt: new Date(istDayStart(f.to).getTime() + 24 * 60 * 60 * 1000) } });
+
+  const where: Prisma.BookingWhereInput = and.length ? { AND: and } : {};
+  const [total, rows, stageCounts, allBookings] = await Promise.all([
+    prisma.booking.count({ where }),
+    prisma.booking.findMany({
+      where,
+      orderBy: [{ updatedAt: 'desc' }, { bookingId: 'asc' }],
+      skip: (f.page - 1) * PAGE_SIZE,
+      take: PAGE_SIZE,
+      include: {
+        dealer: { select: { id: true, name: true, dealerCode: true } },
+        stages: { select: { stage: true, status: true, amountPaise: true, paidAt: true } },
+      },
+    }),
+    prisma.bookingStage.groupBy({ by: ['stage', 'status'], _count: true }),
+    prisma.booking.count(),
+  ]);
+
+  const countOf = (stage: string, status: string) => stageCounts.find((c) => c.stage === stage && c.status === status)?._count ?? 0;
+
+  res.json({
+    page: f.page,
+    pageSize: PAGE_SIZE,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
+    summary: {
+      totalBookings: allBookings,
+      surveyPending: countOf('SURVEY', 'PAUSE'),
+      kitLocked: countOf('INSTALLATION_KIT', 'LOCKED'),
+      kitPaymentPending: countOf('INSTALLATION_KIT', 'KIT_PAYMENT_PENDING'),
+      readyForInstallation: countOf('INSTALLATION_KIT', 'INITIATE_INSTALLATION'),
+    },
+    items: rows.map((b) => {
+      const survey = b.stages.find((s) => s.stage === 'SURVEY');
+      const kit = b.stages.find((s) => s.stage === 'INSTALLATION_KIT');
+      return {
+        bookingId: b.bookingId,
+        customerName: b.customerName,
+        phone: b.phone,
+        carModel: b.carModel,
+        city: b.city,
+        dealer: b.dealer,
+        surveyStatus: survey?.status ?? null,
+        surveyAmountPaise: toPaise(survey?.amountPaise),
+        surveyPaidAt: survey?.paidAt ?? null,
+        kitStatus: kit?.status ?? null,
+        kitAmountPaise: toPaise(kit?.amountPaise),
+        kitPaidAt: kit?.paidAt ?? null,
+        detailsComplete: detailsComplete(b),
+        createdAt: b.createdAt,
+        updatedAt: b.updatedAt,
+      };
+    }),
+  });
+});
+
+bookingRouter.post('/', validate({ body: CreateBookingBody, query: none }), async (req, res) => {
+  const body = req.body as z.infer<typeof CreateBookingBody>;
+  const actor = req.user!;
+
+  try {
+    const booking = await prisma.$transaction(async (tx) => {
+      const existing = await tx.booking.findUnique({ where: { bookingId: body.bookingId }, select: { bookingId: true } });
+      if (existing) duplicate(existing.bookingId);
+      await assertActiveDealer(tx, body.dealerId);
+      const pricing = await getPricing(tx);
+      const now = new Date();
+
+      const created = await tx.booking.create({
+        data: {
+          ...body,
+          source: 'MANUAL',
+          createdById: actor.id,
+          stages: {
+            create: [
+              { stage: 'SURVEY', status: 'PAUSE', amountPaise: BigInt(pricing.surveyAmountPaise), gstRate: pricing.gstRate, gstMode: pricing.gstMode, unlockedAt: now },
+              { stage: 'INSTALLATION_KIT', status: 'LOCKED', amountPaise: BigInt(pricing.kitAmountPaise), gstRate: pricing.gstRate, gstMode: pricing.gstMode },
+            ],
+          },
+        },
+        include: { stages: true },
+      });
+
+      const base = { actorId: actor.id, actorRole: actor.role, ip: req.ip };
+      await tx.auditLog.create({
+        data: { ...base, action: 'BOOKING_CREATED', entityType: 'booking', entityId: created.bookingId, after: { ...body, source: 'MANUAL' } },
+      });
+      for (const s of created.stages) {
+        await tx.auditLog.create({
+          data: {
+            ...base,
+            action: 'STAGE_CREATED',
+            entityType: 'booking_stage',
+            entityId: s.id,
+            after: { bookingId: created.bookingId, stage: s.stage, status: s.status, amountPaise: Number(s.amountPaise), gstRate: Number(s.gstRate), gstMode: s.gstMode },
+          },
+        });
+      }
+      return created;
+    });
+
+    res.status(201).json({ bookingId: booking.bookingId });
+  } catch (e) {
+    // Two users creating the same ID at the same moment: the unique key catches it.
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') duplicate(body.bookingId);
+    throw e;
+  }
+});
+
+bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (req, res) => {
+  const id = String(req.params.id).toUpperCase();
+  const b = await prisma.booking.findUnique({
+    where: { bookingId: id },
+    include: {
+      dealer: true,
+      createdBy: { select: { name: true, role: true } },
+      stages: {
+        include: {
+          paymentRequests: { orderBy: { createdAt: 'desc' }, include: { createdBy: { select: { name: true } } } },
+          payments: { orderBy: { createdAt: 'desc' }, include: { refunds: { orderBy: { createdAt: 'desc' }, include: { requestedBy: { select: { id: true, name: true } }, approvedBy: { select: { name: true } } } } } },
+          invoices: { select: { id: true, invoiceNumber: true, status: true, pdfPath: true, paymentId: true } },
+        },
+      },
+    },
+  });
+  if (!b) throw new HttpError(404, 'NOT_FOUND', 'Booking not found');
+
+  const stageIds = b.stages.map((s) => s.id);
+  const requestIds = b.stages.flatMap((s) => s.paymentRequests.map((r) => r.id));
+  const invoiceIds = b.stages.flatMap((s) => s.invoices.map((i) => i.id));
+  const refundIds = b.stages.flatMap((s) => s.payments.flatMap((p) => p.refunds.map((r) => r.id)));
+  const logs = await prisma.auditLog.findMany({
+    where: {
+      OR: [
+        { entityType: 'booking', entityId: b.bookingId },
+        { entityType: 'booking_stage', entityId: { in: stageIds } },
+        { entityType: 'payment_request', entityId: { in: requestIds } },
+        { entityType: 'invoice', entityId: { in: invoiceIds } },
+        { entityType: 'refund', entityId: { in: refundIds } },
+      ],
+    },
+    orderBy: { createdAt: 'desc' },
+    take: 200,
+  });
+  const actorIds = [...new Set(logs.map((l) => l.actorId).filter((x): x is string => !!x))];
+  const actors = new Map((await prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
+
+  type Event = { id: string; at: Date; kind: 'audit' | 'payment'; type: string; title: string; detail?: unknown; actor?: string | null };
+  const events: Event[] = logs.map((l) => ({
+    id: `audit:${l.id}`,
+    at: l.createdAt,
+    kind: 'audit',
+    type: l.action,
+    title: l.action,
+    detail: { before: l.before, after: l.after },
+    actor: l.actorId ? (actors.get(l.actorId) ?? null) : null,
+  }));
+
+  // Bookings created before audit logging (e.g. seed data) still get an origin event.
+  if (!logs.some((l) => l.action === 'BOOKING_CREATED')) {
+    events.push({ id: `booking:${b.bookingId}`, at: b.createdAt, kind: 'audit', type: 'BOOKING_CREATED', title: 'BOOKING_CREATED', actor: b.createdBy?.name ?? null });
+  }
+
+  const auditedRequests = new Set(logs.filter((l) => l.entityType === 'payment_request').map((l) => l.entityId));
+  for (const s of b.stages) {
+    for (const r of s.paymentRequests.filter((x) => !auditedRequests.has(x.id))) {
+      const detail = { stage: s.stage, channel: r.channel, amountPaise: toPaise(r.amountPaise) };
+      events.push({ id: `pr:${r.id}:created`, at: r.createdAt, kind: 'payment', type: 'REQUEST_CREATED', title: 'REQUEST_CREATED', detail, actor: r.createdBy?.name ?? null });
+      if (r.lastSentAt) events.push({ id: `pr:${r.id}:sent`, at: r.lastSentAt, kind: 'payment', type: 'REQUEST_SENT', title: 'REQUEST_SENT', detail, actor: r.createdBy?.name ?? null });
+      if (r.status === 'PAID' && s.paidAt) events.push({ id: `pr:${r.id}:paid`, at: s.paidAt, kind: 'payment', type: 'PAYMENT_RECEIVED', title: 'PAYMENT_RECEIVED', detail });
+      if (r.status === 'CANCELLED') events.push({ id: `pr:${r.id}:cancelled`, at: r.lastSentAt ?? r.createdAt, kind: 'payment', type: 'REQUEST_CANCELLED', title: 'REQUEST_CANCELLED', detail });
+    }
+  }
+  // Dealer emails of this booking's thread.
+  const emails = await prisma.emailLog.findMany({ where: { bookingId: b.bookingId }, orderBy: { createdAt: 'desc' }, take: 100 });
+  for (const e of emails) {
+    events.push({
+      id: `email:${e.id}`,
+      at: e.sentAt ?? e.createdAt,
+      kind: 'audit',
+      type: e.status === 'SENT' ? 'EMAIL_SENT' : 'EMAIL_FAILED',
+      title: e.template,
+      detail: { template: e.template, subject: e.subject, to: e.to, warning: e.warning, error: e.error },
+    });
+  }
+  events.sort((a, b2) => b2.at.getTime() - a.at.getTime());
+
+  const order = { SURVEY: 0, INSTALLATION_KIT: 1 } as const;
+  const stages = await Promise.all(
+    [...b.stages]
+      .sort((x, y) => order[x.stage] - order[y.stage])
+      .map(async (s) => ({
+        ...stageView(s),
+        canRequest: await canRequestPayment(b.bookingId, s.stage),
+        paymentRequests: s.paymentRequests.map((r) => ({
+          id: r.id,
+          channel: r.channel,
+          status: r.status,
+          amountPaise: toPaise(r.amountPaise),
+          taxablePaise: toPaise(r.taxablePaise),
+          gstPaise: toPaise(r.gstPaise),
+          gstMode: r.gstMode,
+          referenceId: r.referenceId,
+          shortUrl: r.shortUrl,
+          hasQr: !!r.qrImagePath,
+          qrCloseBy: r.qrCloseBy,
+          sendCount: r.sendCount,
+          reissueCount: r.reissueCount,
+          cancelReason: r.cancelReason,
+          createdAt: r.createdAt,
+          lastSentAt: r.lastSentAt,
+          createdBy: r.createdBy?.name ?? null,
+        })),
+        payments: s.payments.map((p) => {
+          const invoice = s.invoices.find((i) => i.paymentId === p.id);
+          const pending = p.refunds.filter((r) => ['REQUESTED', 'APPROVED', 'PROCESSING', 'PROCESSED'].includes(r.status)).reduce((n, r) => n + toPaise(r.amountPaise), 0);
+          return {
+            id: p.id,
+            status: p.status,
+            channel: p.channel,
+            amountPaise: toPaise(p.amountPaise),
+            amountRefundedPaise: toPaise(p.amountRefundedPaise),
+            refundablePaise: p.status === 'CAPTURED' || p.status === 'PARTIALLY_REFUNDED' ? Math.max(0, toPaise(p.amountPaise) - pending) : 0,
+            razorpayPaymentId: p.razorpayPaymentId,
+            method: p.method,
+            vpa: p.vpa,
+            errorReason: p.errorReason,
+            capturedAt: p.capturedAt,
+            createdAt: p.createdAt,
+            invoice: invoice ? { id: invoice.id, invoiceNumber: invoice.invoiceNumber, status: invoice.status, hasPdf: !!invoice.pdfPath } : null,
+            refunds: p.refunds.map((r) => ({
+              id: r.id,
+              status: r.status,
+              amountPaise: toPaise(r.amountPaise),
+              reason: r.reason,
+              kitAlreadyPaid: r.kitAlreadyPaid,
+              failureReason: r.failureReason,
+              decisionNote: r.decisionNote,
+              createdAt: r.createdAt,
+              requestedBy: r.requestedBy.name,
+              approvedBy: r.approvedBy?.name ?? null,
+              // Manager only, never their own request (the API enforces this too).
+              canDecide: req.user!.role === 'MANAGER' && r.status === 'REQUESTED' && r.requestedBy.id !== req.user!.id,
+            })),
+          };
+        }),
+        // "Last attempt failed": the newest payment on an unpaid stage is a failure.
+        lastFailure: !s.paidAt && s.payments[0]?.status === 'FAILED' ? { at: s.payments[0].createdAt, reason: s.payments[0].errorReason } : null,
+      })),
+  );
+
+  res.json({
+    booking: {
+      bookingId: b.bookingId,
+      customerName: b.customerName,
+      phone: b.phone,
+      email: b.email,
+      address: b.address,
+      city: b.city,
+      state: b.state,
+      pincode: b.pincode,
+      carModel: b.carModel,
+      remarks: b.remarks,
+      detailsComplete: detailsComplete(b),
+      source: b.source,
+      createdAt: b.createdAt,
+      updatedAt: b.updatedAt,
+      createdBy: b.createdBy?.name ?? null,
+    },
+    dealer: { id: b.dealer.id, name: b.dealer.name, dealerCode: b.dealer.dealerCode, state: b.dealer.state, gstin: b.dealer.gstin, active: b.dealer.active },
+    stages,
+    timeline: events,
+  });
+});
+
+bookingRouter.patch('/:id', validate({ params: IdParams, body: UpdateBookingBody, query: none }), async (req, res) => {
+  const id = String(req.params.id).toUpperCase();
+  const patch = req.body as z.infer<typeof UpdateBookingBody>;
+  const actor = req.user!;
+
+  await prisma.$transaction(async (tx) => {
+    // Lock the row so two edits cannot interleave and write a wrong "before".
+    const locked = await tx.$queryRaw<{ booking_id: string }[]>`SELECT booking_id FROM bookings WHERE booking_id = ${id} FOR UPDATE`;
+    if (locked.length === 0) throw new HttpError(404, 'NOT_FOUND', 'Booking not found');
+    const current = await tx.booking.findUniqueOrThrow({ where: { bookingId: id } });
+    if (patch.dealerId && patch.dealerId !== current.dealerId) await assertActiveDealer(tx, patch.dealerId);
+
+    const before: Record<string, unknown> = {};
+    const after: Record<string, unknown> = {};
+    for (const k of BOOKING_FIELDS) {
+      if (!(k in patch)) continue;
+      const next = patch[k] ?? null;
+      if (next !== current[k]) {
+        before[k] = current[k];
+        after[k] = next;
+      }
+    }
+    if (Object.keys(after).length === 0) return;
+
+    await tx.booking.update({ where: { bookingId: id }, data: after });
+    await tx.auditLog.create({
+      data: {
+        actorId: actor.id,
+        actorRole: actor.role,
+        action: 'BOOKING_UPDATED',
+        entityType: 'booking',
+        entityId: id,
+        before: before as Prisma.InputJsonObject,
+        after: after as Prisma.InputJsonObject,
+        ip: req.ip,
+      },
+    });
+  });
+
+  res.json({ bookingId: id });
+});

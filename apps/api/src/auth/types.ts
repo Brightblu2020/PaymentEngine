@@ -1,0 +1,29 @@
+import type { Role } from '@prisma/client';
+
+export type AuthUser = {
+  id: string;
+  email: string;
+  name: string;
+  role: Role;
+};
+
+export class AuthError extends Error {
+  constructor(public code: 'INVALID_CREDENTIALS' | 'USER_INACTIVE' | 'UNAUTHENTICATED') {
+    super(code);
+  }
+}
+
+/**
+ * Swappable auth backend. The test provider checks email + bcrypt password in Postgres.
+ * A Firebase provider will implement the same interface later (login = exchange a Firebase
+ * ID token for a session), so routes, middleware and UI do not change.
+ */
+export interface AuthProvider {
+  readonly mode: string;
+  /** Checks credentials and returns the user plus a session token for the cookie. */
+  login(input: { email: string; password: string }): Promise<{ user: AuthUser; token: string }>;
+  /** Validates a session token and returns the current (active) user. Throws AuthError. */
+  verify(token: string): Promise<AuthUser>;
+  /** Loads a user by id, or null if missing or inactive. */
+  getUser(id: string): Promise<AuthUser | null>;
+}

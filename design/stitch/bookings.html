@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/><link href="https://fonts.googleapis.com" rel="preconnect"/><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Poppins:wght@500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{"colors":{"on-secondary-fixed-variant":"#004e5d","on-tertiary-fixed-variant":"#900036","error":"#ffb4ab","secondary-fixed":"#aeecff","bb-blue-bright":"#3f7bff","on-secondary-container":"#004a59","surface-dim":"#040e3a","surface-tint":"#b4c5ff","error-container":"#93000a","on-surface-variant":"#c3c6d7","tertiary-container":"#d20553","on-primary-fixed":"#00174b","surface-container-lowest":"#000836","bb-navy":"#1b2a6c","on-error-container":"#ffdad6","bb-status-faulted":"#e5205f","on-tertiary-container":"#ffe5e8","surface-bright":"#2d3662","inverse-primary":"#0153da","on-tertiary":"#670024","inverse-surface":"#dde1ff","bb-status-finishing":"#f97316","secondary-fixed-dim":"#3ed7fa","bb-border-focus":"#3f7bff","bb-ink":"#0e1220","on-tertiary-fixed":"#400013","on-primary-fixed-variant":"#003ea7","outline-variant":"#434654","bb-status-offline":"#4b5563","surface-variant":"#28325d","surface":"#040e3a","bb-mint":"#9fd8c7","primary-container":"#2160e6","on-error":"#690005","surface-container-highest":"#28325d","surface-container":"#121c47","bb-surface-card":"#131b38","secondary-container":"#01c1e3","bb-status-available":"#10b981","surface-container-high":"#1d2752","bb-status-charging":"#2160e6","bb-navy-deep":"#101a45","on-primary":"#002a77","secondary":"#4bddff","outline":"#8d90a0","on-surface":"#dde1ff","primary-fixed":"#dbe1ff","on-secondary":"#003641","background":"#040e3a","bb-surface-card-hover":"#17234a","tertiary-fixed":"#ffd9dd","bb-border-subtle":"#1e2b58","primary":"#b4c5ff","primary-fixed-dim":"#b4c5ff","surface-container-low":"#0d1843","bb-status-preparing":"#f59e0b","on-background":"#dde1ff","tertiary":"#ffb2bd","tertiary-fixed-dim":"#ffb2bd","inverse-on-surface":"#242d59","on-secondary-fixed":"#001f26","on-primary-container":"#e7eaff"},"borderRadius":{"DEFAULT":"0.25rem","lg":"0.5rem","xl":"0.75rem","full":"9999px"},"spacing":{"margin-desktop":"2rem","space-xl":"2rem","space-sm":"0.5rem","space-2xl":"3rem","gutter":"1rem","gutter-desktop":"1.5rem","space-md":"1rem","margin":"1rem","space-xs":"0.25rem","space-lg":"1.5rem"},"fontFamily":{"body-lg":["Inter"],"headline-md":["Poppins"],"label-caps":["Poppins"],"display-hero":["Poppins"],"data-mono":["Inter"],"display-hero-mobile":["Poppins"],"label-ui":["Poppins"],"headline-sm":["Poppins"],"body-sm":["Inter"],"body-md":["Inter"],"headline-lg":["Poppins"],"headline-lg-mobile":["Poppins"]},"fontSize":{"body-lg":["16px",{"lineHeight":"24px","fontWeight":"400"}],"headline-md":["22px",{"lineHeight":"28px","fontWeight":"600"}],"label-caps":["11px",{"lineHeight":"16px","letterSpacing":"0.06em","fontWeight":"700"}],"display-hero":["48px",{"lineHeight":"56px","letterSpacing":"-0.02em","fontWeight":"700"}],"data-mono":["12px",{"lineHeight":"16px","fontWeight":"500"}],"display-hero-mobile":["32px",{"lineHeight":"40px","letterSpacing":"-0.01em","fontWeight":"700"}],"label-ui":["13px",{"lineHeight":"18px","fontWeight":"600"}],"headline-sm":["18px",{"lineHeight":"24px","fontWeight":"600"}],"body-sm":["13px",{"lineHeight":"18px","fontWeight":"400"}],"body-md":["14px",{"lineHeight":"20px","fontWeight":"400"}],"headline-lg":["32px",{"lineHeight":"40px","letterSpacing":"-0.01em","fontWeight":"600"}],"headline-lg-mobile":["24px",{"lineHeight":"32px","fontWeight":"600"}]}}}};</script></head><body class="bg-background font-body-md text-on-surface antialiased selection:bg-primary-container selection:text-on-primary-container"><aside class="fixed left-0 top-0 h-screen w-64 bg-surface-container-low z-50 flex flex-col justify-between overflow-y-auto"><div class="flex flex-col"><div class="h-16 px-space-md flex items-center gap-space-sm bg-surface-container-lowest"><img alt="BrightBlu Logo" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrBS0GqIJv8kZoILMp0pt-OVb9ijvV-gzQk3F9xPrpbykjXtPRY2sEskRZZVFEkIDQDV1erGqnugXjx4NrOETJMmdeUEL5oARVTn9DcQhQ5jjNxsQ3GHWniINMGvBt9A4dg-VwMlaRNhuzdX8XEEFIlcDP6hraBHhKZccH1o8-uhk-5XtXz0SrWqUZpNr506UEhOjd4LJilH8PajztIYtDQvshiS3EKJSyJpAAA1Yg"/><div class="flex flex-col min-w-0"><span class="font-label-ui text-label-ui uppercase tracking-wider text-primary truncate">PAYMENT ENGINE</span><span class="font-label-caps text-label-caps text-secondary-container truncate">HONDA EV OPERATIONS</span></div></div><div class="px-space-md py-space-sm"><div class="flex items-center justify-between px-space-sm py-space-xs rounded bg-surface-container"><span class="font-label-caps text-label-caps text-on-surface-variant">ACTIVE SCOPE</span><span class="font-data-mono text-data-mono text-bb-mint">ID: HND-PAY-PROD</span></div></div><div class="px-space-md pb-space-xs"><a class="flex items-center justify-center gap-space-xs w-full py-2 px-space-sm rounded-lg bg-primary-container text-on-primary-container font-label-ui text-label-ui hover:brightness-110 shadow-[0_0_12px_rgba(33,96,230,0.35)] transition-all" data-path="bookings-new" href="#"><span class="font-label-ui text-label-ui">+ New Booking</span></a></div><nav class="flex flex-col gap-space-xs px-space-sm py-space-xs" data-active-classes="bg-primary-container text-on-primary-container font-label-ui shadow-[0_0_12px_rgba(33,96,230,0.35)]"><a class="flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-all" data-path="dashboard" href="#"><span class="font-label-ui text-label-ui">Dashboard</span></a><div class="flex flex-col gap-0.5"><a aria-current="page" class="flex items-center justify-between px-space-md py-space-sm rounded-lg transition-all bg-primary-container text-on-primary-container font-label-ui shadow-[0_0_12px_rgba(33,96,230,0.35)]" data-path="bookings" href="#"><span class="font-label-ui text-label-ui">Bookings</span><span class="font-label-caps text-label-caps bg-surface-container-highest text-secondary-fixed px-1.5 py-0.5 rounded-full">HONDA EV</span></a><div class="pl-space-md pr-space-xs flex flex-col gap-0.5"><a class="flex items-center justify-between px-space-md py-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-all text-xs" data-path="bookings-new" href="#"><span class="font-body-sm text-body-sm">Create Booking</span></a><a class="flex items-center justify-between px-space-md py-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-all text-xs" data-path="booking-detail" href="#"><span class="font-body-sm text-body-sm">Booking Detail</span></a></div></div><a class="flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-all" data-path="invoices" href="#"><span class="font-label-ui text-label-ui">Invoices</span></a><a class="flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-all" data-path="refunds" href="#"><span class="font-label-ui text-label-ui">Refunds</span></a><a class="flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-all" data-path="reconciliation" href="#"><span class="font-label-ui text-label-ui">Reconciliation</span></a><a class="flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-all" data-path="reports" href="#"><span class="font-label-ui text-label-ui">Reports</span></a><a class="flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-all" data-path="audit-log" href="#"><span class="font-label-ui text-label-ui">Audit Log</span></a><a class="flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-all" data-path="settings" href="#"><span class="font-label-ui text-label-ui">Settings</span></a></nav></div><div class="flex flex-col p-space-sm bg-surface-container-lowest gap-space-xs"><div class="flex items-center justify-between px-space-sm py-space-xs rounded bg-surface-container"><span class="font-label-caps text-label-caps text-on-surface-variant">ROLE SELECTOR</span><span class="font-label-caps text-label-caps bg-primary-container text-on-primary-container px-1.5 py-0.5 rounded">OPERATIONS</span></div><div class="flex items-center justify-between px-space-sm text-on-surface-variant"><span class="font-data-mono text-data-mono">UTC: 09:42:18</span><span class="font-data-mono text-data-mono">IST: 15:12:18</span></div><div class="flex items-center justify-between pt-space-xs px-space-xs"><div class="flex items-center gap-space-sm min-w-0"><img alt="Aditya Sharma Profile" class="w-8 h-8 rounded-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAcepL090T103uCW2r48_cFOHg2Irl69jSDJR0anIiyjswD7S2_1hJG-dj0zisyfh-OUXhMKu5sSpbIE4t1SxA7TCZ8-dNzV_9jtebGhoZlF91uzoW7KUnVRpbLoMH7jTFSuIY7U_BjUGfV_09lDlFEQOBKzaihKeZK2DdNmSJLItKKtRqYyyrL6AnX6PHp0s3DzobQbROgnZ5Sqk4mz-6-FzPq2UKEGfdmEHljVw"/><div class="flex flex-col min-w-0"><span class="font-label-ui text-label-ui text-on-surface truncate">Aditya Sharma</span><span class="font-data-mono text-data-mono text-on-surface-variant truncate">v1.4.2 • Prod</span></div></div><button aria-label="Sign out" class="p-1.5 text-on-surface-variant hover:text-error hover:bg-surface-container rounded-lg transition-colors"><span class="material-symbols-outlined text-base">logout</span></button></div></div></aside><div class="pl-64 flex flex-col min-h-screen"><header class="fixed top-0 left-64 right-0 h-16 bg-surface-container-low/90 backdrop-blur-xl z-40 flex items-center justify-between px-space-lg shadow-[0_1px_8px_rgba(0,0,0,0.25)]"><div class="flex items-center flex-1 max-w-xl mr-space-md"><div class="relative w-full flex items-center"><span class="material-symbols-outlined absolute left-3 text-outline text-lg pointer-events-none">search</span><input class="w-full bg-surface-container-high text-on-surface font-body-sm text-body-sm pl-10 pr-4 py-2 rounded-lg outline-none placeholder:text-outline focus:ring-1 focus:ring-bb-border-focus transition-all" placeholder="Search booking ID, invoice number, phone, dealer (e.g. HND-9821, INV-2024-04)..." type="text"/></div></div><div class="flex items-center gap-space-md"><div class="flex items-center gap-space-xs px-space-sm py-1 rounded-full bg-surface-container"><span class="w-2 h-2 rounded-full bg-bb-status-available animate-pulse"></span><span class="font-label-caps text-label-caps text-on-surface">DEALER GATEWAY: CONNECTED</span></div><div class="flex items-center px-space-sm py-1 rounded bg-surface-container-high"><span class="font-data-mono text-data-mono text-secondary">INR (₹)</span></div><button aria-label="Notifications" class="relative p-2 text-on-surface-variant hover:text-on-surface hover:bg-surface-container rounded-lg transition-colors"><span class="material-symbols-outlined text-xl">notifications</span><span class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-bb-status-faulted"></span></button><div class="flex items-center gap-space-sm pl-space-xs"><div class="flex flex-col text-right"><span class="font-label-ui text-label-ui text-on-surface leading-none">Aditya S.</span><span class="font-label-caps text-label-caps text-secondary-container leading-none mt-1">OPERATIONS</span></div><img alt="Aditya Sharma Profile" class="w-8 h-8 rounded-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAcepL090T103uCW2r48_cFOHg2Irl69jSDJR0anIiyjswD7S2_1hJG-dj0zisyfh-OUXhMKu5sSpbIE4t1SxA7TCZ8-dNzV_9jtebGhoZlF91uzoW7KUnVRpbLoMH7jTFSuIY7U_BjUGfV_09lDlFEQOBKzaihKeZK2DdNmSJLItKKtRqYyyrL6AnX6PHp0s3DzobQbROgnZ5Sqk4mz-6-FzPq2UKEGfdmEHljVw"/></div></div></header><div class="pt-16"><div class="bg-surface-container-highest px-space-lg py-2 flex items-center justify-between"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-bb-status-preparing text-base">info</span><span class="font-data-mono text-data-mono text-on-surface">Backup Sync Mode: Inactive • All transactions operating live via Honda EV Direct Switch.</span></div><span class="font-label-caps text-label-caps text-on-surface-variant">LATENCY: 42MS</span></div></div><main class="w-full flex-1 bg-surface"><div class="flex flex-col w-full">
+<!-- Content Area Wrapper -->
+<div class="p-space-xl flex flex-col gap-space-lg">
+<!-- Page Header & Global Pipeline Actions -->
+<div class="flex flex-col xl:flex-row xl:items-center justify-between gap-space-md">
+<!-- Title & Branding Scope -->
+<div class="flex items-start gap-space-md">
+<!-- Brand Crimson Section Indicator Bar -->
+<div class="w-1.5 h-14 rounded-full bg-bb-status-faulted shrink-0 shadow-[0_0_12px_rgba(229,32,95,0.6)]"></div>
+<div class="flex flex-col">
+<div class="flex items-center gap-space-sm flex-wrap">
+<h1 class="font-headline-lg text-headline-lg text-on-surface tracking-tight">Honda EV Bookings</h1>
+<span class="px-2.5 py-0.5 rounded-full bg-surface-container-high text-bb-blue-bright font-label-caps text-label-caps border border-bb-border-subtle tracking-wider">
+              1,420 ACTIVE RECORDS
+            </span>
+<span class="flex items-center gap-1.5 px-2 py-0.5 rounded bg-surface-container text-bb-mint font-data-mono text-data-mono">
+<span class="w-1.5 h-1.5 rounded-full bg-bb-status-available animate-pulse"></span>
+              DIRECT GATEWAY SYNC: LIVE
+            </span>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant mt-1">
+            Two-phase charging hardware settlement pipeline for Honda Motor India dealership network
+          </p>
+</div>
+</div>
+<!-- Action Cluster -->
+<div class="flex items-center gap-space-sm flex-wrap">
+<button class="flex items-center gap-2 px-space-md py-2.5 rounded-lg bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-label-ui text-label-ui transition-all shadow-sm">
+<span class="material-symbols-outlined text-base text-secondary">file_download</span>
+<span>Export CSV / XLSX</span>
+</button>
+<button class="flex items-center gap-2 px-space-md py-2.5 rounded-lg bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-label-ui text-label-ui transition-all shadow-sm">
+<span class="material-symbols-outlined text-base text-secondary-container">forward_to_inbox</span>
+<span>Batch Resend Links</span>
+</button>
+<button class="flex items-center gap-2 px-space-lg py-2.5 rounded-lg bg-primary-container hover:brightness-110 text-on-primary-container font-label-ui text-label-ui shadow-[0_0_16px_rgba(33,96,230,0.4)] transition-all">
+<span class="material-symbols-outlined text-base font-bold">add</span>
+<span>New Booking</span>
+</button>
+</div>
+</div>
+<!-- Summary KPI Counter Bar -->
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-space-sm">
+<!-- Total Bookings -->
+<div class="p-space-md rounded-xl bg-surface-container-low border-t-2 border-primary-container flex flex-col justify-between shadow-md">
+<div class="flex items-center justify-between text-on-surface-variant">
+<span class="font-label-caps text-label-caps uppercase text-outline">Total Bookings</span>
+<span class="material-symbols-outlined text-base text-primary">inventory_2</span>
+</div>
+<div class="mt-2 flex items-baseline justify-between">
+<span class="font-headline-lg text-headline-lg text-on-surface font-headline-md tracking-tight">1,420</span>
+<span class="font-data-mono text-data-mono text-bb-mint">100% Volume</span>
+</div>
+<div class="w-full bg-surface-container-highest h-1 rounded-full mt-3 overflow-hidden">
+<div class="bg-bb-blue-bright h-full w-full"></div>
+</div>
+</div>
+<!-- In Survey Phase -->
+<div class="p-space-md rounded-xl bg-surface-container-low border-t-2 border-bb-status-preparing flex flex-col justify-between shadow-md">
+<div class="flex items-center justify-between text-on-surface-variant">
+<span class="font-label-caps text-label-caps uppercase text-outline">In Survey Phase</span>
+<span class="material-symbols-outlined text-base text-bb-status-preparing">engineering</span>
+</div>
+<div class="mt-2 flex items-baseline justify-between">
+<span class="font-headline-lg text-headline-lg text-on-surface tracking-tight">578</span>
+<span class="font-data-mono text-data-mono text-secondary">₹10.23 L</span>
+</div>
+<div class="w-full bg-surface-container-highest h-1 rounded-full mt-3 overflow-hidden">
+<div class="bg-bb-status-preparing h-full" style="width: 40.7%;"></div>
+</div>
+</div>
+<!-- Kit Locked -->
+<div class="p-space-md rounded-xl bg-surface-container-low border-t-2 border-outline-variant flex flex-col justify-between shadow-md">
+<div class="flex items-center justify-between text-on-surface-variant">
+<span class="font-label-caps text-label-caps uppercase text-outline">Kit Locked</span>
+<span class="material-symbols-outlined text-base text-outline">lock</span>
+</div>
+<div class="mt-2 flex items-baseline justify-between">
+<span class="font-headline-lg text-headline-lg text-on-surface tracking-tight">435</span>
+<span class="font-data-mono text-data-mono text-on-surface-variant">Pre-Survey Clearance</span>
+</div>
+<div class="w-full bg-surface-container-highest h-1 rounded-full mt-3 overflow-hidden">
+<div class="bg-outline h-full" style="width: 30.6%;"></div>
+</div>
+</div>
+<!-- Kit Payment Pending -->
+<div class="p-space-md rounded-xl bg-surface-container-low border-t-2 border-bb-status-faulted flex flex-col justify-between shadow-md">
+<div class="flex items-center justify-between text-on-surface-variant">
+<span class="font-label-caps text-label-caps uppercase text-outline">Kit Payment Pending</span>
+<span class="material-symbols-outlined text-base text-bb-status-faulted">pending_actions</span>
+</div>
+<div class="mt-2 flex items-baseline justify-between">
+<span class="font-headline-lg text-headline-lg text-tertiary tracking-tight">312</span>
+<span class="font-data-mono text-data-mono text-error">₹1.78 Cr</span>
+</div>
+<div class="w-full bg-surface-container-highest h-1 rounded-full mt-3 overflow-hidden">
+<div class="bg-bb-status-faulted h-full" style="width: 21.9%;"></div>
+</div>
+</div>
+<!-- Ready for Installation -->
+<div class="p-space-md rounded-xl bg-surface-container-low border-t-2 border-bb-status-available flex flex-col justify-between shadow-md">
+<div class="flex items-center justify-between text-on-surface-variant">
+<span class="font-label-caps text-label-caps uppercase text-outline">Ready for Installation</span>
+<span class="material-symbols-outlined text-base text-bb-status-available">electric_bolt</span>
+</div>
+<div class="mt-2 flex items-baseline justify-between">
+<span class="font-headline-lg text-headline-lg text-on-surface tracking-tight">530</span>
+<span class="font-data-mono text-data-mono text-bb-mint">₹3.03 Cr</span>
+</div>
+<div class="w-full bg-surface-container-highest h-1 rounded-full mt-3 overflow-hidden">
+<div class="bg-bb-status-available h-full" style="width: 37.3%;"></div>
+</div>
+</div>
+</div>
+<!-- Multi-Segment Stage Distribution Bar -->
+<div class="p-space-md rounded-xl bg-surface-container-low shadow-sm flex flex-col gap-space-xs">
+<div class="flex items-center justify-between text-on-surface-variant">
+<div class="flex items-center gap-space-xs">
+<span class="font-label-caps text-label-caps uppercase text-primary">Fleet Pipeline Allocation</span>
+<span class="text-xs text-outline">• Live settlement ratio across 149 OEM dealerships</span>
+</div>
+<span class="font-data-mono text-data-mono text-secondary">92.4% SLA COMPLIANCE</span>
+</div>
+<!-- Segment visual bar -->
+<div class="w-full h-3 rounded-full bg-surface-container-highest flex overflow-hidden">
+<div class="h-full bg-bb-status-available" style="width: 37.3%;" title="Ready for Installation (530)"></div>
+<div class="h-full bg-bb-status-preparing" style="width: 25.2%;" title="Survey Phase (358)"></div>
+<div class="h-full bg-primary-container" style="width: 15.5%;" title="Survey Completed (220)"></div>
+<div class="h-full bg-bb-status-faulted" style="width: 22.0%;" title="Payment Pending (312)"></div>
+</div>
+<div class="flex items-center gap-space-md flex-wrap pt-1 text-xs">
+<div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-bb-status-available"></span><span class="font-body-sm text-body-sm text-on-surface-variant">Installation Ready (530)</span></div>
+<div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-bb-status-preparing"></span><span class="font-body-sm text-body-sm text-on-surface-variant">Survey Active (358)</span></div>
+<div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-primary-container"></span><span class="font-body-sm text-body-sm text-on-surface-variant">Survey Cleared (220)</span></div>
+<div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-bb-status-faulted"></span><span class="font-body-sm text-body-sm text-on-surface-variant">Kit Payment Due (312)</span></div>
+</div>
+</div>
+<!-- Granular Filters Bar & Omnisearch -->
+<div class="p-space-md rounded-xl bg-surface-container-low shadow-sm flex flex-col gap-space-md">
+<!-- Search & Date Filter Row -->
+<div class="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-space-md">
+<!-- Omnisearch filter field -->
+<div class="relative flex-1">
+<span class="material-symbols-outlined absolute left-3 top-2.5 text-outline text-lg pointer-events-none">search</span>
+<input class="w-full bg-surface-container text-on-surface font-body-sm text-body-sm pl-10 pr-4 py-2.5 rounded-lg outline-none placeholder:text-outline focus:bg-surface-container-high focus:ring-1 focus:ring-bb-blue-bright transition-all" placeholder="Filter by customer name, VIN, chassis, or booking ID..." type="text" value=""/>
+</div>
+<!-- Date Range Filter & Presets -->
+<div class="flex items-center gap-space-xs flex-wrap sm:flex-nowrap">
+<div class="flex items-center gap-2 px-space-md py-2 rounded-lg bg-surface-container text-on-surface font-data-mono text-data-mono">
+<span class="material-symbols-outlined text-sm text-secondary">date_range</span>
+<span>01 May 2024 - 18 May 2024</span>
+</div>
+<div class="flex items-center rounded-lg bg-surface-container p-0.5">
+<button class="px-2.5 py-1.5 rounded-md font-label-caps text-label-caps text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors">TODAY</button>
+<button class="px-2.5 py-1.5 rounded-md font-label-caps text-label-caps text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors">LAST 7D</button>
+<button class="px-2.5 py-1.5 rounded-md font-label-caps text-label-caps bg-primary-container text-on-primary-container font-bold">MTD</button>
+</div>
+</div>
+</div>
+<!-- Dropdown Control Filters Row -->
+<div class="flex items-center gap-space-sm flex-wrap">
+<!-- Stage Filter -->
+<div class="relative">
+<select class="appearance-none bg-surface-container text-on-surface font-label-ui text-label-ui py-2 pl-3 pr-8 rounded-lg outline-none focus:ring-1 focus:ring-bb-blue-bright cursor-pointer">
+<option>All Stages</option>
+<option>Stage 1: Survey</option>
+<option>Stage 2: Charger Kit</option>
+</select>
+<span class="material-symbols-outlined absolute right-2 top-2.5 text-outline text-base pointer-events-none">expand_more</span>
+</div>
+<!-- Status Filter -->
+<div class="relative">
+<select class="appearance-none bg-surface-container text-on-surface font-label-ui text-label-ui py-2 pl-3 pr-8 rounded-lg outline-none focus:ring-1 focus:ring-bb-blue-bright cursor-pointer">
+<option>All Statuses</option>
+<option>PAUSE</option>
+<option>INITIATE SURVEY</option>
+<option>LOCKED</option>
+<option>KIT PAYMENT PENDING</option>
+<option>INITIATE INSTALLATION</option>
+</select>
+<span class="material-symbols-outlined absolute right-2 top-2.5 text-outline text-base pointer-events-none">expand_more</span>
+</div>
+<!-- Channel Filter -->
+<div class="relative">
+<select class="appearance-none bg-surface-container text-on-surface font-label-ui text-label-ui py-2 pl-3 pr-8 rounded-lg outline-none focus:ring-1 focus:ring-bb-blue-bright cursor-pointer">
+<option>All Channels</option>
+<option>Razorpay Link</option>
+<option>UPI QR / BharatQR</option>
+<option>NEFT/RTGS Virtual Account</option>
+</select>
+<span class="material-symbols-outlined absolute right-2 top-2.5 text-outline text-base pointer-events-none">expand_more</span>
+</div>
+<!-- Dealer Searchable Dropdown -->
+<div class="relative min-w-[220px]">
+<select class="w-full appearance-none bg-surface-container text-on-surface font-label-ui text-label-ui py-2 pl-3 pr-8 rounded-lg outline-none focus:ring-1 focus:ring-bb-blue-bright cursor-pointer">
+<option>All Dealers (149)</option>
+<option>Dakshin Honda (Bangalore)</option>
+<option>Ring Road Honda (Delhi)</option>
+<option>Sundaram Honda (Chennai)</option>
+<option>Arya Honda (Mumbai)</option>
+</select>
+<span class="material-symbols-outlined absolute right-2 top-2.5 text-outline text-base pointer-events-none">storefront</span>
+</div>
+<!-- Quick filter chips / Toggle -->
+<button class="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-container text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-label-ui text-label-ui transition-colors">
+<span class="material-symbols-outlined text-sm text-bb-status-preparing">star</span>
+<span>Starred Only</span>
+</button>
+<button class="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-container text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-label-ui text-label-ui transition-colors ml-auto">
+<span class="material-symbols-outlined text-base">restart_alt</span>
+<span>Reset Filters</span>
+</button>
+</div>
+</div>
+<!-- Telemetry Table & Bookings Ledger -->
+<div class="rounded-xl bg-surface-container-low shadow-lg overflow-hidden flex flex-col">
+<!-- High Density Table Container -->
+<div class="overflow-x-auto">
+<table class="w-full text-left border-collapse">
+<thead>
+<tr class="bg-surface-container-lowest text-outline font-label-caps text-label-caps tracking-wider uppercase h-11">
+<th class="py-3 px-space-md w-12 text-center">
+<input class="w-4 h-4 rounded bg-surface-container-high accent-primary-container cursor-pointer" type="checkbox"/>
+</th>
+<th class="py-3 px-space-md">Booking ID</th>
+<th class="py-3 px-space-md min-w-[200px]">Customer &amp; Vehicle</th>
+<th class="py-3 px-space-md min-w-[220px]">Dealer &amp; Hub</th>
+<th class="py-3 px-space-md min-w-[190px]">Phase 1: Survey Status</th>
+<th class="py-3 px-space-md min-w-[230px]">Phase 2: Kit Settlement</th>
+<th class="py-3 px-space-md min-w-[150px]">Last Update</th>
+<th class="py-3 px-space-md text-right pr-6">Actions</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-surface-container text-body-sm font-body-sm">
+<!-- ROW 1 -->
+<tr class="hover:bg-surface-container-high/60 transition-colors group">
+<td class="py-3.5 px-space-md text-center">
+<input class="w-4 h-4 rounded bg-surface-container accent-primary-container cursor-pointer" type="checkbox"/>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-xs text-outline group-hover:text-bb-mint">star</span>
+<a class="font-data-mono text-data-mono text-bb-blue-bright hover:underline font-bold" href="#">HND-2024-9541</a>
+</div>
+<span class="font-data-mono text-xs text-outline mt-0.5 block">RZP_LN_0821X</span>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col">
+<span class="font-label-ui text-label-ui text-on-surface font-semibold">Arjun Narayanan</span>
+<span class="font-data-mono text-data-mono text-on-surface-variant">+91 98450 18290</span>
+<span class="text-xs text-secondary-fixed mt-0.5">Honda Elevate EV • Apex Edition</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col">
+<span class="text-on-surface font-medium">Sundaram Honda</span>
+<span class="text-xs text-outline">Anna Salai Hub • TN-01</span>
+<span class="font-label-caps text-label-caps text-bb-mint mt-0.5">DEALER CODE: SND-044</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col gap-1 items-start">
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-bb-status-available/15 text-bb-status-available font-label-caps text-label-caps">
+<span class="material-symbols-outlined text-xs">check_circle</span>
+                    PAID (₹1,770)
+                  </span>
+<span class="text-xs text-on-surface-variant font-data-mono">Survey Completed • 16 May</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col gap-1 items-start">
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-bb-status-available/20 text-bb-status-available font-label-caps text-label-caps animate-pulse">
+<span class="material-symbols-outlined text-xs">local_shipping</span>
+                    INITIATE INSTALLATION
+                  </span>
+<span class="font-data-mono text-xs text-on-surface-variant">Paid ₹57,230 • Kit Dispatched</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col">
+<span class="font-data-mono text-data-mono text-on-surface">18 May 2024</span>
+<span class="font-data-mono text-xs text-outline">11:38 AM IST</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md text-right pr-6">
+<div class="flex items-center justify-end gap-1">
+<button class="p-1.5 rounded hover:bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors" title="View Detail">
+<span class="material-symbols-outlined text-base">visibility</span>
+</button>
+<button class="p-1.5 rounded hover:bg-surface-container text-on-surface-variant hover:text-bb-blue-bright transition-colors" title="Copy Payment Link">
+<span class="material-symbols-outlined text-base">content_copy</span>
+</button>
+<button class="p-1.5 rounded hover:bg-surface-container text-on-surface-variant hover:text-bb-mint transition-colors" title="Resend Notification">
+<span class="material-symbols-outlined text-base">send</span>
+</button>
+<button class="p-1.5 rounded hover:bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors" title="Options">
+<span class="material-symbols-outlined text-base">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- ROW 2 -->
+<tr class="hover:bg-surface-container-high/60 transition-colors group bg-surface-container-lowest/30">
+<td class="py-3.5 px-space-md text-center">
+<input class="w-4 h-4 rounded bg-surface-container accent-primary-container cursor-pointer" type="checkbox"/>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-xs text-outline group-hover:text-bb-mint">star</span>
+<a class="font-data-mono text-data-mono text-bb-blue-bright hover:underline font-bold" href="#">HND-2024-9540</a>
+</div>
+<span class="font-data-mono text-xs text-outline mt-0.5 block">RZP_LN_0820Q</span>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col">
+<span class="font-label-ui text-label-ui text-on-surface font-semibold">Shilpa Hegde</span>
+<span class="font-data-mono text-data-mono text-on-surface-variant">+91 99801 44321</span>
+<span class="text-xs text-secondary-fixed mt-0.5">Honda City e:HEV • V-Tech</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col">
+<span class="text-on-surface font-medium">Dakshin Honda</span>
+<span class="text-xs text-outline">Whitefield Hub • KA-04</span>
+<span class="font-label-caps text-label-caps text-bb-mint mt-0.5">DEALER CODE: DAK-102</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col gap-1 items-start">
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-bb-status-available/15 text-bb-status-available font-label-caps text-label-caps">
+<span class="material-symbols-outlined text-xs">check_circle</span>
+                    PAID (₹1,770)
+                  </span>
+<span class="text-xs text-on-surface-variant font-data-mono">Survey Approved • 17 May</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col gap-1 items-start">
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-bb-status-faulted/20 text-bb-status-faulted font-label-caps text-label-caps">
+<span class="material-symbols-outlined text-xs">pending</span>
+                    KIT PAYMENT PENDING (₹57,230)
+                  </span>
+<span class="font-data-mono text-xs text-tertiary">Link active 2d ago • WhatsApp sent</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col">
+<span class="font-data-mono text-data-mono text-on-surface">18 May 2024</span>
+<span class="font-data-mono text-xs text-outline">11:29 AM IST</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md text-right pr-6">
+<div class="flex items-center justify-end gap-1">
+<button class="p-1.5 rounded hover:bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors" title="View Detail">
+<span class="material-symbols-outlined text-base">visibility</span>
+</button>
+<button class="p-1.5 rounded hover:bg-surface-container text-on-surface-variant hover:text-bb-blue-bright transition-colors" title="Copy Payment Link">
+<span class="material-symbols-outlined text-base">content_copy</span>
+</button>
+<button class="p-1.5 rounded hover:bg-surface-container text-bb-status-faulted transition-colors" title="Resend Notification">
+<span class="material-symbols-outlined text-base">notification_important</span>
+</button>
+<button class="p-1.5 rounded hover:bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors" title="Options">
+<span class="material-symbols-outlined text-base">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- ROW 3 -->
+<tr class="hover:bg-surface-container-high/60 transition-colors group">
+<td class="py-3.5 px-space-md text-center">
+<input class="w-4 h-4 rounded bg-surface-container accent-primary-container cursor-pointer" type="checkbox"/>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-xs text-outline group-hover:text-bb-mint">star</span>
+<a class="font-data-mono text-data-mono text-bb-blue-bright hover:underline font-bold" href="#">HND-2024-9538</a>
+</div>
+<span class="font-data-mono text-xs text-outline mt-0.5 block">RZP_LN_0819K</span>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col">
+<span class="font-label-ui text-label-ui text-on-surface font-semibold">Rajiv Oberoi</span>
+<span class="font-data-mono text-data-mono text-on-surface-variant">+91 97110 59812</span>
+<span class="text-xs text-secondary-fixed mt-0.5">Honda Elevate EV • Elegance</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col">
+<span class="text-on-surface font-medium">Ring Road Honda</span>
+<span class="text-xs text-outline">Connaught Hub • DL-01</span>
+<span class="font-label-caps text-label-caps text-bb-mint mt-0.5">DEALER CODE: RRH-002</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col gap-1 items-start">
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-bb-status-preparing/15 text-bb-status-preparing font-label-caps text-label-caps">
+<span class="material-symbols-outlined text-xs">schedule</span>
+                    INITIATE SURVEY
+                  </span>
+<span class="text-xs text-on-surface-variant font-data-mono">₹1,770 link sent via SMS</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col gap-1 items-start">
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-surface-container-highest text-outline font-label-caps text-label-caps">
+<span class="material-symbols-outlined text-xs">lock</span>
+                    LOCKED
+                  </span>
+<span class="font-data-mono text-xs text-outline">Waiting for survey clearance</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col">
+<span class="font-data-mono text-data-mono text-on-surface">18 May 2024</span>
+<span class="font-data-mono text-xs text-outline">11:21 AM IST</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md text-right pr-6">
+<div class="flex items-center justify-end gap-1">
+<button class="p-1.5 rounded hover:bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors" title="View Detail">
+<span class="material-symbols-outlined text-base">visibility</span>
+</button>
+<button class="p-1.5 rounded hover:bg-surface-container text-on-surface-variant hover:text-bb-blue-bright transition-colors" title="Copy Payment Link">
+<span class="material-symbols-outlined text-base">content_copy</span>
+</button>
+<button class="p-1.5 rounded hover:bg-surface-container text-on-surface-variant hover:text-bb-mint transition-colors" title="Resend Notification">
+<span class="material-symbols-outlined text-base">send</span>
+</button>
+<button class="p-1.5 rounded hover:bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors" title="Options">
+<span class="material-symbols-outlined text-base">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- ROW 4 -->
+<tr class="hover:bg-surface-container-high/60 transition-colors group bg-surface-container-lowest/30">
+<td class="py-3.5 px-space-md text-center">
+<input class="w-4 h-4 rounded bg-surface-container accent-primary-container cursor-pointer" type="checkbox"/>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-xs text-outline group-hover:text-bb-mint">star</span>
+<a class="font-data-mono text-data-mono text-bb-blue-bright hover:underline font-bold" href="#">HND-2024-9533</a>
+</div>
+<span class="font-data-mono text-xs text-outline mt-0.5 block">RZP_LN_0811P</span>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col">
+<span class="font-label-ui text-label-ui text-on-surface font-semibold">Tariq Mansoor</span>
+<span class="font-data-mono text-data-mono text-on-surface-variant">+91 98200 66129</span>
+<span class="text-xs text-secondary-fixed mt-0.5">Honda Elevate EV • Apex Edition</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col">
+<span class="text-on-surface font-medium">Arya Honda</span>
+<span class="text-xs text-outline">Bandra West Hub • MH-02</span>
+<span class="font-label-caps text-label-caps text-bb-mint mt-0.5">DEALER CODE: ARY-088</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col gap-1 items-start">
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-bb-status-faulted/15 text-bb-status-faulted font-label-caps text-label-caps">
+<span class="material-symbols-outlined text-xs">pause_circle</span>
+                    PAUSE
+                  </span>
+<span class="text-xs text-error font-data-mono">Customer requested reschedule</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col gap-1 items-start">
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-surface-container-highest text-outline font-label-caps text-label-caps">
+<span class="material-symbols-outlined text-xs">lock</span>
+                    LOCKED
+                  </span>
+<span class="font-data-mono text-xs text-outline">Survey verification paused</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col">
+<span class="font-data-mono text-data-mono text-on-surface">18 May 2024</span>
+<span class="font-data-mono text-xs text-outline">11:05 AM IST</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md text-right pr-6">
+<div class="flex items-center justify-end gap-1">
+<button class="p-1.5 rounded hover:bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors" title="View Detail">
+<span class="material-symbols-outlined text-base">visibility</span>
+</button>
+<button class="p-1.5 rounded hover:bg-surface-container text-bb-mint transition-colors" title="Resume Process">
+<span class="material-symbols-outlined text-base">play_arrow</span>
+</button>
+<button class="p-1.5 rounded hover:bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors" title="Options">
+<span class="material-symbols-outlined text-base">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- ROW 5 -->
+<tr class="hover:bg-surface-container-high/60 transition-colors group">
+<td class="py-3.5 px-space-md text-center">
+<input class="w-4 h-4 rounded bg-surface-container accent-primary-container cursor-pointer" type="checkbox"/>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-xs text-outline group-hover:text-bb-mint">star</span>
+<a class="font-data-mono text-data-mono text-bb-blue-bright hover:underline font-bold" href="#">HND-2024-9531</a>
+</div>
+<span class="font-data-mono text-xs text-outline mt-0.5 block">RZP_LN_0809M</span>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col">
+<span class="font-label-ui text-label-ui text-on-surface font-semibold">Tanvi Deshmukh</span>
+<span class="font-data-mono text-data-mono text-on-surface-variant">+91 98455 20119</span>
+<span class="text-xs text-secondary-fixed mt-0.5">Honda Elevate EV • Apex Edition</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col">
+<span class="text-on-surface font-medium">Dakshin Honda</span>
+<span class="text-xs text-outline">Whitefield Hub • KA-04</span>
+<span class="font-label-caps text-label-caps text-bb-mint mt-0.5">DEALER CODE: DAK-102</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col gap-1 items-start">
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-bb-status-available/15 text-bb-status-available font-label-caps text-label-caps">
+<span class="material-symbols-outlined text-xs">check_circle</span>
+                    PAID (₹1,770)
+                  </span>
+<span class="text-xs text-on-surface-variant font-data-mono">Survey Approved • 15 May</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col gap-1 items-start">
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-bb-status-available/20 text-bb-status-available font-label-caps text-label-caps">
+<span class="material-symbols-outlined text-xs">local_shipping</span>
+                    INITIATE INSTALLATION
+                  </span>
+<span class="font-data-mono text-xs text-bb-mint">Kit dispatched • Waybill: BB-8921</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col">
+<span class="font-data-mono text-data-mono text-on-surface">18 May 2024</span>
+<span class="font-data-mono text-xs text-outline">10:52 AM IST</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md text-right pr-6">
+<div class="flex items-center justify-end gap-1">
+<button class="p-1.5 rounded hover:bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors" title="View Detail">
+<span class="material-symbols-outlined text-base">visibility</span>
+</button>
+<button class="p-1.5 rounded hover:bg-surface-container text-on-surface-variant hover:text-bb-blue-bright transition-colors" title="Copy Payment Link">
+<span class="material-symbols-outlined text-base">content_copy</span>
+</button>
+<button class="p-1.5 rounded hover:bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors" title="Options">
+<span class="material-symbols-outlined text-base">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- ROW 6 -->
+<tr class="hover:bg-surface-container-high/60 transition-colors group bg-surface-container-lowest/30">
+<td class="py-3.5 px-space-md text-center">
+<input class="w-4 h-4 rounded bg-surface-container accent-primary-container cursor-pointer" type="checkbox"/>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-xs text-outline group-hover:text-bb-mint">star</span>
+<a class="font-data-mono text-data-mono text-bb-blue-bright hover:underline font-bold" href="#">HND-2024-9488</a>
+</div>
+<span class="font-data-mono text-xs text-outline mt-0.5 block">RZP_LN_0784D</span>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col">
+<span class="font-label-ui text-label-ui text-on-surface font-semibold">Vikramjit Kohli</span>
+<span class="font-data-mono text-data-mono text-on-surface-variant">+91 98111 87654</span>
+<span class="text-xs text-secondary-fixed mt-0.5">Honda Elevate EV • Elegance</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col">
+<span class="text-on-surface font-medium">Ring Road Honda</span>
+<span class="text-xs text-outline">Connaught Hub • DL-01</span>
+<span class="font-label-caps text-label-caps text-bb-mint mt-0.5">DEALER CODE: RRH-002</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col gap-1 items-start">
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-bb-status-available/15 text-bb-status-available font-label-caps text-label-caps">
+<span class="material-symbols-outlined text-xs">check_circle</span>
+                    PAID (₹1,770)
+                  </span>
+<span class="text-xs text-on-surface-variant font-data-mono">Survey Approved • 12 May</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col gap-1 items-start">
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-bb-status-faulted/20 text-bb-status-faulted font-label-caps text-label-caps">
+<span class="material-symbols-outlined text-xs">warning</span>
+                    KIT PAYMENT PENDING
+                  </span>
+<span class="font-data-mono text-xs text-error">Overdue 4 days • ₹57,230</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md">
+<div class="flex flex-col">
+<span class="font-data-mono text-data-mono text-on-surface">17 May 2024</span>
+<span class="font-data-mono text-xs text-outline">16:45 PM IST</span>
+</div>
+</td>
+<td class="py-3.5 px-space-md text-right pr-6">
+<div class="flex items-center justify-end gap-1">
+<button class="p-1.5 rounded hover:bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors" title="View Detail">
+<span class="material-symbols-outlined text-base">visibility</span>
+</button>
+<button class="p-1.5 rounded bg-error-container/40 text-on-error-container hover:bg-error-container transition-colors" title="Urgent Reminder">
+<span class="material-symbols-outlined text-base">notification_important</span>
+</button>
+<button class="p-1.5 rounded hover:bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors" title="Options">
+<span class="material-symbols-outlined text-base">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!-- Pagination & Ledger Footer Controls -->
+<div class="px-space-lg py-3.5 bg-surface-container-lowest flex flex-col sm:flex-row items-center justify-between gap-space-md">
+<!-- Records Counter & Page Density -->
+<div class="flex items-center gap-space-md">
+<span class="font-body-sm text-body-sm text-on-surface-variant">
+            Showing <strong class="text-on-surface">1-10</strong> of <strong class="text-on-surface">1,420</strong> bookings
+          </span>
+<div class="flex items-center gap-2">
+<span class="font-label-caps text-label-caps text-outline uppercase">Per page:</span>
+<select class="bg-surface-container text-on-surface font-data-mono text-data-mono px-2 py-1 rounded outline-none cursor-pointer">
+<option>10</option>
+<option selected="">25</option>
+<option>50</option>
+<option>100</option>
+</select>
+</div>
+</div>
+<!-- Numeric Pagination Controls -->
+<div class="flex items-center gap-1">
+<button class="p-1.5 rounded bg-surface-container hover:bg-surface-container-high text-on-surface-variant disabled:opacity-40" disabled="">
+<span class="material-symbols-outlined text-base">chevron_left</span>
+</button>
+<button class="w-8 h-8 rounded bg-primary-container text-on-primary-container font-label-ui text-label-ui font-bold shadow-sm">1</button>
+<button class="w-8 h-8 rounded bg-surface-container hover:bg-surface-container-high text-on-surface-variant font-label-ui text-label-ui">2</button>
+<button class="w-8 h-8 rounded bg-surface-container hover:bg-surface-container-high text-on-surface-variant font-label-ui text-label-ui">3</button>
+<span class="px-1.5 text-outline font-data-mono">...</span>
+<button class="w-8 h-8 rounded bg-surface-container hover:bg-surface-container-high text-on-surface-variant font-label-ui text-label-ui">142</button>
+<button class="p-1.5 rounded bg-surface-container hover:bg-surface-container-high text-on-surface-variant">
+<span class="material-symbols-outlined text-base">chevron_right</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Telemetry Footnote & Audit Sync Note -->
+<div class="flex items-center justify-between text-outline text-xs px-2">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-sm text-bb-mint">verified_user</span>
+<span>Razorpay Dual-Phase Webhook Listener: <strong class="text-on-surface-variant font-data-mono">https://api.brightblu.com/v1/honda/settle/hook</strong></span>
+</div>
+<div class="flex items-center gap-3 font-data-mono">
+<span>SESSION RECONCILIATION: 100% PASS</span>
+<span>•</span>
+<span>PG RESYNC: 30s INTERVAL</span>
+</div>
+</div>
+</div>
+</div></main></div></body></html>

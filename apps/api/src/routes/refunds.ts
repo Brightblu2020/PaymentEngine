@@ -1,0 +1,122 @@
+import type { Prisma } from '@prisma/client';
+import { Router } from 'express';
+import { z } from 'zod';
+import { requireRole } from '../auth/middleware.js';
+import { prisma } from '../lib/db.js';
+import { toPaise } from '../lib/money.js';
+import { none, validate } from '../lib/validate.js';
+import { decideRefund, refundableBalance, requestRefund, submitRefund } from '../services/refunds.js';
+
+const REQUESTERS = requireRole('ADMIN', 'MANAGER', 'OPERATIONS');
+const MANAGER = requireRole('MANAGER');
+const IdParams = z.object({ id: z.string().uuid() });
+const RequestBody = z.object({ amountPaise: z.number().int().positive(), reason: z.string().trim().min(5, 'Give a reason (5+ characters)').max(500) }).strict();
+const DecisionBody = z.object({ note: z.string().trim().max(500).optional() }).strict();
+const ListQuery = z
+  .object({
+    tab: z.enum(['all', 'awaiting', 'closed']).default('all'),
+    status: z.enum(['REQUESTED', 'APPROVED', 'REJECTED', 'PROCESSING', 'PROCESSED', 'FAILED']).optional(),
+    page: z.coerce.number().int().min(1).max(10_000).default(1),
+  })
+  .strict();
+
+/** Mounted under /api/v1/payments */
+export const paymentRefundRouter = Router();
+
+paymentRefundRouter.get('/:id/refundable', REQUESTERS, validate({ params: IdParams, query: none }), async (req, res) => {
+  res.json({ balancePaise: await refundableBalance(String(req.params.id)) });
+});
+
+paymentRefundRouter.post('/:id/refunds', REQUESTERS, validate({ params: IdParams, body: RequestBody, query: none }), async (req, res) => {
+  const b = req.body as z.infer<typeof RequestBody>;
+  const r = await requestRefund(String(req.params.id), b.amountPaise, b.reason, req.user!, req.ip);
+  res.status(201).json({ id: r.id, kitAlreadyPaid: r.kitAlreadyPaid });
+});
+
+/** Mounted under /api/v1/refunds */
+export const refundRouter = Router();
+
+refundRouter.get('/', REQUESTERS, validate({ query: ListQuery }), async (req, res) => {
+  const q = ListQuery.parse(req.query);
+  const me = req.user!;
+  const where: Prisma.RefundWhereInput =
+    q.tab === 'awaiting'
+      ? { status: 'REQUESTED', requestedById: { not: me.id } }
+      : q.tab === 'closed'
+        ? { status: { in: ['PROCESSED', 'REJECTED'] } }
+        : q.status
+          ? { status: q.status }
+          : {};
+  const [total, rows, counts, processedSum] = await Promise.all([
+    prisma.refund.count({ where }),
+    prisma.refund.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip: (q.page - 1) * 20,
+      take: 20,
+      include: {
+        requestedBy: { select: { id: true, name: true, role: true } },
+        approvedBy: { select: { name: true } },
+        payment: { select: { razorpayPaymentId: true, amountPaise: true, bookingStage: { select: { stage: true, booking: { select: { bookingId: true, customerName: true, dealer: { select: { name: true } } } } } } } },
+      },
+    }),
+    prisma.refund.groupBy({ by: ['status'], _count: true, _sum: { amountPaise: true } }),
+    prisma.refund.aggregate({ where: { status: 'PROCESSED' }, _sum: { amountPaise: true }, _count: true }),
+  ]);
+  const awaitingMine = me.role === 'MANAGER' ? await prisma.refund.count({ where: { status: 'REQUESTED', requestedById: { not: me.id } } }) : 0;
+  const c = (s: string) => counts.find((x) => x.status === s);
+  res.json({
+    page: q.page,
+    pageSize: 20,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / 20)),
+    summary: {
+      all: counts.reduce((n, x) => n + x._count, 0),
+      awaitingMine,
+      closed: (c('PROCESSED')?._count ?? 0) + (c('REJECTED')?._count ?? 0),
+      requestedPaise: toPaise(c('REQUESTED')?._sum.amountPaise),
+      requestedCount: c('REQUESTED')?._count ?? 0,
+      processedPaise: toPaise(processedSum._sum.amountPaise),
+      processedCount: processedSum._count,
+    },
+    items: rows.map((r) => ({
+      id: r.id,
+      status: r.status,
+      amountPaise: toPaise(r.amountPaise),
+      reason: r.reason,
+      kitAlreadyPaid: r.kitAlreadyPaid,
+      razorpayRefundId: r.razorpayRefundId,
+      failureReason: r.failureReason,
+      decisionNote: r.decisionNote,
+      createdAt: r.createdAt,
+      decidedAt: r.decidedAt,
+      processedAt: r.processedAt,
+      requestedBy: r.requestedBy,
+      approvedBy: r.approvedBy?.name ?? null,
+      razorpayPaymentId: r.payment.razorpayPaymentId,
+      paymentAmountPaise: toPaise(r.payment.amountPaise),
+      stage: r.payment.bookingStage.stage,
+      bookingId: r.payment.bookingStage.booking.bookingId,
+      customerName: r.payment.bookingStage.booking.customerName,
+      dealerName: r.payment.bookingStage.booking.dealer.name,
+      canDecide: me.role === 'MANAGER' && r.status === 'REQUESTED' && r.requestedById !== me.id,
+    })),
+  });
+});
+
+refundRouter.post('/:id/approve', MANAGER, validate({ params: IdParams, body: DecisionBody, query: none }), async (req, res) => {
+  const r = await decideRefund(String(req.params.id), true, (req.body as z.infer<typeof DecisionBody>).note ?? null, req.user!, req.ip);
+  res.json({ id: r.id, status: r.status });
+});
+
+refundRouter.post('/:id/reject', MANAGER, validate({ params: IdParams, body: DecisionBody, query: none }), async (req, res) => {
+  const r = await decideRefund(String(req.params.id), false, (req.body as z.infer<typeof DecisionBody>).note ?? null, req.user!, req.ip);
+  res.json({ id: r.id, status: r.status });
+});
+
+/** Retry a FAILED refund. Manager only, same as approval. */
+refundRouter.post('/:id/retry', MANAGER, validate({ params: IdParams, query: none }), async (req, res) => {
+  await submitRefund(String(req.params.id), req.user!, req.ip);
+  const r = await prisma.refund.findUniqueOrThrow({ where: { id: String(req.params.id) } });
+  res.json({ id: r.id, status: r.status });
+});

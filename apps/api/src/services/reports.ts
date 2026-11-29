@@ -1,0 +1,488 @@
+import type { Prisma } from '@prisma/client';
+import type { Response } from 'express';
+import PDFDocument from 'pdfkit';
+import { z } from 'zod';
+import { prisma } from '../lib/db.js';
+import { toPaise } from '../lib/money.js';
+import { dealerDues } from './dealerDues.js';
+
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const DAY = 86_400_000;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export const REPORT_TYPES = ['collections', 'invoices', 'refunds', 'settlements', 'pending', 'dues'] as const;
+export type ReportType = (typeof REPORT_TYPES)[number];
+
+const DateParam = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+export const ReportFilters = z
+  .object({
+    from: DateParam.optional(),
+    to: DateParam.optional(),
+    stage: z.enum(['SURVEY', 'INSTALLATION_KIT']).optional(),
+    channel: z.enum(['RAZORPAY_LINK', 'RAZORPAY_QR']).optional(),
+    dealerId: z.string().uuid().optional(),
+  })
+  .strict();
+export type Filters = z.infer<typeof ReportFilters>;
+
+type ColType = 'text' | 'date' | 'datetime' | 'money' | 'number';
+type Col = { key: string; label: string; type: ColType };
+type Row = Record<string, string | number | null>;
+
+/* ---------- formatting (IST, Indian rupees) ---------- */
+
+const ist = (d: Date) => new Date(d.getTime() + IST_OFFSET_MS);
+export const fmtDate = (d: Date) => {
+  const x = ist(d);
+  return `${String(x.getUTCDate()).padStart(2, '0')} ${MONTHS[x.getUTCMonth()]} ${x.getUTCFullYear()}`;
+};
+const fmtDateTime = (d: Date) => {
+  const x = ist(d);
+  return `${fmtDate(d)} ${String(x.getUTCHours()).padStart(2, '0')}:${String(x.getUTCMinutes()).padStart(2, '0')}`;
+};
+const rupees = (paise: number) => (paise / 100).toFixed(2);
+const inr = (paise: number) => `Rs. ${new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(paise / 100)}`;
+
+/** Default range: 1st of this month (IST) to today. Returned as UTC bounds [from, to). */
+export function range(f: Filters, now = new Date()) {
+  const today = ist(now);
+  const monthStart = `${today.getUTCFullYear()}-${String(today.getUTCMonth() + 1).padStart(2, '0')}-01`;
+  const fromStr = f.from ?? monthStart;
+  const toStr = f.to ?? today.toISOString().slice(0, 10);
+  return { fromStr, toStr, from: new Date(Date.parse(`${fromStr}T00:00:00Z`) - IST_OFFSET_MS), to: new Date(Date.parse(`${toStr}T00:00:00Z`) - IST_OFFSET_MS + DAY) };
+}
+
+/* ---------- report definitions ---------- */
+
+type Def = {
+  title: string;
+  note?: string;
+  columns: Col[];
+  totalKeys: string[];
+  count(f: Filters): Promise<number>;
+  rows(f: Filters, skip: number, take: number): Promise<Row[]>;
+};
+
+const stageName = (s: string) => (s === 'SURVEY' ? 'Survey' : 'Installation Kit');
+const channelName = (c: string) => (c === 'RAZORPAY_QR' ? 'UPI QR' : 'Razorpay link');
+
+function paymentWhere(f: Filters): Prisma.PaymentWhereInput {
+  const r = range(f);
+  return {
+    status: { not: 'FAILED' },
+    capturedAt: { gte: r.from, lt: r.to },
+    ...(f.channel ? { channel: f.channel } : {}),
+    bookingStage: { ...(f.stage ? { stage: f.stage } : {}), ...(f.dealerId ? { booking: { dealerId: f.dealerId } } : {}) },
+  };
+}
+
+const DEFS: Record<ReportType, Def> = {
+  dues: {
+    title: 'Dealer dues',
+    note: 'Open (sent, unpaid) requests as of now, per dealer. The date range and channel filter do not apply.',
+    columns: [
+      { key: 'dealer', label: 'Dealer', type: 'text' },
+      { key: 'code', label: 'Code', type: 'text' },
+      { key: 'city', label: 'City', type: 'text' },
+      { key: 'open', label: 'Open requests', type: 'number' },
+      { key: 'survey', label: 'Survey pending (₹)', type: 'money' },
+      { key: 'kit', label: 'Kit pending (₹)', type: 'money' },
+      { key: 'total', label: 'Total pending (₹)', type: 'money' },
+      { key: 'oldest', label: 'Oldest (days)', type: 'number' },
+      { key: 'a0', label: '0-7 days (₹)', type: 'money' },
+      { key: 'a8', label: '8-15 days (₹)', type: 'money' },
+      { key: 'a16', label: '16-30 days (₹)', type: 'money' },
+      { key: 'a30', label: '30+ days (₹)', type: 'money' },
+      { key: 'followUps', label: 'Follow-ups', type: 'number' },
+      { key: 'month', label: 'Collected this month (₹)', type: 'money' },
+    ],
+    totalKeys: ['open', 'survey', 'kit', 'total', 'a0', 'a8', 'a16', 'a30', 'followUps', 'month'],
+    count: async (f) => (await dealerDues(duesFilters(f), { limit: 1 })).total,
+    rows: async (f, skip, take) =>
+      (await dealerDues(duesFilters(f), { limit: take, offset: skip })).items.map((d) => ({
+        dealer: d.dealerName,
+        code: d.dealerCode,
+        city: d.city,
+        open: d.openRequests,
+        survey: d.surveyPendingPaise,
+        kit: d.kitPendingPaise,
+        total: d.totalPendingPaise,
+        oldest: d.oldestPendingDays,
+        a0: d.age0to7Paise,
+        a8: d.age8to15Paise,
+        a16: d.age16to30Paise,
+        a30: d.age30plusPaise,
+        followUps: d.followUps,
+        month: d.collectedThisMonthPaise,
+      })),
+  },
+  collections: {
+    title: 'Collections',
+    columns: [
+      { key: 'date', label: 'Date (IST)', type: 'datetime' },
+      { key: 'paymentId', label: 'Razorpay payment', type: 'text' },
+      { key: 'bookingId', label: 'Booking ID', type: 'text' },
+      { key: 'dealer', label: 'Dealer', type: 'text' },
+      { key: 'stage', label: 'Stage', type: 'text' },
+      { key: 'channel', label: 'Channel', type: 'text' },
+      { key: 'method', label: 'Method', type: 'text' },
+      { key: 'amount', label: 'Amount (₹)', type: 'money' },
+      { key: 'refunded', label: 'Refunded (₹)', type: 'money' },
+      { key: 'net', label: 'Net (₹)', type: 'money' },
+    ],
+    totalKeys: ['amount', 'refunded', 'net'],
+    count: (f) => prisma.payment.count({ where: paymentWhere(f) }),
+    rows: async (f, skip, take) =>
+      (
+        await prisma.payment.findMany({
+          where: paymentWhere(f),
+          orderBy: [{ capturedAt: 'asc' }, { id: 'asc' }],
+          skip,
+          take,
+          include: { bookingStage: { include: { booking: { include: { dealer: { select: { name: true } } } } } } },
+        })
+      ).map((p) => ({
+        date: p.capturedAt?.toISOString() ?? null,
+        paymentId: p.razorpayPaymentId,
+        bookingId: p.bookingStage.bookingId,
+        dealer: p.bookingStage.booking.dealer.name,
+        stage: stageName(p.bookingStage.stage),
+        channel: channelName(p.channel),
+        method: p.method,
+        amount: toPaise(p.amountPaise),
+        refunded: toPaise(p.amountRefundedPaise),
+        net: toPaise(p.amountPaise) - toPaise(p.amountRefundedPaise),
+      })),
+  },
+
+  invoices: {
+    title: 'Invoice register',
+    columns: [
+      { key: 'date', label: 'Date', type: 'date' },
+      { key: 'invoiceNumber', label: 'Invoice number', type: 'text' },
+      { key: 'bookingId', label: 'Booking ID', type: 'text' },
+      { key: 'dealer', label: 'Dealer', type: 'text' },
+      { key: 'gstin', label: 'Dealer GSTIN', type: 'text' },
+      { key: 'state', label: 'Dealer state', type: 'text' },
+      { key: 'stage', label: 'Stage', type: 'text' },
+      { key: 'taxable', label: 'Taxable (₹)', type: 'money' },
+      { key: 'cgst', label: 'CGST (₹)', type: 'money' },
+      { key: 'sgst', label: 'SGST (₹)', type: 'money' },
+      { key: 'igst', label: 'IGST (₹)', type: 'money' },
+      { key: 'total', label: 'Total (₹)', type: 'money' },
+      { key: 'status', label: 'Zoho status', type: 'text' },
+    ],
+    totalKeys: ['taxable', 'cgst', 'sgst', 'igst', 'total'],
+    count: (f) => prisma.invoice.count({ where: invoiceWhere(f) }),
+    rows: async (f, skip, take) =>
+      (
+        await prisma.invoice.findMany({ where: invoiceWhere(f), orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], skip, take, include: { dealer: true, bookingStage: true } })
+      ).map((i) => ({
+        date: i.createdAt.toISOString(),
+        invoiceNumber: i.invoiceNumber,
+        bookingId: i.bookingStage.bookingId,
+        dealer: i.dealer.name,
+        gstin: i.dealer.gstin,
+        state: i.dealer.state,
+        stage: stageName(i.bookingStage.stage),
+        taxable: toPaise(i.taxablePaise),
+        cgst: toPaise(i.cgstPaise),
+        sgst: toPaise(i.sgstPaise),
+        igst: toPaise(i.igstPaise),
+        total: toPaise(i.totalPaise),
+        status: i.status,
+      })),
+  },
+
+  refunds: {
+    title: 'Refunds register',
+    columns: [
+      { key: 'date', label: 'Requested (IST)', type: 'datetime' },
+      { key: 'refundId', label: 'Razorpay refund', type: 'text' },
+      { key: 'paymentId', label: 'Razorpay payment', type: 'text' },
+      { key: 'bookingId', label: 'Booking ID', type: 'text' },
+      { key: 'dealer', label: 'Dealer', type: 'text' },
+      { key: 'stage', label: 'Stage', type: 'text' },
+      { key: 'amount', label: 'Amount (₹)', type: 'money' },
+      { key: 'status', label: 'Status', type: 'text' },
+      { key: 'reason', label: 'Reason', type: 'text' },
+      { key: 'requestedBy', label: 'Requested by', type: 'text' },
+      { key: 'approvedBy', label: 'Decided by', type: 'text' },
+    ],
+    totalKeys: ['amount'],
+    count: (f) => prisma.refund.count({ where: refundWhere(f) }),
+    rows: async (f, skip, take) =>
+      (
+        await prisma.refund.findMany({
+          where: refundWhere(f),
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          skip,
+          take,
+          include: { requestedBy: true, approvedBy: true, payment: { include: { bookingStage: { include: { booking: { include: { dealer: true } } } } } } },
+        })
+      ).map((r) => ({
+        date: r.createdAt.toISOString(),
+        refundId: r.razorpayRefundId,
+        paymentId: r.payment.razorpayPaymentId,
+        bookingId: r.payment.bookingStage.bookingId,
+        dealer: r.payment.bookingStage.booking.dealer.name,
+        stage: stageName(r.payment.bookingStage.stage),
+        amount: toPaise(r.amountPaise),
+        status: r.status,
+        reason: r.reason,
+        requestedBy: r.requestedBy.name,
+        approvedBy: r.approvedBy?.name ?? null,
+      })),
+  },
+
+  settlements: {
+    title: 'Razorpay settlements',
+    note: 'Synced by reconciliation. Stage, channel and dealer filters do not apply.',
+    columns: [
+      { key: 'date', label: 'Settled (IST)', type: 'datetime' },
+      { key: 'id', label: 'Settlement', type: 'text' },
+      { key: 'utr', label: 'UTR', type: 'text' },
+      { key: 'status', label: 'Status', type: 'text' },
+      { key: 'payments', label: 'Payments', type: 'number' },
+      { key: 'amount', label: 'Settled (₹)', type: 'money' },
+      { key: 'fees', label: 'Fees (₹)', type: 'money' },
+      { key: 'tax', label: 'Tax on fees (₹)', type: 'money' },
+    ],
+    totalKeys: ['amount', 'fees', 'tax', 'payments'],
+    count: (f) => prisma.razorpaySettlement.count({ where: settlementWhere(f) }),
+    rows: async (f, skip, take) =>
+      (
+        await prisma.razorpaySettlement.findMany({ where: settlementWhere(f), orderBy: [{ settledAt: 'asc' }, { id: 'asc' }], skip, take, include: { _count: { select: { payments: true } } } })
+      ).map((s) => ({
+        date: s.settledAt?.toISOString() ?? null,
+        id: s.id,
+        utr: s.utr,
+        status: s.status,
+        payments: s._count.payments,
+        amount: toPaise(s.amountPaise),
+        fees: toPaise(s.feesPaise),
+        tax: toPaise(s.taxPaise),
+      })),
+  },
+
+  pending: {
+    title: 'Pending follow-up (unpaid > 7 days)',
+    note: 'All requests sent more than 7 days ago and still unpaid. The date range does not apply.',
+    columns: [
+      { key: 'sentAt', label: 'Last sent (IST)', type: 'datetime' },
+      { key: 'days', label: 'Days unpaid', type: 'number' },
+      { key: 'bookingId', label: 'Booking ID', type: 'text' },
+      { key: 'customer', label: 'Customer', type: 'text' },
+      { key: 'dealer', label: 'Dealer', type: 'text' },
+      { key: 'stage', label: 'Stage', type: 'text' },
+      { key: 'channel', label: 'Channel', type: 'text' },
+      { key: 'sends', label: 'Times sent', type: 'number' },
+      { key: 'amount', label: 'Amount (₹)', type: 'money' },
+    ],
+    totalKeys: ['amount'],
+    count: (f) => prisma.paymentRequest.count({ where: pendingWhere(f) }),
+    rows: async (f, skip, take) =>
+      (
+        await prisma.paymentRequest.findMany({
+          where: pendingWhere(f),
+          orderBy: [{ lastSentAt: 'asc' }, { id: 'asc' }],
+          skip,
+          take,
+          include: { bookingStage: { include: { booking: { include: { dealer: true } } } } },
+        })
+      ).map((r) => ({
+        sentAt: r.lastSentAt?.toISOString() ?? null,
+        days: r.lastSentAt ? Math.floor((Date.now() - r.lastSentAt.getTime()) / DAY) : null,
+        bookingId: r.bookingStage.bookingId,
+        customer: r.bookingStage.booking.customerName,
+        dealer: r.bookingStage.booking.dealer.name,
+        stage: stageName(r.bookingStage.stage),
+        channel: channelName(r.channel),
+        sends: r.sendCount,
+        amount: toPaise(r.amountPaise),
+      })),
+  },
+};
+
+function duesFilters(f: Filters) {
+  return { page: 1, stage: f.stage, dealerId: f.dealerId, hasPending: 'true' as const };
+}
+
+function invoiceWhere(f: Filters): Prisma.InvoiceWhereInput {
+  const r = range(f);
+  return {
+    createdAt: { gte: r.from, lt: r.to },
+    ...(f.dealerId ? { dealerId: f.dealerId } : {}),
+    ...(f.stage ? { bookingStage: { stage: f.stage } } : {}),
+    ...(f.channel ? { payment: { channel: f.channel } } : {}),
+  };
+}
+function refundWhere(f: Filters): Prisma.RefundWhereInput {
+  const r = range(f);
+  return {
+    createdAt: { gte: r.from, lt: r.to },
+    payment: {
+      ...(f.channel ? { channel: f.channel } : {}),
+      bookingStage: { ...(f.stage ? { stage: f.stage } : {}), ...(f.dealerId ? { booking: { dealerId: f.dealerId } } : {}) },
+    },
+  };
+}
+function settlementWhere(f: Filters): Prisma.RazorpaySettlementWhereInput {
+  const r = range(f);
+  return { settledAt: { gte: r.from, lt: r.to } };
+}
+function pendingWhere(f: Filters): Prisma.PaymentRequestWhereInput {
+  return {
+    status: 'SENT',
+    lastSentAt: { lt: new Date(Date.now() - 7 * DAY) },
+    ...(f.channel ? { channel: f.channel } : {}),
+    bookingStage: { ...(f.stage ? { stage: f.stage } : {}), ...(f.dealerId ? { booking: { dealerId: f.dealerId } } : {}) },
+  };
+}
+
+/* ---------- running a report ---------- */
+
+const BATCH = 1000;
+
+/** Totals over all matching rows (walks the result in batches). */
+async function totalsFor(def: Def, f: Filters) {
+  const totals: Record<string, number> = Object.fromEntries(def.totalKeys.map((k) => [k, 0]));
+  for (let skip = 0; ; skip += BATCH) {
+    const rows = await def.rows(f, skip, BATCH);
+    for (const r of rows) for (const k of def.totalKeys) totals[k]! += Number(r[k] ?? 0);
+    if (rows.length < BATCH) break;
+  }
+  return totals;
+}
+
+/** First 50 rows + totals + by-channel/stage summary (collections). */
+export async function previewReport(type: ReportType, f: Filters) {
+  const def = DEFS[type];
+  const [count, rows, totals] = await Promise.all([def.count(f), def.rows(f, 0, 50), totalsFor(def, f)]);
+  let breakdown: { channel: string; stage: string; count: number; amount: number }[] | undefined;
+  if (type === 'collections') {
+    const map = new Map<string, { channel: string; stage: string; count: number; amount: number }>();
+    for (let skip = 0; ; skip += BATCH) {
+      const batch = await def.rows(f, skip, BATCH);
+      for (const r of batch) {
+        const key = `${r.channel}|${r.stage}`;
+        const e = map.get(key) ?? { channel: String(r.channel), stage: String(r.stage), count: 0, amount: 0 };
+        e.count++;
+        e.amount += Number(r.net ?? 0);
+        map.set(key, e);
+      }
+      if (batch.length < BATCH) break;
+    }
+    breakdown = [...map.values()];
+  }
+  const r = range(f);
+  return { type, title: def.title, note: def.note ?? null, period: { from: r.fromStr, to: r.toStr }, columns: def.columns, count, rows, totals, breakdown };
+}
+
+const cellText = (c: Col, v: string | number | null) => {
+  if (v == null) return '';
+  if (c.type === 'money') return rupees(Number(v));
+  if (c.type === 'date') return fmtDate(new Date(String(v)));
+  if (c.type === 'datetime') return fmtDateTime(new Date(String(v)));
+  return String(v);
+};
+const csvCell = (s: string) => (/[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+
+/** Streams CSV in batches: UTF-8 with BOM (Excel shows ₹ correctly), amounts with 2 decimals, a totals row at the end. */
+export async function streamCsv(type: ReportType, f: Filters, res: Response) {
+  const def = DEFS[type];
+  const r = range(f);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.attachment(`${type}-${r.fromStr}-to-${r.toStr}.csv`);
+  res.write('﻿' + def.columns.map((c) => csvCell(c.label)).join(',') + '\r\n');
+  const totals: Record<string, number> = Object.fromEntries(def.totalKeys.map((k) => [k, 0]));
+  let n = 0;
+  for (let skip = 0; ; skip += BATCH) {
+    const rows = await def.rows(f, skip, BATCH);
+    let chunk = '';
+    for (const row of rows) {
+      for (const k of def.totalKeys) totals[k]! += Number(row[k] ?? 0);
+      chunk += def.columns.map((c) => csvCell(cellText(c, row[c.key] ?? null))).join(',') + '\r\n';
+    }
+    n += rows.length;
+    if (chunk && !res.write(chunk)) await new Promise((ok) => res.once('drain', ok));
+    if (rows.length < BATCH) break;
+  }
+  const totalRow = def.columns.map((c, i) => (i === 0 ? 'TOTAL' : def.totalKeys.includes(c.key) ? (c.type === 'money' ? rupees(totals[c.key]!) : String(totals[c.key])) : ''));
+  res.end(totalRow.map(csvCell).join(',') + '\r\n');
+  return { rows: n, totals };
+}
+
+/** Server-side PDF: header, filters, generated by/at, table, totals row, page numbers. */
+export async function streamPdf(type: ReportType, f: Filters, res: Response, generatedBy: string, dealerName?: string | null) {
+  const def = DEFS[type];
+  const r = range(f);
+  const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 36, bufferPages: true });
+  res.type('application/pdf').attachment(`${type}-${r.fromStr}-to-${r.toStr}.pdf`);
+  doc.pipe(res);
+
+  const width = doc.page.width - 72;
+  const weights = def.columns.map((c) => (c.type === 'money' || c.type === 'number' ? 1 : c.key === 'reason' || c.key === 'dealer' ? 1.8 : 1.3));
+  const unit = width / weights.reduce((a, b) => a + b, 0);
+  const widths = weights.map((w) => w * unit);
+
+  const header = () => {
+    doc.rect(36, 30, width, 4).fill('#2160e6').fillColor('black');
+    doc.font('Helvetica-Bold').fontSize(14).text('BrightBlu Payment Engine', 36, 42);
+    doc.font('Helvetica').fontSize(11).text(def.title, 36, 60);
+    const filters = [
+      `Period: ${fmtDate(r.from)} to ${fmtDate(new Date(r.to.getTime() - 1))}`,
+      f.stage ? `Stage: ${stageName(f.stage)}` : null,
+      f.channel ? `Channel: ${channelName(f.channel)}` : null,
+      dealerName ? `Dealer: ${dealerName}` : null,
+    ].filter(Boolean);
+    doc.fontSize(8).fillColor('#555').text(`${filters.join('  •  ')}   |   Generated by ${generatedBy} on ${fmtDateTime(new Date())} IST`, 36, 76, { width });
+    if (def.note) doc.text(def.note, 36, 88, { width });
+    doc.fillColor('black');
+    doc.y = 104;
+  };
+  const line = (cells: string[], bold = false) => {
+    if (doc.y > doc.page.height - 60) {
+      doc.addPage();
+      header();
+      line(def.columns.map((c) => c.label.replace(' (₹)', ' (Rs.)')), true);
+    }
+    const y = doc.y;
+    let x = 36;
+    doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(7.5);
+    cells.forEach((c, i) => {
+      const col = def.columns[i]!;
+      doc.text(c, x + 2, y, { width: widths[i]! - 4, lineBreak: false, ellipsis: true, align: col.type === 'money' || col.type === 'number' ? 'right' : 'left' });
+      x += widths[i]!;
+    });
+    doc.y = y + 13;
+    if (bold) doc.moveTo(36, doc.y - 2).lineTo(36 + width, doc.y - 2).strokeColor('#ccc').stroke();
+  };
+
+  header();
+  line(def.columns.map((c) => c.label.replace(' (₹)', ' (Rs.)')), true);
+  const totals: Record<string, number> = Object.fromEntries(def.totalKeys.map((k) => [k, 0]));
+  let n = 0;
+  for (let skip = 0; ; skip += BATCH) {
+    const rows = await def.rows(f, skip, BATCH);
+    for (const row of rows) {
+      for (const k of def.totalKeys) totals[k]! += Number(row[k] ?? 0);
+      line(def.columns.map((c) => (c.type === 'money' ? inr(Number(row[c.key] ?? 0)).replace('Rs. ', '') : cellText(c, row[c.key] ?? null))));
+    }
+    n += rows.length;
+    if (rows.length < BATCH) break;
+  }
+  line(def.columns.map((c, i) => (i === 0 ? `TOTAL (${n} rows)` : def.totalKeys.includes(c.key) ? (c.type === 'money' ? inr(totals[c.key]!) : String(totals[c.key])) : '')), true);
+
+  const pages = doc.bufferedPageRange();
+  for (let i = 0; i < pages.count; i++) {
+    doc.switchToPage(i);
+    // Writing below the bottom margin would make pdfkit start a new page, so drop the margin for the footer.
+    const bottom = doc.page.margins.bottom;
+    doc.page.margins.bottom = 0;
+    doc.font('Helvetica').fontSize(8).fillColor('#777').text(`Page ${i + 1} of ${pages.count}`, 36, doc.page.height - 30, { width, align: 'right', lineBreak: false });
+    doc.page.margins.bottom = bottom;
+  }
+  doc.end();
+  return { rows: n, totals };
+}

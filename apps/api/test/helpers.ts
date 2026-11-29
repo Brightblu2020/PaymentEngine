@@ -1,0 +1,34 @@
+import type { Role } from '@prisma/client';
+import jwt from 'jsonwebtoken';
+import { prisma } from '../src/lib/db.js';
+
+/** Wipes every table. Refuses to run unless connected to a *_test database. */
+export async function resetDb() {
+  const [{ db }] = await prisma.$queryRaw<{ db: string }[]>`SELECT current_database() AS db`;
+  if (!db.endsWith('_test')) throw new Error(`Refusing to wipe ${db}`);
+  const tables = await prisma.$queryRaw<{ tablename: string }[]>`SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
+  await prisma.$executeRawUnsafe(`TRUNCATE TABLE ${tables.map((t) => `"${t.tablename}"`).join(', ')} RESTART IDENTITY CASCADE`);
+  // Reference data that the migrations insert: Honda is the default OEM for dealers and bookings.
+  await prisma.oem.create({ data: { id: HONDA_OEM_ID, name: 'Honda', code: 'HONDA', invoiceClientCode: 'HD' } });
+}
+
+export const HONDA_OEM_ID = '00000000-0000-4000-8000-000000000001';
+
+/** Creates a user and returns a ready session cookie. */
+export async function userWithCookie(role: Role, email = `${role.toLowerCase()}@test.local`) {
+  const u = await prisma.user.create({ data: { email, name: `Test ${role}`, role } });
+  return { id: u.id, cookie: `bb_session=${jwt.sign({ role }, process.env.JWT_SECRET!, { subject: u.id, expiresIn: 600 })}` };
+}
+
+export async function seedPricing() {
+  await prisma.setting.createMany({
+    data: [
+      { key: 'survey_amount_paise', value: 177000 },
+      { key: 'kit_amount_paise', value: 5723000 },
+      { key: 'gst_rate', value: 18 },
+      { key: 'gst_mode', value: 'INCLUSIVE' },
+      // Same as the migration default (Option A): company state 27 = Maharashtra.
+      { key: 'company', value: { stateCode: '27', stateName: 'Maharashtra', gstin: '' } },
+    ],
+  });
+}

@@ -1,0 +1,41 @@
+/** The payment fields we read (same names as Razorpay's payment entity). */
+export type GatewayPayment = {
+  id: string;
+  amount: number;
+  status: string;
+  method?: string | null;
+  vpa?: string | null;
+  fee?: number | null;
+  tax?: number | null;
+  created_at?: number | null;
+  error_code?: string | null;
+  error_description?: string | null;
+};
+
+export type GatewayRefund = { id: string; payment_id: string; amount: number; status: string; created_at?: number | null };
+export type GatewaySettlement = { id: string; amount: number; fees: number; tax: number; utr: string | null; status: string; created_at: number };
+
+/** Everything the app needs from Razorpay. Mock and real clients implement this. */
+export interface RazorpayClient {
+  readonly mode: 'mock' | 'test' | 'live';
+  createPaymentLink(input: {
+    amountPaise: number;
+    referenceId: string;
+    description: string;
+    customer: { name: string; email?: string; contact?: string };
+    notes: Record<string, string>;
+  }): Promise<{ id: string; shortUrl: string }>;
+  cancelPaymentLink(id: string): Promise<void>;
+  createUpiQr(input: { amountPaise: number; name: string; description: string; notes: Record<string, string> }): Promise<{ id: string; image: Buffer; closeBy: Date | null }>;
+  closeQr(id: string): Promise<void>;
+  createRefund(input: { paymentId: string; amountPaise: number; notes: Record<string, string> }): Promise<{ id: string; status: string }>;
+  /** Poller: current link status and its payments. */
+  fetchLink(id: string): Promise<{ status: string; payments: GatewayPayment[] }>;
+  /** Poller: current QR status and its payments. */
+  fetchQr(id: string): Promise<{ status: string; closeReason: string | null; payments: GatewayPayment[] }>;
+  /** Reconciliation: payments created in [from, to). Includes notes when Razorpay has them. */
+  listPayments(from: Date, to: Date): Promise<(GatewayPayment & { notes?: Record<string, string> | unknown[] | null })[]>;
+  listRefunds(from: Date, to: Date): Promise<GatewayRefund[]>;
+  /** Settlements in [from, to) and which payment IDs each one paid out. */
+  listSettlements(from: Date, to: Date): Promise<{ settlements: GatewaySettlement[]; paymentSettlement: Record<string, string> }>;
+}

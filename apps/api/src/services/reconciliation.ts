@@ -1,0 +1,223 @@
+import type { Prisma, ReconRunType, Role } from '@prisma/client';
+import { prisma } from '../lib/db.js';
+import { HttpError } from '../lib/errors.js';
+import { toPaise } from '../lib/money.js';
+import { capturePayment } from './payments.js';
+import { pollOpenRequests } from './poller.js';
+import { gatewayErrorMessage, razorpay } from './razorpay/index.js';
+
+export const MISMATCH_KINDS = [
+  'PAID_IN_RAZORPAY_NOT_IN_DB',
+  'AMOUNT_MISMATCH',
+  'INVOICE_MISSING',
+  'RECEIPT_NOT_SENT',
+  'DUPLICATE_PAYMENT_FOR_STAGE',
+  'REFUND_MISMATCH',
+  'SETTLEMENT_PENDING',
+] as const;
+export type MismatchKind = (typeof MISMATCH_KINDS)[number];
+
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+/** Grace periods before something counts as a mismatch. */
+const INVOICE_GRACE_MS = 1 * HOUR;
+const RECEIPT_GRACE_MS = 2 * HOUR;
+const REFUND_GRACE_MS = 1 * DAY;
+const SETTLEMENT_GRACE_MS = 4 * DAY; // T+2 working days, with weekend slack
+
+type Finding = { kind: MismatchKind; bookingId?: string | null; razorpayId?: string | null; expected?: Prisma.InputJsonValue; actual?: Prisma.InputJsonValue; autoResolvedNote?: string };
+
+const bookingOfPayment = (p: { bookingStage: { bookingId: string } }) => p.bookingStage.bookingId;
+
+/**
+ * Compares Razorpay (payments, refunds, settlements) with our DB for [from, to).
+ * 1. Runs the open-request poller first, so payments with a missed webhook are applied through the
+ *    webhook code path (idempotent). Those show up as auto-resolved PAID_IN_RAZORPAY_NOT_IN_DB items.
+ * 2. Syncs settlements, then records every remaining mismatch as an OPEN item (no duplicates of an
+ *    item that is already open from an earlier run).
+ */
+export async function runReconciliation(input: { type: ReconRunType; from: Date; to: Date; actor: { id: string; role: Role } | null; ip?: string | null }) {
+  const busy = await prisma.reconciliationRun.findFirst({ where: { status: 'RUNNING', createdAt: { gt: new Date(Date.now() - 30 * 60 * 1000) } } });
+  if (busy) throw new HttpError(409, 'RECON_RUNNING', 'A reconciliation run is already in progress');
+
+  const run = await prisma.reconciliationRun.create({ data: { type: input.type, periodFrom: input.from, periodTo: input.to, runById: input.actor?.id ?? null } });
+  await prisma.auditLog.create({
+    data: {
+      actorId: input.actor?.id ?? null,
+      actorRole: input.actor?.role ?? null,
+      action: 'RECON_STARTED',
+      entityType: 'reconciliation_run',
+      entityId: run.id,
+      after: { type: input.type, from: input.from.toISOString(), to: input.to.toISOString() },
+      ip: input.ip ?? null,
+    },
+  });
+
+  try {
+    const findings: Finding[] = [];
+    const gw = razorpay();
+    const now = Date.now();
+
+    // 1) Missed payments: Razorpay captured, our DB does not know the payment ID.
+    const rzpBefore = await gw.listPayments(input.from, input.to);
+    const captured = rzpBefore.filter((p) => p.status === 'captured' || p.status === 'refunded');
+    const known = async (ids: string[]) => new Set((await prisma.payment.findMany({ where: { razorpayPaymentId: { in: ids } }, select: { razorpayPaymentId: true } })).map((p) => p.razorpayPaymentId));
+    let knownIds = await known(captured.map((p) => p.id));
+    if (captured.some((p) => !knownIds.has(p.id))) {
+      await pollOpenRequests();
+      // Payments that carry our request ID in notes (QR payments do) can be applied directly.
+      for (const p of captured.filter((x) => !knownIds.has(x.id))) {
+        const reqId = p.notes && !Array.isArray(p.notes) ? (p.notes as Record<string, string>).payment_request_id : undefined;
+        if (!reqId) continue;
+        const r = await prisma.paymentRequest.findUnique({ where: { id: reqId }, select: { razorpayLinkId: true, razorpayQrId: true } });
+        if (r?.razorpayLinkId) await capturePayment({ linkId: r.razorpayLinkId }, p, 'poller');
+        else if (r?.razorpayQrId) await capturePayment({ qrId: r.razorpayQrId }, p, 'poller');
+      }
+      const after = await known(captured.map((p) => p.id));
+      for (const p of captured.filter((x) => !knownIds.has(x.id))) {
+        const fixed = after.has(p.id);
+        const dbp = fixed ? await prisma.payment.findUnique({ where: { razorpayPaymentId: p.id }, include: { bookingStage: true } }) : null;
+        findings.push({
+          kind: 'PAID_IN_RAZORPAY_NOT_IN_DB',
+          razorpayId: p.id,
+          bookingId: dbp ? bookingOfPayment(dbp) : null,
+          expected: { inDb: true },
+          actual: { amountPaise: p.amount, method: p.method ?? null, status: p.status },
+          autoResolvedNote: fixed ? 'Processed automatically through the webhook code path' : undefined,
+        });
+      }
+      knownIds = after;
+    }
+
+    // 2) Amount checks on payments we know.
+    const dbPayments = await prisma.payment.findMany({
+      where: { createdAt: { gte: input.from, lt: input.to }, status: { not: 'FAILED' } },
+      include: { paymentRequest: true, invoice: true, bookingStage: true },
+    });
+    const rzpById = new Map(rzpBefore.map((p) => [p.id, p]));
+    let matched = 0;
+    for (const p of dbPayments) {
+      const g = rzpById.get(p.razorpayPaymentId);
+      const expectedAmount = p.paymentRequest ? toPaise(p.paymentRequest.amountPaise) : toPaise(p.amountPaise);
+      const issues: Finding[] = [];
+      if (g && g.amount !== toPaise(p.amountPaise)) {
+        issues.push({ kind: 'AMOUNT_MISMATCH', bookingId: bookingOfPayment(p), razorpayId: p.razorpayPaymentId, expected: { dbAmountPaise: toPaise(p.amountPaise) }, actual: { razorpayAmountPaise: g.amount } });
+      } else if (toPaise(p.amountPaise) !== expectedAmount) {
+        issues.push({ kind: 'AMOUNT_MISMATCH', bookingId: bookingOfPayment(p), razorpayId: p.razorpayPaymentId, expected: { requestAmountPaise: expectedAmount }, actual: { paidPaise: toPaise(p.amountPaise) } });
+      }
+      const age = now - (p.capturedAt ?? p.createdAt).getTime();
+      if ((!p.invoice || !p.invoice.pdfPath) && age > INVOICE_GRACE_MS) {
+        issues.push({ kind: 'INVOICE_MISSING', bookingId: bookingOfPayment(p), razorpayId: p.razorpayPaymentId, expected: { invoice: 'with PDF' }, actual: { invoice: p.invoice ? `${p.invoice.invoiceNumber} without PDF` : null } });
+      }
+      if (p.paymentRequestId && age > RECEIPT_GRACE_MS) {
+        const receipt = await prisma.emailLog.count({ where: { paymentRequestId: p.paymentRequestId, template: 'RECEIPT', status: 'SENT' } });
+        if (!receipt) issues.push({ kind: 'RECEIPT_NOT_SENT', bookingId: bookingOfPayment(p), razorpayId: p.razorpayPaymentId, expected: { receipt: 'sent' }, actual: { receipt: null } });
+      }
+      findings.push(...issues);
+      if (issues.length === 0) matched++;
+    }
+
+    // 3) A stage paid more than once (money to refund).
+    const dupes = await prisma.payment.groupBy({
+      by: ['bookingStageId'],
+      where: { status: { in: ['CAPTURED', 'PARTIALLY_REFUNDED'] }, createdAt: { gte: input.from, lt: input.to } },
+      _count: true,
+      having: { bookingStageId: { _count: { gt: 1 } } },
+    });
+    for (const d of dupes) {
+      const stage = await prisma.bookingStage.findUniqueOrThrow({ where: { id: d.bookingStageId }, include: { payments: { where: { status: { in: ['CAPTURED', 'PARTIALLY_REFUNDED'] } } } } });
+      findings.push({
+        kind: 'DUPLICATE_PAYMENT_FOR_STAGE',
+        bookingId: stage.bookingId,
+        razorpayId: stage.payments.map((p) => p.razorpayPaymentId).join(','),
+        expected: { paymentsForStage: 1 },
+        actual: { paymentsForStage: d._count, stage: stage.stage },
+      });
+    }
+
+    // 4) Refunds: Razorpay vs DB status/amount, and refunds stuck in PROCESSING.
+    const rzpRefunds = await gw.listRefunds(input.from, input.to);
+    const dbRefunds = await prisma.refund.findMany({ where: { razorpayRefundId: { in: rzpRefunds.map((r) => r.id) } }, include: { payment: { include: { bookingStage: true } } } });
+    for (const g of rzpRefunds) {
+      const d = dbRefunds.find((x) => x.razorpayRefundId === g.id);
+      const dbDone = d?.status === 'PROCESSED';
+      const gwDone = g.status === 'processed';
+      if (!d || dbDone !== gwDone || toPaise(d.amountPaise) !== g.amount) {
+        findings.push({
+          kind: 'REFUND_MISMATCH',
+          razorpayId: g.id,
+          bookingId: d ? bookingOfPayment(d.payment) : null,
+          expected: d ? { status: d.status, amountPaise: toPaise(d.amountPaise) } : { inDb: true },
+          actual: { status: g.status, amountPaise: g.amount, paymentId: g.payment_id },
+        });
+      }
+    }
+    const stuck = await prisma.refund.findMany({ where: { status: 'PROCESSING', updatedAt: { lt: new Date(now - REFUND_GRACE_MS) } }, include: { payment: { include: { bookingStage: true } } } });
+    for (const r of stuck) {
+      if (findings.some((f) => f.kind === 'REFUND_MISMATCH' && f.razorpayId === r.razorpayRefundId)) continue;
+      findings.push({ kind: 'REFUND_MISMATCH', razorpayId: r.razorpayRefundId, bookingId: bookingOfPayment(r.payment), expected: { status: 'PROCESSED within 1 day' }, actual: { status: 'PROCESSING', since: r.updatedAt.toISOString() } });
+    }
+
+    // 5) Settlements: sync, then flag captured payments not settled in time.
+    const { settlements, paymentSettlement } = await gw.listSettlements(new Date(input.from.getTime() - 7 * DAY), input.to);
+    for (const s of settlements) {
+      await prisma.razorpaySettlement.upsert({
+        where: { id: s.id },
+        create: { id: s.id, amountPaise: BigInt(s.amount), feesPaise: BigInt(s.fees), taxPaise: BigInt(s.tax), utr: s.utr, status: s.status, settledAt: new Date(s.created_at * 1000) },
+        update: { amountPaise: BigInt(s.amount), feesPaise: BigInt(s.fees), taxPaise: BigInt(s.tax), utr: s.utr, status: s.status, settledAt: new Date(s.created_at * 1000), fetchedAt: new Date() },
+      });
+    }
+    for (const [paymentId, settlementId] of Object.entries(paymentSettlement)) {
+      if (settlements.some((s) => s.id === settlementId)) await prisma.payment.updateMany({ where: { razorpayPaymentId: paymentId, settlementId: null }, data: { settlementId } });
+    }
+    const unsettled = await prisma.payment.findMany({
+      where: { status: 'CAPTURED', settlementId: null, capturedAt: { gte: input.from, lt: new Date(Math.min(input.to.getTime(), now - SETTLEMENT_GRACE_MS)) } },
+      include: { bookingStage: true },
+    });
+    for (const p of unsettled) {
+      findings.push({ kind: 'SETTLEMENT_PENDING', bookingId: bookingOfPayment(p), razorpayId: p.razorpayPaymentId, expected: { settledWithinDays: 4 }, actual: { capturedAt: p.capturedAt?.toISOString() ?? null, settlementId: null } });
+    }
+
+    // Save items. An item already OPEN from an earlier run is not repeated.
+    let mismatched = 0;
+    let autoResolved = 0;
+    for (const f of findings) {
+      if (f.autoResolvedNote) {
+        autoResolved++;
+        await prisma.reconciliationItem.create({
+          data: { runId: run.id, kind: f.kind, bookingId: f.bookingId ?? null, razorpayId: f.razorpayId ?? null, expected: f.expected, actual: f.actual, status: 'RESOLVED', note: f.autoResolvedNote, resolvedAt: new Date() },
+        });
+        continue;
+      }
+      mismatched++;
+      const open = await prisma.reconciliationItem.findFirst({ where: { status: 'OPEN', kind: f.kind, razorpayId: f.razorpayId ?? null, bookingId: f.bookingId ?? null } });
+      if (open) continue;
+      await prisma.reconciliationItem.create({ data: { runId: run.id, kind: f.kind, bookingId: f.bookingId ?? null, razorpayId: f.razorpayId ?? null, expected: f.expected, actual: f.actual } });
+    }
+
+    const done = await prisma.reconciliationRun.update({ where: { id: run.id }, data: { status: 'COMPLETED', matched, mismatched, autoResolved, finishedAt: new Date() } });
+    await prisma.auditLog.create({ data: { actorId: input.actor?.id ?? null, actorRole: input.actor?.role ?? null, action: 'RECON_COMPLETED', entityType: 'reconciliation_run', entityId: run.id, after: { matched, mismatched, autoResolved } } });
+    return done;
+  } catch (e) {
+    const error = gatewayErrorMessage(e).slice(0, 1000);
+    await prisma.reconciliationRun.update({ where: { id: run.id }, data: { status: 'FAILED', error, finishedAt: new Date() } });
+    await prisma.auditLog.create({ data: { action: 'RECON_FAILED', entityType: 'reconciliation_run', entityId: run.id, after: { error } } });
+    throw e;
+  }
+}
+
+export async function resolveItem(itemId: string, note: string, actor: { id: string; role: Role }, ip?: string | null) {
+  return prisma.$transaction(async (tx) => {
+    const rows = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM reconciliation_items WHERE id = ${itemId}::uuid FOR UPDATE`;
+    if (!rows[0]) throw new HttpError(404, 'NOT_FOUND', 'Item not found');
+    if (rows[0].status !== 'OPEN') throw new HttpError(409, 'ALREADY_RESOLVED', 'This item is already resolved');
+    const item = await tx.reconciliationItem.update({ where: { id: itemId }, data: { status: 'RESOLVED', note, resolvedById: actor.id, resolvedAt: new Date() } });
+    await tx.auditLog.create({
+      data: { actorId: actor.id, actorRole: actor.role, action: 'RECON_ITEM_RESOLVED', entityType: 'reconciliation_item', entityId: itemId, before: { status: 'OPEN' }, after: { status: 'RESOLVED', note, kind: item.kind }, ip: ip ?? null },
+    });
+    return item;
+  });
+}
+
+/** Default window: the last 7 days, so late webhooks and settlements are re-checked every night. */
+export const defaultPeriod = (now = new Date()) => ({ from: new Date(now.getTime() - 7 * DAY), to: now });

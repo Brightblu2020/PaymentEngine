@@ -1,0 +1,269 @@
+export type Role = 'ADMIN' | 'MANAGER' | 'OPERATIONS' | 'ACCOUNTANT';
+export type User = { id: string; email: string; name: string; role: Role };
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+    public details?: Record<string, unknown>,
+  ) {
+    super(message);
+  }
+}
+
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`/api/v1${path}`, {
+    credentials: 'include',
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...init.headers },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new ApiError(res.status, body?.error?.code ?? 'UNKNOWN', body?.error?.message ?? 'Request failed', body?.error?.details);
+  }
+  return body as T;
+}
+
+export type Metric = { count: number; amountPaise: number };
+export type PeriodBlock = {
+  requestsSent: { count: number };
+  paymentsReceived: Metric;
+  collected: { amountPaise: number };
+  refunds: Metric;
+  newBookings: { count: number };
+};
+export type PaymentRow = {
+  id: string;
+  bookingId: string;
+  customerName: string;
+  carModel: string | null;
+  dealerName: string;
+  dealerCode: string;
+  city: string | null;
+  stage: 'SURVEY' | 'INSTALLATION_KIT';
+  stageStatus: 'PAUSE' | 'INITIATE_SURVEY' | 'LOCKED' | 'KIT_PAYMENT_PENDING' | 'INITIATE_INSTALLATION';
+  channel: 'RAZORPAY_LINK' | 'RAZORPAY_QR';
+  status: 'CREATED' | 'SENT' | 'PAID' | 'CANCELLED';
+  amountPaise: number;
+  lastSentAt: string | null;
+  paidAt: string | null;
+  createdBy: string | null;
+};
+export type Dashboard = {
+  generatedAt: string;
+  today: PeriodBlock;
+  thisMonth: PeriodBlock;
+  now: {
+    pending: Metric;
+    pendingOver7Days: Metric;
+    openMismatches: { count: number };
+    refundsAwaitingApproval: Metric;
+  };
+  followUpsDue: { id: string; dealerId: string; dealerName: string; bookingId: string | null; type: string; note: string | null; dueDate: string; createdBy: string | null }[];
+  pipeline: {
+    awaitingSurvey: number;
+    surveyPaid: number;
+    kitLocked: number;
+    kitUnlocked: number;
+    kitPaid: number;
+    overdue: number;
+  };
+  pendingFollowUps: PaymentRow[];
+  recentPayments: PaymentRow[];
+};
+
+/* ---------- Bookings ---------- */
+
+export type StageStatus = 'PAUSE' | 'INITIATE_SURVEY' | 'LOCKED' | 'KIT_PAYMENT_PENDING' | 'INITIATE_INSTALLATION';
+export type StageType = 'SURVEY' | 'INSTALLATION_KIT';
+export type Gst = { mode: 'INCLUSIVE' | 'EXCLUSIVE'; ratePercent: number; totalPaise: number; taxablePaise: number; gstPaise: number };
+export type DealerOption = { id: string; name: string; dealerCode: string; state: string | null };
+
+export type BookingListItem = {
+  bookingId: string;
+  customerName: string | null;
+  phone: string | null;
+  carModel: string | null;
+  city: string | null;
+  dealer: { id: string; name: string; dealerCode: string };
+  surveyStatus: StageStatus | null;
+  surveyAmountPaise: number;
+  surveyPaidAt: string | null;
+  kitStatus: StageStatus | null;
+  kitAmountPaise: number;
+  kitPaidAt: string | null;
+  detailsComplete: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type BookingList = {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  summary: { totalBookings: number; surveyPending: number; kitLocked: number; kitPaymentPending: number; readyForInstallation: number };
+  items: BookingListItem[];
+};
+
+/** Only bookingId and dealerId are required; the rest can be added later. */
+export type BookingInput = {
+  bookingId: string;
+  customerName: string;
+  phone: string;
+  email: string;
+  address: string;
+  city: string;
+  state: string;
+  pincode: string;
+  carModel: string;
+  dealerId: string;
+  remarks?: string | null;
+};
+type Nullable<T> = { [K in keyof T]: T[K] | null };
+
+export type TimelineEvent = {
+  id: string;
+  at: string;
+  kind: 'audit' | 'payment';
+  type: string;
+  title: string;
+  detail?: Record<string, unknown> | null;
+  actor?: string | null;
+};
+
+export type StageDetail = {
+  id: string;
+  stage: StageType;
+  status: StageStatus;
+  amountPaise: number;
+  gst: Gst;
+  unlockedAt: string | null;
+  paidAt: string | null;
+  canRequest: { allowed: boolean; reason: string | null; message: string | null };
+  paymentRequests: PaymentRequestView[];
+  payments: PaymentView[];
+  lastFailure: { at: string; reason: string | null } | null;
+};
+
+export type Channel = 'RAZORPAY_LINK' | 'RAZORPAY_QR';
+export type PaymentRequestView = {
+  id: string;
+  channel: Channel;
+  status: PaymentRow['status'];
+  amountPaise: number;
+  taxablePaise: number;
+  gstPaise: number;
+  gstMode: 'INCLUSIVE' | 'EXCLUSIVE' | null;
+  referenceId: string | null;
+  shortUrl: string | null;
+  hasQr: boolean;
+  qrCloseBy: string | null;
+  sendCount: number;
+  reissueCount: number;
+  cancelReason: string | null;
+  createdAt: string;
+  lastSentAt: string | null;
+  createdBy: string | null;
+};
+export type PaymentView = {
+  id: string;
+  status: 'FAILED' | 'CAPTURED' | 'REFUNDED' | 'PARTIALLY_REFUNDED';
+  channel: Channel;
+  amountPaise: number;
+  amountRefundedPaise: number;
+  refundablePaise: number;
+  razorpayPaymentId: string;
+  method: string | null;
+  vpa: string | null;
+  errorReason: string | null;
+  capturedAt: string | null;
+  createdAt: string;
+  invoice: { id: string; invoiceNumber: string; status: InvoiceStatus; hasPdf: boolean } | null;
+  refunds: BookingRefund[];
+};
+export type BookingRefund = {
+  id: string;
+  status: RefundStatus;
+  amountPaise: number;
+  reason: string;
+  kitAlreadyPaid: boolean;
+  failureReason: string | null;
+  decisionNote: string | null;
+  createdAt: string;
+  requestedBy: string;
+  approvedBy: string | null;
+  canDecide: boolean;
+};
+
+export type RequestPreview = { allowed: boolean; reason: string | null; defaultGstMode: 'INCLUSIVE' | 'EXCLUSIVE'; gst: Gst; to: string[]; subject: string; html: string };
+
+/* ---------- Invoices ---------- */
+
+export type InvoiceStatus = 'PENDING' | 'CREATED' | 'FAILED';
+export type InvoiceRow = {
+  id: string;
+  invoiceNumber: string;
+  bookingId: string;
+  stage: StageType;
+  dealer: { name: string; state: string | null; gstin: string | null };
+  taxablePaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  totalPaise: number;
+  status: InvoiceStatus;
+  hasPdf: boolean;
+  lastError: string | null;
+  createdAt: string;
+};
+export type InvoiceList = { page: number; pageSize: number; total: number; totalPages: number; summary: { count: number; totalPaise: number; taxPaise: number; failed: number }; items: InvoiceRow[] };
+
+/* ---------- Refunds ---------- */
+
+export type RefundStatus = 'REQUESTED' | 'APPROVED' | 'REJECTED' | 'PROCESSING' | 'PROCESSED' | 'FAILED';
+export type RefundRow = {
+  id: string;
+  status: RefundStatus;
+  amountPaise: number;
+  reason: string;
+  kitAlreadyPaid: boolean;
+  razorpayRefundId: string | null;
+  failureReason: string | null;
+  decisionNote: string | null;
+  createdAt: string;
+  decidedAt: string | null;
+  processedAt: string | null;
+  requestedBy: { id: string; name: string; role: Role };
+  approvedBy: string | null;
+  razorpayPaymentId: string;
+  paymentAmountPaise: number;
+  stage: StageType;
+  bookingId: string;
+  customerName: string;
+  dealerName: string;
+  canDecide: boolean;
+};
+export type RefundList = {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  summary: { all: number; awaitingMine: number; closed: number; requestedPaise: number; requestedCount: number; processedPaise: number; processedCount: number };
+  items: RefundRow[];
+};
+
+/* ---------- App config ---------- */
+
+export type AppConfig = { mode: string; razorpayMode: 'mock' | 'test' | 'live'; devTools: boolean };
+let configPromise: Promise<AppConfig> | null = null;
+/** Cached /auth/config (auth mode, Razorpay mode, dev tools flag). */
+export const getConfig = () => (configPromise ??= api<AppConfig>('/auth/config'));
+
+export type BookingDetail = {
+  booking: Nullable<Omit<BookingInput, 'dealerId' | 'bookingId'>> & { bookingId: string; detailsComplete: boolean; source: 'MANUAL' | 'API'; createdAt: string; updatedAt: string; createdBy: string | null };
+  dealer: { id: string; name: string; dealerCode: string; state: string | null; gstin: string | null; active: boolean };
+  stages: StageDetail[];
+  timeline: TimelineEvent[];
+};

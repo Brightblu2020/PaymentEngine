@@ -1,0 +1,30 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: bb-payment-engine-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bb
+      POSTGRES_PASSWORD: bb_local_dev
+      POSTGRES_DB: bb_payment_engine
+    ports:
+      - "5433:5432"
+    volumes:
+      - bb_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bb -d bb_payment_engine"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Dev mail catcher: SMTP on 1025, web UI on http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:v1.21.5
+    container_name: bb-payment-engine-mailpit
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+volumes:
+  bb_pgdata:
