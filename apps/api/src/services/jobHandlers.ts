@@ -2,6 +2,7 @@ import { prisma } from '../lib/db.js';
 import { toPaise } from '../lib/money.js';
 import { formatInr } from './email.js';
 import { sendBookingEmail } from './emailThread.js';
+import { failCommissioningReport, generateCommissioningReport } from './commissioningReport.js';
 import { createInvoiceForPayment, saveInvoicePdf, sendReceipt } from './invoices.js';
 import { registerJobHandler } from './jobs.js';
 import { cancelAtGateway, reissueQr, sendCancelNotice, STAGE_LABEL } from './paymentRequests.js';
@@ -76,4 +77,5 @@ export function registerAllJobHandlers() {
   registerJobHandler('SEND_CANCEL_NOTICE', sendCancelNotice);
   registerJobHandler('SEND_REFUND_PROCESSED', (id) => sendRefundEmail(id, 'REFUND_PROCESSED'));
   registerJobHandler('SEND_REFUND_INITIATED', (id) => sendRefundEmail(id, 'REFUND_INITIATED'));
+  registerJobHandler('COMMISSIONING_REPORT', generateCommissioningReport, failCommissioningReport);
 }

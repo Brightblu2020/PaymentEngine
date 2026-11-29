@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { StageCard, StageStatusChip, Timeline } from '../components/booking';
+import { CommissioningPanel } from '../components/commissioning';
 import { SendRequestPanel } from '../components/payments';
 import { Button, Card, EmptyState, Icon, StatusChip } from '../components/ui';
-import { api, ApiError, type BookingDetail as Detail } from '../lib/api';
+import { api, ApiError, type BookingDetail as Detail, type CommissioningView } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { formatDate } from '../lib/format';
 import { BOOKING_ROLES } from '../lib/nav';
@@ -29,12 +30,16 @@ export function BookingDetail() {
   const [filter, setFilter] = useState<'all' | 'payment' | 'audit'>('all');
   const [sendStage, setSendStage] = useState<'SURVEY' | 'INSTALLATION_KIT' | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [commissioning, setCommissioning] = useState<CommissioningView | null>(null);
 
   const load = useCallback(() => {
     setError(null);
     api<Detail>(`/bookings/${encodeURIComponent(id)}`)
       .then(setData)
       .catch((e: Error) => setError({ status: e instanceof ApiError ? e.status : 0, message: e.message }));
+    api<CommissioningView>(`/commissionings/by-booking/${encodeURIComponent(id)}`)
+      .then(setCommissioning)
+      .catch(() => setCommissioning(null));
   }, [id]);
   useEffect(load, [load]);
 
@@ -112,6 +117,16 @@ export function BookingDetail() {
                   <StageStatusChip status={survey?.status ?? null} />
                   <StageStatusChip status={kit?.status ?? null} />
                   <StatusChip tone="muted">{b.source === 'API' ? 'VIA API' : 'MANUAL'}</StatusChip>
+                  {commissioning?.current?.status === 'COMPLETED' && !commissioning.refundedAfterCommissioning && (
+                    <StatusChip tone="success" icon="ev_station">
+                      Commissioned
+                    </StatusChip>
+                  )}
+                  {commissioning?.refundedAfterCommissioning && (
+                    <StatusChip tone="danger" icon="warning" title="A commissioning is COMPLETED but the Installation Kit stage is no longer paid">
+                      Refunded after commissioning
+                    </StatusChip>
+                  )}
                   {!b.detailsComplete && (
                     <StatusChip tone="warning" icon="edit_note">
                       Details incomplete
@@ -180,6 +195,15 @@ export function BookingDetail() {
           />
         ))}
       </div>
+
+      <CommissioningPanel
+        data={commissioning}
+        canRelease={canEdit}
+        onChanged={(msg) => {
+          setToast(msg);
+          load();
+        }}
+      />
 
       {/* Timeline */}
       <Card className="p-space-lg flex flex-col gap-space-md">

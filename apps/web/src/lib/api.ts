@@ -267,3 +267,48 @@ export type BookingDetail = {
   stages: StageDetail[];
   timeline: TimelineEvent[];
 };
+
+export type CommissioningStatus = 'DRAFT' | 'SUBMITTED' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
+export type CommissioningCheck = { key: string; label: string; result: 'PASS' | 'WARNING'; value?: string | number | null; detail?: string };
+export type CommissioningView = {
+  kitStatus: StageStatus;
+  refundedAfterCommissioning: boolean;
+  current: null | {
+    id: string;
+    status: CommissioningStatus;
+    failureReason: string | null;
+    reportNumber: string | null;
+    hasReport: boolean;
+    engineerName: string;
+    engineerMobile: string;
+    deviceId: string;
+    appVersion: string;
+    chargerId: string | null;
+    chargerSerial: string | null;
+    serialSource: 'BLE' | 'MANUAL' | null;
+    model: string | null;
+    phase: string | null;
+    sku: string | null;
+    firmwareVersion: string | null;
+    chargeBoxFirmware: string | null;
+    readings: {
+      voltage: (number | null)[];
+      current: (number | null)[];
+      chargerState: string | null;
+      errorCode: string | null;
+      wifiEnabled: boolean | null;
+      wifiSsid: string | null;
+      networkType: string | null;
+      rfidCards: string[];
+      neVoltage: number | null;
+    };
+    warrantyStartDate: string | null;
+    gps: { lat: number; lng: number } | null;
+    checks: { items: CommissioningCheck[]; warnings: number } | null;
+    startedAt: string | null;
+    submittedAt: string | null;
+    completedAt: string | null;
+    photos: { id: string; type: string; capturedAt: string | null; sizeBytes: number }[];
+  };
+  history: { id: string; status: CommissioningStatus; failureReason: string | null; engineerName: string; createdAt: string }[];
+};

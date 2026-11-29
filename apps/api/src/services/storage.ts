@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { env } from '../env.js';
 
@@ -14,6 +14,9 @@ export async function saveFile(relPath: string, data: Buffer): Promise<{ relPath
 }
 
 export const readStored = (relPath: string) => readFile(resolveStored(relPath));
+
+/** Deletes a stored file. A missing file is not an error. */
+export const deleteStored = (relPath: string) => rm(resolveStored(relPath), { force: true });
 
 /** Resolves a stored relative path, refusing anything that escapes STORAGE_ROOT. */
 export function resolveStored(relPath: string): string {
