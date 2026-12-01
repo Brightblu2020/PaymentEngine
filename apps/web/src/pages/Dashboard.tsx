@@ -224,7 +224,13 @@ export function Dashboard() {
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-space-sm">
         <DualKpiTile label="PENDING PAYMENTS" icon="pending" tone="warning" now={{ value: <Money v={nw.pending.amountPaise} />, sub: `${formatCount(nw.pending.count)} open requests` }} onClick={go(ops ? '/dealer-dues' : '/reports?type=dues')} />
         <DualKpiTile label="AWAITING PAYMENT > 7 DAYS" icon="timer_off" tone="danger" now={{ value: <Money v={nw.pendingOver7Days.amountPaise} />, sub: `${formatCount(nw.pendingOver7Days.count)} links / QRs` }} onClick={go(ops ? '/dealer-dues?ageing=8-15' : '/reports?type=pending')} />
-        <DualKpiTile label="OPEN MISMATCHES" icon="error" tone="danger" now={{ value: <Num v={nw.openMismatches.count} />, sub: 'Reconciliation' }} onClick={go(mgr ? '/reconciliation' : null)} />
+        <DualKpiTile
+          label="OPEN MISMATCHES"
+          icon="error"
+          tone="danger"
+          now={{ value: <Num v={nw.openMismatches.count} />, sub: nw.bulkExcessNotRefunded?.count ? `Reconciliation • ${nw.bulkExcessNotRefunded.count} bulk excess to refund (${formatINR(nw.bulkExcessNotRefunded.amountPaise)})` : 'Reconciliation' }}
+          onClick={go(mgr ? '/reconciliation' : null)}
+        />
         <DualKpiTile
           label="REFUNDS AWAITING APPROVAL"
           icon="gavel"

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { api, ApiError, getConfig, type BookingDetail, type PaymentRequestView, type PaymentView, type RequestPreview, type StageDetail } from '../lib/api';
 import { formatDate, formatDateTime, formatINR } from '../lib/format';
 import { useAuth } from '../lib/auth';
@@ -441,6 +442,11 @@ export function PaymentList({ payments, canRefund, kitPaid, isSurvey, onChanged 
                   {p.status.replace('_', ' ')}
                 </StatusChip>
                 <span className="font-data-mono text-data-mono text-secondary">{p.razorpayPaymentId}</span>
+                {p.batch && (
+                  <Link to={`/payment-batches?open=${p.batch.publicId}`} className="font-label-ui text-label-ui text-secondary hover:underline" title={`One payment of ${formatINR(p.paymentTotalPaise)} for several requests`}>
+                    Paid via bulk payment {p.batch.publicId}
+                  </Link>
+                )}
               </span>
               <span className="font-data-mono text-data-mono text-on-surface font-semibold">{formatINR(p.amountPaise)}</span>
             </div>
@@ -586,7 +592,8 @@ function RefundPanel({ payment, warnKitPaid, onClose, onDone }: { payment: Payme
     setBusy(true);
     setError(null);
     try {
-      await api(`/payments/${payment.id}/refunds`, { method: 'POST', body: JSON.stringify({ amountPaise, reason: reason.trim() }) });
+      // A bulk payment covers several requests: the refund is for this stage's part (allocation).
+      await api(`/payments/${payment.id}/refunds`, { method: 'POST', body: JSON.stringify({ amountPaise, reason: reason.trim(), ...(payment.allocationId ? { allocationId: payment.allocationId } : {}) }) });
       onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed');

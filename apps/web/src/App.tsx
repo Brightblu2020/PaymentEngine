@@ -14,9 +14,15 @@ import { Reports } from './pages/Reports';
 import { SearchResults } from './pages/SearchResults';
 import { Settings } from './pages/Settings';
 import { OemSettings } from './pages/Oems';
+import { PaymentBatches } from './pages/PaymentBatches';
+import { DealerBookingDetail, DealerBookings, DealerDashboard, DealerInvoices, DealerPayments, DealerPending, DealerRefunds, DealerReports } from './pages/dealer/DealerPortal';
+import type { Role } from './lib/api';
 import { Dashboard } from './pages/Dashboard';
 import { Login } from './pages/Login';
 import { Placeholder } from './pages/Placeholder';
+
+/** Dealer portal screens: dealer users only. */
+const DEALER: Role[] = ['DEALER_USER'];
 
 /** Staff and OEM users start on the Dashboard; dealer users on the dealer portal. */
 function Home() {
@@ -50,7 +56,16 @@ export function App() {
         <Route path="/search" element={<SearchResults />} />
         <Route path="/settings" element={<RequireAuth roles={['ADMIN']}><Settings /></RequireAuth>} />
         <Route path="/settings/oems/:id" element={<RequireAuth roles={['ADMIN']}><OemSettings /></RequireAuth>} />
-        {NAV_ITEMS.filter((i) => !['/dashboard', '/bookings', '/dealer-dues', '/invoices', '/refunds', '/reconciliation', '/audit-log', '/reports', '/settings'].includes(i.path)).map((i) => (
+        <Route path="/payment-batches" element={<RequireAuth roles={['ADMIN', 'MANAGER', 'ACCOUNTANT']}><PaymentBatches /></RequireAuth>} />
+        <Route path="/dealer" element={<RequireAuth roles={DEALER}><DealerDashboard /></RequireAuth>} />
+        <Route path="/dealer/bookings" element={<RequireAuth roles={DEALER}><DealerBookings /></RequireAuth>} />
+        <Route path="/dealer/bookings/:ref" element={<RequireAuth roles={DEALER}><DealerBookingDetail /></RequireAuth>} />
+        <Route path="/dealer/pending" element={<RequireAuth roles={DEALER}><DealerPending /></RequireAuth>} />
+        <Route path="/dealer/payments" element={<RequireAuth roles={DEALER}><DealerPayments /></RequireAuth>} />
+        <Route path="/dealer/invoices" element={<RequireAuth roles={DEALER}><DealerInvoices /></RequireAuth>} />
+        <Route path="/dealer/refunds" element={<RequireAuth roles={DEALER}><DealerRefunds /></RequireAuth>} />
+        <Route path="/dealer/reports" element={<RequireAuth roles={DEALER}><DealerReports /></RequireAuth>} />
+        {NAV_ITEMS.filter((i) => !['/dashboard', '/bookings', '/dealer-dues', '/invoices', '/refunds', '/reconciliation', '/audit-log', '/reports', '/settings', '/payment-batches'].includes(i.path) && !i.path.startsWith('/dealer')).map((i) => (
           <Route
             key={i.path}
             path={i.path}

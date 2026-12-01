@@ -68,7 +68,7 @@ export const REFUND_STATUS: Record<string, { label: string; tone: ChipTone; icon
   FAILED: { label: 'Failed', tone: 'danger', icon: 'warning' },
 };
 
-export const CHANNEL_LABEL = { RAZORPAY_LINK: 'Razorpay link' } as const;
+export const CHANNEL_LABEL = { RAZORPAY_LINK: 'Razorpay link', RAZORPAY_ORDER: 'Bulk payment (Razorpay order)' } as const;
 
 export const STAGE_NAME = { SURVEY: 'Survey', INSTALLATION_KIT: 'Installation Kit' } as const;
 

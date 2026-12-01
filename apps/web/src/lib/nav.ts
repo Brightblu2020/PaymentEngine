@@ -17,10 +17,17 @@ export const NAV_ITEMS: NavItem[] = [
   { path: '/refunds', label: 'Refunds', icon: 'currency_exchange', roles: [...STAFF_OPS, 'OEM_USER'] },
   { path: '/reconciliation', label: 'Reconciliation', icon: 'account_balance', roles: ['ADMIN', 'MANAGER'] },
   { path: '/reports', label: 'Reports', icon: 'insights', roles: ALL },
+  { path: '/payment-batches', label: 'Payment batches', icon: 'stacks', roles: ['ADMIN', 'MANAGER', 'ACCOUNTANT'] },
   { path: '/audit-log', label: 'Audit Log', icon: 'verified_user', roles: ['ADMIN', 'MANAGER'] },
   { path: '/settings', label: 'Settings', icon: 'settings', roles: ['ADMIN'] },
-  // Dealer portal (Step 5i): its screens arrive in phase D.
-  { path: '/dealer', label: 'Dealer portal', icon: 'storefront', roles: ['DEALER_USER'] },
+  // Dealer portal (Step 5i): a dealer user's own screens.
+  { path: '/dealer', label: 'Dashboard', icon: 'dashboard', roles: ['DEALER_USER'] },
+  { path: '/dealer/bookings', label: 'Bookings', icon: 'electric_bolt', roles: ['DEALER_USER'] },
+  { path: '/dealer/pending', label: 'Pending payments', icon: 'pending_actions', roles: ['DEALER_USER'] },
+  { path: '/dealer/payments', label: 'Payments', icon: 'payments', roles: ['DEALER_USER'] },
+  { path: '/dealer/invoices', label: 'Invoices', icon: 'receipt_long', roles: ['DEALER_USER'] },
+  { path: '/dealer/refunds', label: 'Refunds', icon: 'currency_exchange', roles: ['DEALER_USER'] },
+  { path: '/dealer/reports', label: 'Statement', icon: 'insights', roles: ['DEALER_USER'] },
 ];
 
 export const navFor = (role: Role) => NAV_ITEMS.filter((i) => i.roles.includes(role));

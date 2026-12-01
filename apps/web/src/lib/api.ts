@@ -63,6 +63,8 @@ export type Dashboard = {
     pending: Metric;
     pendingOver7Days: Metric;
     openMismatches: { count: number };
+    /** Dealer bulk payments with money for already-paid items not yet refunded (Step 5i). */
+    bulkExcessNotRefunded?: { count: number; amountPaise: number };
     refundsAwaitingApproval: Metric;
   };
   followUpsDue: { id: string; dealerId: string; dealerName: string; bookingId: string | null; publicId: string | null; type: string; note: string | null; dueDate: string; createdBy: string | null }[];
@@ -196,7 +198,8 @@ export type StageDetail = {
 };
 
 /** Razorpay payment link only (UPI QR was removed). */
-export type Channel = 'RAZORPAY_LINK';
+/** RAZORPAY_ORDER = a dealer's bulk payment (Step 5i); requests are always RAZORPAY_LINK. */
+export type Channel = 'RAZORPAY_LINK' | 'RAZORPAY_ORDER';
 export type PaymentRequestView = {
   id: string;
   channel: Channel;
@@ -220,6 +223,12 @@ export type PaymentView = {
   amountPaise: number;
   amountRefundedPaise: number;
   refundablePaise: number;
+  /** This stage's part of the payment (Step 5i); refunds on a bulk payment name it. */
+  allocationId: string | null;
+  /** The whole Razorpay payment (bigger than amountPaise for a bulk payment). */
+  paymentTotalPaise: number;
+  /** Set when the stage was paid in a dealer's bulk payment. */
+  batch: { id: string; publicId: string } | null;
   razorpayPaymentId: string;
   method: string | null;
   vpa: string | null;

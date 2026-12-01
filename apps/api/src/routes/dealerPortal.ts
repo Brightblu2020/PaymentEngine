@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../env.js';
@@ -7,6 +8,8 @@ import { toPaise } from '../lib/money.js';
 import { none, validate } from '../lib/validate.js';
 import { captureBatch, createBatch, MAX_BATCH_ITEMS } from '../services/paymentBatches.js';
 import { mockPaymentId } from '../services/razorpay/mock.js';
+import { previewReport, ReportFilters, streamCsv, streamPdf } from '../services/reports.js';
+import { readStored } from '../services/storage.js';
 
 const IdParams = z.object({ id: z.string().uuid() }).strict();
 const CreateBody = z
@@ -95,4 +98,274 @@ dealerPortalRouter.post('/payment-batches/:id/simulate', validate({ params: IdPa
   // Same code path as the webhook; it runs outside the dealer's scope like the webhook does.
   const result = await captureBatch(batch.razorpayOrderId, { id: mockPaymentId(), amount: toPaise(batch.totalPaise), method: 'upi', status: 'captured' } as Parameters<typeof captureBatch>[1], 'simulator');
   res.json({ outcome: result });
+});
+
+/* ---------- read-only portal screens (everything below runs in the dealer's scope) ---------- */
+
+const IST_MS = 5.5 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Start of today and of this month in IST, as UTC instants. */
+function istBounds(now = new Date()) {
+  const ist = new Date(now.getTime() + IST_MS);
+  const day = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) - IST_MS;
+  const month = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - IST_MS;
+  return { dayStart: new Date(day), monthStart: new Date(month) };
+}
+const Page = z.coerce.number().int().min(1).max(10_000).default(1);
+const PAGE_SIZE = 20;
+/** Requests that can be paid now: sent, unpaid (and the stage not paid another way). */
+const OPEN_REQUEST: Prisma.PaymentRequestWhereInput = { status: 'SENT', bookingStage: { paidAt: null } };
+const activeItemNow = (): Prisma.PaymentBatchItemWhereInput => ({ status: 'PENDING', batch: { status: 'CREATED', expiresAt: { gt: new Date() } } });
+
+dealerPortalRouter.get('/dashboard', validate({ query: none }), async (_req, res) => {
+  const { dayStart, monthStart } = istBounds();
+  const [open, today, month, lastPayment, inProgress] = await Promise.all([
+    prisma.paymentRequest.findMany({ where: OPEN_REQUEST, select: { amountPaise: true, createdAt: true, bookingStage: { select: { stage: true } } } }),
+    prisma.paymentAllocation.aggregate({ where: { payment: { status: { not: 'FAILED' }, capturedAt: { gte: dayStart } } }, _sum: { amountPaise: true }, _count: true }),
+    prisma.paymentAllocation.aggregate({ where: { payment: { status: { not: 'FAILED' }, capturedAt: { gte: monthStart } } }, _sum: { amountPaise: true }, _count: true }),
+    prisma.payment.findFirst({ where: { status: { not: 'FAILED' } }, orderBy: { capturedAt: 'desc' }, include: { batch: { select: { publicId: true, itemCount: true } }, allocations: { select: { id: true } } } }),
+    prisma.paymentBatch.count({ where: { status: 'CREATED', expiresAt: { gt: new Date() } } }),
+  ]);
+  const now = Date.now();
+  const bucket = { d0_7: { count: 0, amountPaise: 0 }, d8_15: { count: 0, amountPaise: 0 }, d16_30: { count: 0, amountPaise: 0 }, d30plus: { count: 0, amountPaise: 0 } };
+  const split = { SURVEY: { count: 0, amountPaise: 0 }, INSTALLATION_KIT: { count: 0, amountPaise: 0 } };
+  for (const r of open) {
+    const amt = toPaise(r.amountPaise);
+    const age = Math.floor((now - r.createdAt.getTime()) / DAY_MS);
+    const b = age <= 7 ? bucket.d0_7 : age <= 15 ? bucket.d8_15 : age <= 30 ? bucket.d16_30 : bucket.d30plus;
+    b.count++;
+    b.amountPaise += amt;
+    split[r.bookingStage.stage].count++;
+    split[r.bookingStage.stage].amountPaise += amt;
+  }
+  res.json({
+    outstanding: { count: open.length, amountPaise: open.reduce((n, r) => n + toPaise(r.amountPaise), 0) },
+    byStage: split,
+    ageing: bucket,
+    paidToday: { count: today._count, amountPaise: toPaise(today._sum.amountPaise) },
+    paidThisMonth: { count: month._count, amountPaise: toPaise(month._sum.amountPaise) },
+    lastPayment: lastPayment ? { id: lastPayment.id, amountPaise: toPaise(lastPayment.amountPaise), capturedAt: lastPayment.capturedAt, method: lastPayment.method, requests: lastPayment.allocations.length, batch: lastPayment.batch } : null,
+    paymentsInProgress: inProgress,
+  });
+});
+
+const BookingsQuery = z.object({ q: z.string().trim().max(60).optional(), page: Page }).strict();
+dealerPortalRouter.get('/bookings', validate({ query: BookingsQuery }), async (req, res) => {
+  const q = BookingsQuery.parse(req.query);
+  const where: Prisma.BookingWhereInput = q.q ? { OR: [{ oemBookingId: { contains: q.q, mode: 'insensitive' } }, { publicId: { contains: q.q, mode: 'insensitive' } }, { customerName: { contains: q.q, mode: 'insensitive' } }] } : {};
+  const [total, rows] = await Promise.all([
+    prisma.booking.count({ where }),
+    prisma.booking.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (q.page - 1) * PAGE_SIZE, take: PAGE_SIZE, include: { chargerSku: { select: { skuCode: true, modelName: true } }, stages: { select: { stage: true, status: true, amountPaise: true, paidAt: true } } } }),
+  ]);
+  res.json({
+    page: q.page,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
+    items: rows.map((b) => ({
+      id: b.id,
+      publicId: b.publicId,
+      oemBookingId: b.oemBookingId,
+      customerName: b.customerName,
+      chargerSku: b.chargerSku,
+      createdAt: b.createdAt,
+      stages: b.stages.map((s) => ({ stage: s.stage, status: s.status, amountPaise: toPaise(s.amountPaise), paidAt: s.paidAt })),
+    })),
+  });
+});
+
+/** One booking for the dealer: stages, its requests and payments, and a dealer-facing timeline (no internal audit data). */
+dealerPortalRouter.get('/bookings/:ref', validate({ params: z.object({ ref: z.string().min(1).max(60) }).strict(), query: none }), async (req, res) => {
+  const ref = String(req.params.ref);
+  const b = await prisma.booking.findFirst({
+    where: { OR: [{ publicId: ref.toUpperCase() }, { oemBookingId: ref.toUpperCase() }, ...(/^[0-9a-f-]{36}$/i.test(ref) ? [{ id: ref }] : [])] },
+    include: {
+      chargerSku: { select: { skuCode: true, modelName: true, chargerType: true } },
+      stages: {
+        orderBy: { stage: 'asc' },
+        include: {
+          paymentRequests: { orderBy: { createdAt: 'desc' } },
+          allocations: { orderBy: { createdAt: 'desc' }, include: { payment: { include: { batch: { select: { id: true, publicId: true } } } }, invoice: { select: { id: true, invoiceNumber: true, pdfPath: true } }, refunds: { orderBy: { createdAt: 'desc' } } } },
+        },
+      },
+    },
+  });
+  if (!b) throw new HttpError(404, 'NOT_FOUND', 'Booking not found');
+  type Ev = { at: Date; kind: string; text: string };
+  const timeline: Ev[] = [{ at: b.createdAt, kind: 'BOOKING', text: 'Booking created' }];
+  for (const s of b.stages) {
+    const label = s.stage === 'SURVEY' ? 'Survey' : 'Installation Kit';
+    for (const r of s.paymentRequests) {
+      if (r.lastSentAt) timeline.push({ at: r.lastSentAt, kind: 'REQUEST', text: `${label} payment request sent (₹${(toPaise(r.amountPaise) / 100).toLocaleString('en-IN')})` });
+      if (r.status === 'CANCELLED' && r.cancelledAt) timeline.push({ at: r.cancelledAt, kind: 'REQUEST', text: `${label} payment request closed` });
+    }
+    for (const a of s.allocations) {
+      timeline.push({ at: a.payment.capturedAt ?? a.createdAt, kind: 'PAYMENT', text: `${label} paid (₹${(toPaise(a.amountPaise) / 100).toLocaleString('en-IN')})${a.payment.batch ? ` in bulk payment ${a.payment.batch.publicId}` : ''}` });
+      for (const r of a.refunds.filter((x) => x.status === 'PROCESSED')) timeline.push({ at: r.processedAt ?? r.createdAt, kind: 'REFUND', text: `${label} refund processed (₹${(toPaise(r.amountPaise) / 100).toLocaleString('en-IN')})` });
+    }
+  }
+  res.json({
+    booking: { id: b.id, publicId: b.publicId, oemBookingId: b.oemBookingId, customerName: b.customerName, phone: b.phone, email: b.email, address: b.address, city: b.city, state: b.state, pincode: b.pincode, carModel: b.carModel, chargerSku: b.chargerSku, createdAt: b.createdAt },
+    stages: b.stages.map((s) => ({
+      stage: s.stage,
+      status: s.status,
+      amountPaise: toPaise(s.amountPaise),
+      paidAt: s.paidAt,
+      openRequest: s.paymentRequests.find((r) => r.status === 'SENT') ? { id: s.paymentRequests.find((r) => r.status === 'SENT')!.id, amountPaise: toPaise(s.paymentRequests.find((r) => r.status === 'SENT')!.amountPaise) } : null,
+      payments: s.allocations.map((a) => ({
+        paymentId: a.paymentId,
+        amountPaise: toPaise(a.amountPaise),
+        refundedPaise: toPaise(a.amountRefundedPaise),
+        capturedAt: a.payment.capturedAt,
+        method: a.payment.method,
+        batch: a.payment.batch,
+        invoice: a.invoice ? { id: a.invoice.id, invoiceNumber: a.invoice.invoiceNumber, hasPdf: !!a.invoice.pdfPath } : null,
+      })),
+    })),
+    timeline: timeline.sort((x, y) => y.at.getTime() - x.at.getTime()),
+  });
+});
+
+/** Open payment requests the dealer can pay, with GST breakdown, age and "payment in progress". */
+dealerPortalRouter.get('/pending', validate({ query: none }), async (_req, res) => {
+  const rows = await prisma.paymentRequest.findMany({
+    where: OPEN_REQUEST,
+    orderBy: { createdAt: 'asc' },
+    include: {
+      bookingStage: { include: { booking: { select: { id: true, publicId: true, oemBookingId: true, customerName: true } } } },
+      batchItems: { where: activeItemNow(), select: { batch: { select: { id: true, publicId: true, expiresAt: true } } } },
+    },
+  });
+  const now = Date.now();
+  res.json({
+    items: rows.map((r) => ({
+      requestId: r.id,
+      booking: r.bookingStage.booking,
+      stage: r.bookingStage.stage,
+      amountPaise: toPaise(r.amountPaise),
+      taxablePaise: r.taxablePaise != null ? toPaise(r.taxablePaise) : null,
+      gstPaise: r.gstPaise != null ? toPaise(r.gstPaise) : null,
+      gstRate: r.gstRate != null ? Number(r.gstRate) : null,
+      sentAt: r.lastSentAt ?? r.createdAt,
+      ageDays: Math.floor((now - r.createdAt.getTime()) / DAY_MS),
+      shortUrl: r.shortUrl,
+      inProgress: r.batchItems[0]?.batch ?? null,
+    })),
+  });
+});
+
+dealerPortalRouter.get('/payments', validate({ query: z.object({ page: Page }).strict() }), async (req, res) => {
+  const { page } = z.object({ page: Page }).parse(req.query);
+  const where: Prisma.PaymentWhereInput = { status: { not: 'FAILED' } };
+  const [total, rows] = await Promise.all([
+    prisma.payment.count({ where }),
+    prisma.payment.findMany({
+      where,
+      orderBy: { capturedAt: 'desc' },
+      skip: (page - 1) * PAGE_SIZE,
+      take: PAGE_SIZE,
+      include: { batch: { select: { id: true, publicId: true, excessPaise: true } }, allocations: { include: { bookingStage: { include: { booking: { select: { publicId: true, oemBookingId: true } } } }, invoice: { select: { id: true, invoiceNumber: true } } } } },
+    }),
+  ]);
+  res.json({
+    page,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
+    items: rows.map((p) => ({
+      id: p.id,
+      razorpayPaymentId: p.razorpayPaymentId,
+      kind: p.batch ? 'BULK' : 'SINGLE',
+      batch: p.batch ? { id: p.batch.id, publicId: p.batch.publicId, excessPaise: toPaise(p.batch.excessPaise) } : null,
+      status: p.status,
+      method: p.method,
+      amountPaise: toPaise(p.amountPaise),
+      refundedPaise: toPaise(p.amountRefundedPaise),
+      capturedAt: p.capturedAt,
+      covers: p.allocations.map((a) => ({ bookingId: a.bookingStage.booking.oemBookingId, publicId: a.bookingStage.booking.publicId, stage: a.bookingStage.stage, amountPaise: toPaise(a.amountPaise), invoice: a.invoice })),
+    })),
+  });
+});
+
+const InvoiceQuery = z
+  .object({
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    q: z.string().trim().max(60).optional(),
+    stage: z.enum(['SURVEY', 'INSTALLATION_KIT']).optional(),
+    page: Page,
+  })
+  .strict();
+dealerPortalRouter.get('/invoices', validate({ query: InvoiceQuery }), async (req, res) => {
+  const q = InvoiceQuery.parse(req.query);
+  const where: Prisma.InvoiceWhereInput = {
+    ...(q.from || q.to ? { createdAt: { ...(q.from ? { gte: new Date(Date.parse(`${q.from}T00:00:00Z`) - IST_MS) } : {}), ...(q.to ? { lt: new Date(Date.parse(`${q.to}T00:00:00Z`) - IST_MS + DAY_MS) } : {}) } } : {}),
+    ...(q.stage || q.q ? { bookingStage: { ...(q.stage ? { stage: q.stage } : {}), ...(q.q ? { booking: { OR: [{ oemBookingId: { contains: q.q, mode: 'insensitive' } }, { publicId: { contains: q.q, mode: 'insensitive' } }] } } : {}) } } : {}),
+  };
+  const [total, rows] = await Promise.all([
+    prisma.invoice.count({ where }),
+    prisma.invoice.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (q.page - 1) * PAGE_SIZE, take: PAGE_SIZE, include: { bookingStage: { include: { booking: { select: { publicId: true, oemBookingId: true } } } }, payment: { include: { batch: { select: { publicId: true } } } } } }),
+  ]);
+  res.json({
+    page: q.page,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
+    items: rows.map((i) => ({
+      id: i.id,
+      invoiceNumber: i.invoiceNumber,
+      createdAt: i.createdAt,
+      bookingId: i.bookingStage.booking.oemBookingId,
+      publicId: i.bookingStage.booking.publicId,
+      stage: i.bookingStage.stage,
+      taxablePaise: toPaise(i.taxablePaise),
+      gstPaise: toPaise(i.cgstPaise) + toPaise(i.sgstPaise) + toPaise(i.igstPaise),
+      totalPaise: toPaise(i.totalPaise),
+      hasPdf: !!i.pdfPath,
+      batch: i.payment.batch,
+    })),
+  });
+});
+
+dealerPortalRouter.get('/invoices/:id/pdf', validate({ params: IdParams, query: none }), async (req, res) => {
+  const inv = await prisma.invoice.findUnique({ where: { id: String(req.params.id) } }); // dealer-scoped: another dealer's invoice is not found
+  if (!inv) throw new HttpError(404, 'NOT_FOUND', 'Invoice not found');
+  if (!inv.pdfPath) throw new HttpError(409, 'PDF_NOT_READY', 'The PDF is not ready yet');
+  res.type('application/pdf').attachment(`${inv.invoiceNumber.replace(/\//g, '-')}.pdf`).send(await readStored(inv.pdfPath));
+});
+
+dealerPortalRouter.get('/refunds', validate({ query: z.object({ page: Page }).strict() }), async (req, res) => {
+  const { page } = z.object({ page: Page }).parse(req.query);
+  const [total, rows] = await Promise.all([
+    prisma.refund.count(),
+    prisma.refund.findMany({ orderBy: { createdAt: 'desc' }, skip: (page - 1) * PAGE_SIZE, take: PAGE_SIZE, include: { payment: { include: { batch: { select: { publicId: true } } } }, allocation: { include: { bookingStage: { include: { booking: { select: { publicId: true, oemBookingId: true } } } } } } } }),
+  ]);
+  res.json({
+    page,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
+    // Dealer view: status and amounts only (no internal notes or who approved).
+    items: rows.map((r) => ({
+      id: r.id,
+      status: r.status,
+      amountPaise: toPaise(r.amountPaise),
+      reason: r.allocation ? r.reason : EXCESS_REASON_DEALER,
+      bookingId: r.allocation?.bookingStage.booking.oemBookingId ?? null,
+      publicId: r.allocation?.bookingStage.booking.publicId ?? null,
+      stage: r.allocation?.bookingStage.stage ?? null,
+      batch: r.payment.batch,
+      razorpayRefundId: r.razorpayRefundId,
+      createdAt: r.createdAt,
+      processedAt: r.processedAt,
+    })),
+  });
+});
+const EXCESS_REASON_DEALER = 'Already paid via link: the extra amount of a bulk payment is refunded';
+
+const StatementQuery = ReportFilters.pick({ from: true, to: true, stage: true }).extend({ format: z.enum(['json', 'csv', 'pdf']).default('json') }).strict();
+/** Dealer statement: payments, invoices, refunds in the period and open requests now (JSON, CSV or PDF). */
+dealerPortalRouter.get('/statement', validate({ query: StatementQuery }), async (req, res) => {
+  const q = StatementQuery.parse(req.query);
+  const dealer = await prisma.dealer.findUniqueOrThrow({ where: { id: req.user!.dealerId! }, include: { oem: { select: { name: true } } } });
+  const f = { from: q.from, to: q.to, stage: q.stage, dealerId: dealer.id, oemIds: [dealer.oemId] };
+  if (q.format === 'csv') return void (await streamCsv('statement', f, res));
+  if (q.format === 'pdf') return void (await streamPdf('statement', f, res, req.user!.name, dealer.name, null, dealer.oem.name));
+  res.json(await previewReport('statement', f));
 });

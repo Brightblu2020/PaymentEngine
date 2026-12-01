@@ -10,7 +10,7 @@ const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 const DAY = 86_400_000;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-export const REPORT_TYPES = ['collections', 'invoices', 'refunds', 'settlements', 'pending', 'dues'] as const;
+export const REPORT_TYPES = ['collections', 'invoices', 'refunds', 'settlements', 'pending', 'dues', 'statement'] as const;
 export type ReportType = (typeof REPORT_TYPES)[number];
 
 const DateParam = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -83,7 +83,49 @@ function allocationWhere(f: Filters): Prisma.PaymentAllocationWhereInput {
   };
 }
 
+type StatementRow = Row & { date: string };
+/**
+ * Dealer statement (Step 5i): payments (per paid request), invoices and refunds in the period, plus the
+ * requests still open now. Small per dealer, so it is built in memory and sorted by date.
+ */
+async function statementRows(f: Filters): Promise<StatementRow[]> {
+  const r = range(f);
+  const bw = bookingWhere(f);
+  const stageW = { ...(f.stage ? { stage: f.stage } : {}), ...(bw ? { booking: bw } : {}) };
+  const [allocs, invoices, refunds, open] = await Promise.all([
+    prisma.paymentAllocation.findMany({ where: { payment: { status: { not: 'FAILED' }, capturedAt: { gte: r.from, lt: r.to } }, bookingStage: stageW }, include: { payment: { include: { batch: { select: { publicId: true } } } }, bookingStage: { include: { booking: { select: { oemBookingId: true } } } } } }),
+    prisma.invoice.findMany({ where: { createdAt: { gte: r.from, lt: r.to }, bookingStage: stageW }, include: { bookingStage: { include: { booking: { select: { oemBookingId: true } } } } } }),
+    prisma.refund.findMany({ where: { status: 'PROCESSED', processedAt: { gte: r.from, lt: r.to }, ...(bw || f.stage ? { allocation: { bookingStage: stageW } } : {}) }, include: { payment: { include: { batch: { select: { publicId: true } } } }, allocation: { include: { bookingStage: { include: { booking: { select: { oemBookingId: true } } } } } } } }),
+    prisma.paymentRequest.findMany({ where: { status: 'SENT', bookingStage: stageW }, include: { bookingStage: { include: { booking: { select: { oemBookingId: true } } } } } }),
+  ]);
+  const rows: StatementRow[] = [
+    ...allocs.map((a) => ({ date: (a.payment.capturedAt ?? a.payment.createdAt).toISOString(), kind: 'Payment', reference: a.payment.batch ? `${a.payment.razorpayPaymentId} (${a.payment.batch.publicId})` : a.payment.razorpayPaymentId, bookingId: a.bookingStage.booking.oemBookingId, stage: stageName(a.bookingStage.stage), invoiced: null, paid: toPaise(a.amountPaise), refunded: null, outstanding: null })),
+    ...invoices.map((i) => ({ date: i.createdAt.toISOString(), kind: 'Invoice', reference: i.invoiceNumber, bookingId: i.bookingStage.booking.oemBookingId, stage: stageName(i.bookingStage.stage), invoiced: toPaise(i.totalPaise), paid: null, refunded: null, outstanding: null })),
+    ...refunds.map((x) => ({ date: (x.processedAt ?? x.createdAt).toISOString(), kind: 'Refund', reference: x.razorpayRefundId ?? x.id, bookingId: x.allocation?.bookingStage.booking.oemBookingId ?? (x.payment.batch ? `Excess of ${x.payment.batch.publicId}` : null), stage: x.allocation ? stageName(x.allocation.bookingStage.stage) : 'Excess', invoiced: null, paid: null, refunded: toPaise(x.amountPaise), outstanding: null })),
+    ...open.map((q) => ({ date: (q.lastSentAt ?? q.createdAt).toISOString(), kind: 'Open request', reference: q.referenceId ?? q.id, bookingId: q.bookingStage.booking.oemBookingId, stage: stageName(q.bookingStage.stage), invoiced: null, paid: null, refunded: null, outstanding: toPaise(q.amountPaise) })),
+  ];
+  return rows.sort((a, b) => a.date.localeCompare(b.date));
+}
+
 const DEFS: Record<ReportType, Def> = {
+  statement: {
+    title: 'Dealer statement',
+    note: 'Payments, invoices and refunds in the period; open requests are those still unpaid now.',
+    columns: [
+      { key: 'date', label: 'Date (IST)', type: 'datetime' },
+      { key: 'kind', label: 'Type', type: 'text' },
+      { key: 'reference', label: 'Reference', type: 'text' },
+      { key: 'bookingId', label: 'Booking ID', type: 'text' },
+      { key: 'stage', label: 'Stage', type: 'text' },
+      { key: 'invoiced', label: 'Invoiced (₹)', type: 'money' },
+      { key: 'paid', label: 'Paid (₹)', type: 'money' },
+      { key: 'refunded', label: 'Refunded (₹)', type: 'money' },
+      { key: 'outstanding', label: 'Outstanding (₹)', type: 'money' },
+    ],
+    totalKeys: ['invoiced', 'paid', 'refunded', 'outstanding'],
+    count: async (f) => (await statementRows(f)).length,
+    rows: async (f, skip, take) => (await statementRows(f)).slice(skip, skip + take),
+  },
   dues: {
     title: 'Dealer dues',
     note: 'Open (sent, unpaid) requests as of now, per dealer. The date range and SKU filter do not apply.',
