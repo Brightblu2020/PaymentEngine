@@ -59,6 +59,7 @@ beforeAll(async () => {
   U.HY_OPS = await userWithCookie('OPERATIONS', 'hy-ops@test.local');
   U.HY_ACC = await userWithCookie('ACCOUNTANT', 'hy-acc@test.local');
   hy = (await prisma.oem.create({ data: { name: 'Hyundai', code: 'HYUNDAI', invoiceClientCode: 'HY', status: 'ACTIVE', supportContact: 'hyundai-help@brightblu.test' } })).id;
+  await prisma.oemInvoiceSettings.create({ data: { oemId: hy, pattern: '{BRAND}/{CLIENT}/{FY}/{SEQ:4}' } });
   dealerId = (await createDealer({ name: 'Multi Motors', emails: ['acc@multi.example'], state: 'Maharashtra', gstin: '27AABCM1234F1Z5' }, 'HND-M-1')).id;
   hyDealerId = (await createDealer({ name: 'Multi Motors', emails: ['hy@multi.example'], state: 'Maharashtra', gstin: '27AABCM1234F1Z5' }, 'HY-M-1', hy)).id;
   await prisma.oemPricing.create({ data: { oemId: hy, surveyAmountPaise: 177000n, kitAmountPaise: 5723000n } });
@@ -147,7 +148,9 @@ describe('emails per OEM', () => {
   it('fill {oem_name} and {oem_booking_id}', async () => {
     const { PLACEHOLDERS } = await import('../src/services/email.js');
     expect(PLACEHOLDERS).toEqual(expect.arrayContaining(['oem_name', 'oem_booking_id']));
-    await prisma.setting.create({ data: { key: 'email_templates', value: { PAYMENT_REQUEST_LINK: { subject: 'Payment request – {oem_name} {oem_booking_id}', body: 'Pay the {stage} amount for {oem_name} booking {oem_booking_id}.' } } } });
+    // Hyundai's own template (emails always use the booking's OEM templates).
+    const tpl = { subject: 'Payment request – {oem_name} {oem_booking_id}', body: 'Pay the {stage} amount for {oem_name} booking {oem_booking_id}.' };
+    await prisma.oemEmailTemplate.upsert({ where: { oemId_templateKey: { oemId: hy, templateKey: 'PAYMENT_REQUEST_LINK' } }, create: { oemId: hy, templateKey: 'PAYMENT_REQUEST_LINK', ...tpl }, update: tpl });
     const kit = await request(app).post(`/api/v1/bookings/${ref['HY-1']!.publicId}/stages/INSTALLATION_KIT/requests`).set('Cookie', U.OPS!.cookie).send({});
     expect(kit.status).toBe(201);
     const last = mails[mails.length - 1]!;

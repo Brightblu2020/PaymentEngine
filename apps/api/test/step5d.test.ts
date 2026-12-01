@@ -7,7 +7,7 @@ import { getEmailSender, NodemailerSender, setEmailSender, type EmailSender } fr
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { signWebhook } from '../src/services/razorpay/index.js';
-import { resetDb, seedPricing, userWithCookie, bid, createDealer } from './helpers.js';
+import { resetDb, seedPricing, userWithCookie, bid, createDealer, HONDA_OEM_ID } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -140,14 +140,14 @@ describe('refund emails', () => {
 describe('editable subjects', () => {
   it('a custom in-thread subject without "Keep in thread" is sent as written, with a warning logged', async () => {
     const res = await request(app)
-      .put('/api/v1/settings/email')
+      .put(`/api/v1/oems/${HONDA_OEM_ID}/email`)
       .set('Cookie', admin.cookie)
-      .send({ supportContact: 'help@brightblu.test', templates: { PAYMENT_FAILED: { subject: 'Payment failed – {booking_id}', body: 'Payment failed: {reason}', keepInThread: false } } });
+      .send({ senderName: null, showLogo: false, templates: { PAYMENT_FAILED: { subject: 'Payment failed – {booking_id}', body: 'Payment failed: {reason}', keepInThread: false } } });
     expect(res.status).toBe(200);
     const bad = await request(app)
-      .put('/api/v1/settings/email')
+      .put(`/api/v1/oems/${HONDA_OEM_ID}/email`)
       .set('Cookie', admin.cookie)
-      .send({ supportContact: 'help@brightblu.test', templates: { RECEIPT: { subject: 'Receipt {nope}', body: 'x', keepInThread: true } } });
+      .send({ senderName: null, showLogo: false, templates: { RECEIPT: { subject: 'Receipt {nope}', body: 'x', keepInThread: true } } });
     expect(bad.status).toBe(422);
     expect(bad.body.error.details.problems.RECEIPT).toEqual(['{nope}']);
 

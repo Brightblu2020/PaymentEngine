@@ -30,6 +30,8 @@ export type OutgoingEmail = {
   refs?: { bookingId?: string; paymentRequestId?: string; invoiceId?: string };
   /** Saved on the email_logs row (e.g. the subject leaves the thread). */
   warning?: string | null;
+  /** Sender display name (the OEM's, e.g. "Honda Home Charging – BrightBlu"). The address stays the global no-reply. */
+  fromName?: string | null;
 };
 
 /** Swappable sender. SMTP to Mailpit in dev, any SMTP relay in production. Returns the transport's info. */
@@ -52,7 +54,8 @@ export class NodemailerSender implements EmailSender {
   }
   async send(mail: OutgoingEmail & { messageId: string }) {
     return this.transport.sendMail({
-      from: env.NOREPLY_FROM, // always the no-reply address, and no Reply-To on purpose
+      // Always the no-reply address, and no Reply-To on purpose. Only the display name can change per OEM.
+      from: mail.fromName ? { name: mail.fromName, address: noReplyAddress() } : env.NOREPLY_FROM,
       to: mail.to,
       subject: mail.subject,
       html: mail.html,
@@ -71,6 +74,7 @@ export const setEmailSender = (s: EmailSender) => {
 };
 export const getEmailSender = () => sender;
 
+const noReplyAddress = () => env.NOREPLY_FROM.match(/<([^>]+)>/)?.[1] ?? env.NOREPLY_FROM.trim();
 const domain = () => env.NOREPLY_FROM.match(/@([^>\s]+)/)?.[1] ?? 'brightblu.local';
 export const newMessageId = () => `<${randomUUID()}@${domain()}>`;
 
@@ -94,7 +98,7 @@ export async function sendEmail(mail: OutgoingEmail): Promise<string> {
     await sender.send({ ...mail, messageId });
     const log = await prisma.emailLog.create({ data: { ...base, status: 'SENT', sentAt: new Date() } });
     await prisma.auditLog.create({
-      data: { action: 'EMAIL_SENT', entityType: 'email', entityId: log.id, after: { template: mail.template, to: mail.to, subject: mail.subject, bookingId: mail.refs?.bookingId ?? null, warning: mail.warning ?? null } },
+      data: { action: 'EMAIL_SENT', entityType: 'email', entityId: log.id, after: { template: mail.template, to: mail.to, subject: mail.subject, fromName: mail.fromName ?? null, bookingId: mail.refs?.bookingId ?? null, warning: mail.warning ?? null } },
     });
     return messageId;
   } catch (e) {
@@ -185,6 +189,11 @@ export const normalizeLegacy = (s: string) => s.replace(/\{\{(\w+)\}\}/g, (_m, k
 /** Placeholders in `text` that are not known. */
 export const unknownPlaceholders = (text: string) => [...new Set([...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!))].filter((k) => !(PLACEHOLDERS as readonly string[]).includes(k));
 
+/**
+ * Global templates (Settings -> Email). Since Step 5h these are only the DEFAULT copies given to a new OEM;
+ * emails are always sent with the booking's OEM templates (loadOemTemplates). The global support contact
+ * and the "refund initiated" switch still apply to every OEM.
+ */
 export async function loadTemplates(): Promise<Templates> {
   const rows = await prisma.setting.findMany({ where: { key: { in: ['email_templates', 'email_support_contact', 'email_refund_initiated_enabled'] } } });
   const saved = (rows.find((r) => r.key === 'email_templates')?.value ?? {}) as Partial<Record<TemplateKey, Partial<Template>>>;
@@ -192,7 +201,7 @@ export async function loadTemplates(): Promise<Templates> {
     supportContact: String(rows.find((r) => r.key === 'email_support_contact')?.value ?? 'support@brightblu.com'),
     refundInitiatedEnabled: rows.find((r) => r.key === 'email_refund_initiated_enabled')?.value === true,
   } as Templates;
-  for (const k of Object.keys(DEFAULT_TEMPLATES) as TemplateKey[]) {
+  for (const k of TEMPLATE_KEYS) {
     const s = saved[k] ?? {};
     out[k] = {
       subject: normalizeLegacy(s.subject || DEFAULT_TEMPLATES[k].subject),
@@ -202,6 +211,49 @@ export async function loadTemplates(): Promise<Templates> {
   }
   return out;
 }
+
+export const TEMPLATE_KEYS = Object.keys(DEFAULT_TEMPLATES) as [TemplateKey, ...TemplateKey[]];
+
+export type OemEmail = {
+  templates: Templates;
+  /** Version of each OEM template row (optimistic locking in the editor). */
+  versions: Partial<Record<TemplateKey, number>>;
+  senderName: string | null;
+  showLogo: boolean;
+  logoPath: string | null;
+  /** The OEM's own support contact, or null when it uses the global one. */
+  oemSupportContact: string | null;
+};
+
+/**
+ * The OEM's email setup: its own templates (oem_email_templates), sender name, logo and support contact
+ * (falls back to the global one). A key with no OEM row uses the built-in text; the OEM checklist makes
+ * sure every key has a row before the OEM can be unlocked.
+ */
+export async function loadOemTemplates(oemId: string, db: Pick<typeof prisma, 'oem' | 'oemEmailTemplate' | 'setting'> = prisma): Promise<OemEmail> {
+  const [global, oem, rows] = await Promise.all([
+    loadTemplates(),
+    db.oem.findUniqueOrThrow({ where: { id: oemId }, select: { supportContact: true, emailSenderName: true, emailShowLogo: true, logoPath: true } }),
+    db.oemEmailTemplate.findMany({ where: { oemId } }),
+  ]);
+  const templates = { supportContact: oem.supportContact || global.supportContact, refundInitiatedEnabled: global.refundInitiatedEnabled } as Templates;
+  const versions: OemEmail['versions'] = {};
+  for (const k of TEMPLATE_KEYS) {
+    const r = rows.find((x) => x.templateKey === k);
+    templates[k] = r ? { subject: normalizeLegacy(r.subject), body: normalizeLegacy(r.body), keepInThread: r.keepInThread } : { ...DEFAULT_TEMPLATES[k] };
+    if (r) versions[k] = r.version;
+  }
+  return { templates, versions, senderName: oem.emailSenderName, showLogo: oem.emailShowLogo, logoPath: oem.logoPath, oemSupportContact: oem.supportContact };
+}
+
+/** Rows that copy the current global default templates into a new OEM. */
+export async function defaultTemplateRows(oemId: string, updatedById: string | null) {
+  const t = await loadTemplates();
+  return TEMPLATE_KEYS.map((k) => ({ oemId, templateKey: k, subject: t[k].subject, body: t[k].body, keepInThread: t[k].keepInThread, updatedById }));
+}
+
+/** Content id of the OEM logo attached inline to an email. */
+export const LOGO_CID = 'oem-logo@brightblu';
 
 /* ---------- rendering ---------- */
 
@@ -247,12 +299,13 @@ const para = (text: string) => text.split(/\n{2,}/).map((p) => `<p style="font-s
 
 /** Wraps template text in the BrightBlu email layout. `block` adds the amount table + pay button. */
 /** `brand` is the OEM name shown in the header (e.g. Honda); without it the header says EV CHARGING. */
-export function renderEmail(bodyText: string, opts: { dealerName: string; supportContact: string; block?: RequestBlock; brand?: string }) {
+/** `logoCid` shows the OEM logo (attached inline with that content id) in the header. */
+export function renderEmail(bodyText: string, opts: { dealerName: string; supportContact: string; block?: RequestBlock; brand?: string; logoCid?: string }) {
   const greeting = `Dear ${opts.dealerName} team,`;
   const html = `<!doctype html><html><body style="margin:0;background:#f4f6fb;font-family:Arial,Helvetica,sans-serif;color:#0e1220">
 <table width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px">
 <table width="560" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:12px;overflow:hidden">
-<tr><td style="background:#101a45;color:#ffffff;padding:16px 24px;font-weight:bold;letter-spacing:1px">BRIGHTBLU <span style="color:#01c1e3">${esc((opts.brand ? `${opts.brand} EV` : 'EV CHARGING').toUpperCase())}</span></td></tr>
+<tr><td style="background:#101a45;color:#ffffff;padding:16px 24px;font-weight:bold;letter-spacing:1px">${opts.logoCid ? `<img src="cid:${esc(opts.logoCid)}" alt="${esc(opts.brand ?? '')}" height="28" style="vertical-align:middle;margin-right:12px;background:#ffffff;border-radius:4px;padding:2px"/>` : ''}BRIGHTBLU <span style="color:#01c1e3">${esc((opts.brand ? `${opts.brand} EV` : 'EV CHARGING').toUpperCase())}</span></td></tr>
 <tr><td style="padding:24px"><h2 style="margin:0 0 12px;font-size:18px">${esc(greeting)}</h2>${para(bodyText)}${opts.block ? amountTable(opts.block) + payBlock(opts.block) : ''}</td></tr>
 <tr><td style="padding:12px 24px;background:#f4f6fb;color:#6b7280;font-size:12px">This is an automated message from a no-reply address. Please do not reply. Questions: ${esc(opts.supportContact)}</td></tr>
 </table></td></tr></table></body></html>`;

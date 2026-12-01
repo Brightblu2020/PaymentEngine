@@ -20,6 +20,7 @@ beforeAll(async () => {
   ops = await userWithCookie('OPERATIONS');
   dealerId = (await createDealer({ name: 'Multi Motors Pune', emails: ['acc@multi.example'], state: 'Maharashtra', gstin: '27AABCM1234F1Z5' }, 'G-01')).id;
   hyundaiId = (await prisma.oem.create({ data: { name: 'Hyundai', code: 'HYUNDAI', invoiceClientCode: 'HY', status: 'DRAFT' } })).id;
+  await prisma.oemInvoiceSettings.create({ data: { oemId: hyundaiId, pattern: '{BRAND}/{CLIENT}/{FY}/{SEQ:4}' } });
   // Dealers are OEM-owned: the same company is a separate Hyundai dealer row (same GSTIN is allowed).
   hyDealerId = (await createDealer({ name: 'Multi Motors Pune', emails: ['hy@multi.example'], state: 'Maharashtra', gstin: '27AABCM1234F1Z5' }, 'HY-G-01', hyundaiId)).id;
   await prisma.oemPricing.create({ data: { oemId: hyundaiId, surveyAmountPaise: 236000n, kitAmountPaise: 6490000n } });

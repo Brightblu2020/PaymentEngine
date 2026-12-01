@@ -113,15 +113,18 @@ describe('settings', () => {
     const first = await prisma.$transaction((tx) => nextInvoiceNumber(tx, at, HONDA_OEM_ID));
     expect(first).toMatchObject({ invoiceNumber: 'BB/HD/32-33/0001', formatVersion: 1 });
 
-    const bad = await request(app).put('/api/v1/settings/invoice-format').set('Cookie', admin.cookie).send({ format: '{BRAND}{SEQ:4}', brand: 'BB', client: 'HD' });
+    // The pattern is per OEM since Step 5h (OEM settings -> Invoice numbering).
+    const url = `/api/v1/oems/${HONDA_OEM_ID}/invoice-settings`;
+    const bad = await request(app).put(url).set('Cookie', admin.cookie).send({ pattern: '{BRAND}{SEQ:4}' });
     expect(bad.status).toBe(422);
-    const ok = await request(app).put('/api/v1/settings/invoice-format').set('Cookie', admin.cookie).send({ format: '{BRAND}-{FY}-{SEQ:5}', brand: 'BB', client: 'HD' });
+    const ok = await request(app).put(url).set('Cookie', admin.cookie).send({ pattern: '{CLIENT}-{FY}-{SEQ:5}' });
     expect(ok.status).toBe(200);
+    expect(await prisma.auditLog.count({ where: { action: 'OEM_INVOICE_PATTERN_UPDATED', entityId: HONDA_OEM_ID } })).toBe(1);
 
     const second = await prisma.$transaction((tx) => nextInvoiceNumber(tx, at, HONDA_OEM_ID));
-    expect(second).toMatchObject({ invoiceNumber: 'BB-32-33-00002', formatVersion: 2, seq: 2 });
+    expect(second).toMatchObject({ invoiceNumber: 'HD-32-33-00002', formatVersion: 2, seq: 2 });
     // Put the default back for the other tests.
-    await request(app).put('/api/v1/settings/invoice-format').set('Cookie', admin.cookie).send({ format: '{BRAND}/{CLIENT}/{FY}/{SEQ:4}', brand: 'BB', client: 'HD' }).expect(200);
+    await request(app).put(url).set('Cookie', admin.cookie).send({ pattern: '{BRAND}/{CLIENT}/{FY}/{SEQ:4}' }).expect(200);
   });
 
   it('new requests use the current settings price (only new requests are affected)', async () => {
@@ -183,7 +186,7 @@ describe('audit log API', () => {
     const res = await request(app).get('/api/v1/audit-logs?actorId=system&action=PAYMENT_CAPTURED').set('Cookie', admin.cookie);
     expect(res.status).toBe(200);
     expect(res.body.items[0]).toMatchObject({ action: 'PAYMENT_CAPTURED', actor: { name: 'System' } });
-    expect(res.body.facets.actions).toContain('SETTINGS_UPDATED');
+    expect(res.body.facets.actions).toContain('OEM_PRICING_UPDATED');
     expect((await request(app).get('/api/v1/audit-logs').set('Cookie', accountant.cookie)).status).toBe(403);
     expect((await request(app).get('/api/v1/audit-logs').set('Cookie', ops.cookie)).status).toBe(403);
   });

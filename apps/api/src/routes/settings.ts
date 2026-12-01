@@ -5,17 +5,15 @@ import { requireRole } from '../auth/middleware.js';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { none, validate } from '../lib/validate.js';
-import { DEFAULT_TEMPLATES, fill, formatInr, IN_THREAD_SUBJECT, loadTemplates, PLACEHOLDERS, renderEmail, sendEmail, TEMPLATE_LABELS, THREAD_STARTERS, unknownPlaceholders, type TemplateKey, type Vars } from '../services/email.js';
-import { istDate, resolveSubject, SUBJECT_WARNING } from '../services/emailThread.js';
-import { gstBreakdown } from '../services/gst.js';
-import { financialYear, validateInvoiceFormat } from '../services/invoiceNumber.js';
+import { DEFAULT_TEMPLATES, IN_THREAD_SUBJECT, loadTemplates, PLACEHOLDERS, TEMPLATE_KEYS, TEMPLATE_LABELS, THREAD_STARTERS, unknownPlaceholders } from '../services/email.js';
+import { sendTestThread, SUBJECT_WARNING } from '../services/emailThread.js';
+import { financialYear } from '../services/invoiceNumber.js';
 import { deriveFromGstin, getCompany, getGstRules } from '../services/company.js';
 import { getGstRate } from '../services/settings.js';
 import { COMMISSIONING_CONFIG_KEY, CommissioningConfigSchema, getCommissioningConfig } from '../services/commissioning.js';
 import { DEFAULTS, getSettings, saveSettings } from '../services/settingsStore.js';
 
 const ADMIN = requireRole('ADMIN');
-const TEMPLATE_KEYS = Object.keys(DEFAULT_TEMPLATES) as [TemplateKey, ...TemplateKey[]];
 
 const Sac = z.string().trim().regex(/^\d{4,8}$/, 'SAC/HSN must be 4-8 digits');
 const GstBody = z
@@ -42,8 +40,7 @@ const CompanyBody = z
     phone: z.string().trim().min(6).max(20),
   })
   .strict();
-const InvoiceFormatBody = z.object({ format: z.string().trim().min(1).max(60), brand: z.string().trim().min(1).max(6), client: z.string().trim().min(1).max(6) }).strict();
-const Template = z
+export const Template = z
   .object({
     subject: z.string().trim().min(1, 'Subject is required').max(150, 'Subject: max 150 characters'),
     body: z.string().trim().min(1, 'Body is required').max(4000),
@@ -73,18 +70,11 @@ settingsRouter.get('/', validate({ query: none }), async (_req, res) => {
     getGstRules(),
     getCommissioningConfig(),
   ]);
-  const format = String(other.invoice_number_format);
   res.json({
     // Survey/Kit amounts and GST mode are per OEM (OEM settings → Pricing); only the GST rate is global.
     pricing: { gstRate },
-    invoiceFormat: {
-      format,
-      brand: other.invoice_brand,
-      client: other.invoice_client,
-      version: other.invoice_format_version,
-      currentFy: financialYear(new Date()),
-      check: validateInvoiceFormat(format, String(other.invoice_brand), String(other.invoice_client)),
-    },
+    // Invoice numbering is per OEM (OEM settings → Invoice numbering); {BRAND} stays global.
+    invoiceFormat: { brand: other.invoice_brand, currentFy: financialYear(new Date()) },
     email: {
       from: process.env.NOREPLY_FROM ?? '',
       supportContact: templates.supportContact,
@@ -129,27 +119,7 @@ settingsRouter.put('/company', validate({ body: CompanyBody, query: none }), asy
   res.json({ changed, company });
 });
 
-/** New format applies to new invoices only (format_version is stored on each invoice). The FY sequence never resets. */
-settingsRouter.put('/invoice-format', validate({ body: InvoiceFormatBody, query: none }), async (req, res) => {
-  const b = req.body as z.infer<typeof InvoiceFormatBody>;
-  const check = validateInvoiceFormat(b.format, b.brand, b.client);
-  if (!check.ok) throw new HttpError(422, 'INVALID_FORMAT', check.errors.join('; '), { errors: check.errors, example: check.example });
-  const changed = await prisma.$transaction(async (tx) => {
-    const cur = await getSettings(['invoice_number_format', 'invoice_brand', 'invoice_client', 'invoice_format_version'], tx);
-    const same = cur.invoice_number_format === b.format && cur.invoice_brand === b.brand && cur.invoice_client === b.client;
-    if (same) return [];
-    return saveSettings(
-      tx,
-      { invoice_number_format: b.format, invoice_brand: b.brand, invoice_client: b.client, invoice_format_version: (Number(cur.invoice_format_version) || 1) + 1 },
-      req.user!,
-      req.ip,
-      'invoice_format',
-    );
-  });
-  res.json({ changed, example: check.example });
-});
-
-/** Subjects and bodies of every dealer email. Unknown placeholders are rejected. */
+/** Default templates (copied into each new OEM; never used to send). Unknown placeholders are rejected. */
 settingsRouter.put('/email', validate({ body: EmailBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof EmailBody>;
   const problems: Record<string, string[]> = {};
@@ -185,48 +155,8 @@ settingsRouter.put('/read-source', validate({ body: ReadSourceBody, query: none 
   res.json({ changed });
 });
 
-const SAMPLE_BLOCK = { bookingId: 'HND-TEST-0001', customerName: 'Test Customer', carModel: 'Sample EV', stageLabel: 'Site Survey' };
-
-/**
- * Test email (to Mailpit in dev) as a 2-email thread demo: a sample payment request starts the
- * thread, then the chosen template is sent as a reply with the saved subject rules.
- */
+/** Test email of a DEFAULT template (to Mailpit in dev) as a 2-email thread demo. */
 settingsRouter.post('/email/test', validate({ body: TestEmailBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof TestEmailBody>;
-  const t = await loadTemplates();
-  const g = gstBreakdown(177000, await getGstRate(), 'INCLUSIVE'); // sample amount for the test email
-  const to = b.to ?? req.user!.email;
-  const vars: Vars = {
-    booking_id: SAMPLE_BLOCK.bookingId,
-    dealer_name: 'Sample Dealer',
-    oem_name: 'Sample OEM',
-    oem_booking_id: SAMPLE_BLOCK.bookingId,
-    customer_name: SAMPLE_BLOCK.customerName,
-    stage: SAMPLE_BLOCK.stageLabel,
-    amount: formatInr(g.totalPaise),
-    gst_breakdown: `${formatInr(g.taxablePaise)} + ${formatInr(g.gstPaise)} GST at ${g.ratePercent}%`,
-    invoice_number: 'BB/HD/26-27/0001',
-    payment_link: 'https://rzp.io/i/sample',
-    refund_amount: formatInr(g.totalPaise),
-    refund_id: 'rfnd_SAMPLE123',
-    refund_type: 'full refund',
-    original_amount: formatInr(g.totalPaise),
-    remaining_amount: formatInr(0),
-    reason: 'Sample bank decline',
-    support_contact: t.supportContact,
-    company_name: (await getCompany()).tradeName || 'BrightBlu',
-    date: istDate(),
-  };
-  const block = { ...SAMPLE_BLOCK, channel: 'RAZORPAY_LINK' as const, totalPaise: g.totalPaise, taxablePaise: g.taxablePaise, gstPaise: g.gstPaise, gstRate: g.ratePercent, shortUrl: 'https://rzp.io/i/sample' };
-
-  // 1) thread starter
-  const first = resolveSubject(t, 'PAYMENT_REQUEST_LINK', vars, null);
-  const r1 = renderEmail(fill(t.PAYMENT_REQUEST_LINK.body, vars), { dealerName: 'Sample Dealer', supportContact: t.supportContact, block });
-  const rootId = await sendEmail({ to: [to], subject: `[TEST] ${first.subject}`, html: r1.html, text: r1.text, template: 'TEST' });
-  // 2) the chosen template as a reply in that thread
-  const isStarter = THREAD_STARTERS.includes(b.template);
-  const second = resolveSubject(t, b.template, vars, `[TEST] ${first.threadSubject}`);
-  const r2 = renderEmail(fill(t[b.template].body, { ...vars, thread_subject: second.threadSubject }), { dealerName: 'Sample Dealer', supportContact: t.supportContact, block: isStarter ? block : undefined });
-  await sendEmail({ to: [to], subject: second.subject, html: r2.html, text: r2.text, template: 'TEST', inReplyTo: rootId, references: [rootId], warning: second.warning });
-  res.json({ ok: true, to, emails: 2, warning: second.warning });
+  res.json(await sendTestThread({ templates: await loadTemplates(), template: b.template, to: b.to ?? req.user!.email, gstRate: await getGstRate() }));
 });
