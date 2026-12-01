@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useAuth } from '../lib/auth';
-import { useOem } from '../lib/oem';
+import { OemBadge, useOem } from '../lib/oem';
 import { initials } from '../lib/format';
 import { GlobalSearch } from './GlobalSearch';
 
@@ -11,7 +11,7 @@ export function TopBar() {
     <header className="fixed top-0 left-64 right-0 h-16 bg-surface-container-low/90 backdrop-blur-xl z-40 flex items-center justify-between px-space-lg shadow-[0_1px_8px_rgba(0,0,0,0.25)]">
       <GlobalSearch />
       <div className="flex items-center gap-space-md">
-        <OemSwitcher />
+        {user.orgType === 'BRIGHTBLU' ? <OemSwitcher /> : <OwnOem />}
         <div className="flex items-center px-space-sm py-1 rounded bg-surface-container-high">
           <span className="font-data-mono text-data-mono text-secondary">INR (₹)</span>
         </div>
@@ -29,6 +29,18 @@ export function TopBar() {
       </div>
     </header>
   );
+}
+
+/** OEM users: their OEM's logo and name, no switcher (they only ever see their own OEM). */
+function OwnOem() {
+  const { oems } = useOem();
+  const { user } = useAuth();
+  const own = oems.find((o) => o.id === user?.oemId);
+  return own ? (
+    <span className="flex items-center bg-surface-container-high rounded px-space-sm py-1" data-testid="own-oem">
+      <OemBadge oem={own} size={20} />
+    </span>
+  ) : null;
 }
 
 /** "All OEMs" or one OEM. Remembered per user on the server; every list, dashboard and report follows it. */

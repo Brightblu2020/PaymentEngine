@@ -1,19 +1,24 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Dialog } from '../components/payments';
-import { Button, Card, CardHeader, RoleBadge, StatusChip, Table, Td, Th, Tr, cx } from '../components/ui';
+import { Button, Card, CardHeader, Input, RoleBadge, Select, StatusChip, Table, Td, Th, Tr, cx } from '../components/ui';
 import { api } from '../lib/api';
+import { useAuth } from '../lib/auth';
+import { formatDateTime } from '../lib/format';
 import { useOem } from '../lib/oem';
 
-type UserRow = { id: string; name: string; email: string; role: string; active: boolean; oems: { id: string; name: string }[] };
+type StaffRole = 'ADMIN' | 'MANAGER' | 'OPERATIONS' | 'ACCOUNTANT';
+type UserRow = { id: string; name: string; email: string; role: StaffRole; active: boolean; lastLoginAt: string | null; oems: { id: string; name: string }[] };
+const ROLES: StaffRole[] = ['ADMIN', 'MANAGER', 'OPERATIONS', 'ACCOUNTANT'];
 
-/** Settings → Users access (Admin): limit a user to some OEMs. No OEM ticked = all OEMs. Roles do not change here. */
+/**
+ * Global settings → BrightBlu users (Admin): invite (test mode: they sign in with the test password), role,
+ * OEM restriction (none ticked = all OEMs) and activate/deactivate. OEM users are under OEMs → [OEM] → Users.
+ */
 export function UserAccess() {
-  const { oems } = useOem();
+  const { user: me } = useAuth();
   const [items, setItems] = useState<UserRow[] | null>(null);
-  const [edit, setEdit] = useState<UserRow | null>(null);
-  const [picked, setPicked] = useState<string[]>([]);
+  const [edit, setEdit] = useState<UserRow | 'new' | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => {
     api<{ items: UserRow[] }>('/users')
@@ -22,24 +27,28 @@ export function UserAccess() {
   }, []);
   useEffect(load, [load]);
 
-  const save = async () => {
-    if (!edit) return;
-    setBusy(true);
+  const toggle = async (u: UserRow) => {
     try {
-      await api(`/users/${edit.id}/oem-access`, { method: 'PUT', body: JSON.stringify({ oemIds: picked }) });
-      setMsg({ ok: true, text: `${edit.name}: ${picked.length ? `${picked.length} OEM(s) only` : 'all OEMs'}. Saved in the audit log.` });
-      setEdit(null);
+      await api(`/users/${u.id}`, { method: 'PATCH', body: JSON.stringify({ active: !u.active }) });
+      setMsg({ ok: true, text: `${u.name} is now ${u.active ? 'inactive' : 'active'}.` });
       load();
     } catch (e) {
-      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Could not save' });
-    } finally {
-      setBusy(false);
+      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Failed' });
     }
   };
 
   return (
     <Card>
-      <CardHeader title="Users access" subtitle="LIMIT A USER TO SOME OEMS • NOTHING TICKED = ALL OEMS • THE API ENFORCES IT ON EVERY QUERY" accent="cyan" />
+      <CardHeader
+        title="BrightBlu users"
+        subtitle="ROLE AND OEM ACCESS • NOTHING TICKED = ALL OEMS • EVERY CHANGE IS AUDITED"
+        accent="cyan"
+        aside={
+          <Button variant="primary" icon="person_add" onClick={() => setEdit('new')}>
+            Invite user
+          </Button>
+        }
+      />
       {msg && <p className={cx('px-space-lg pt-space-sm font-body-sm text-body-sm', msg.ok ? 'text-bb-status-available' : 'text-error')}>{msg.text}</p>}
       <Table
         head={
@@ -47,6 +56,8 @@ export function UserAccess() {
             <Th>User</Th>
             <Th>Role</Th>
             <Th>OEM access</Th>
+            <Th>Last sign-in</Th>
+            <Th>Status</Th>
             <Th align="right">Action</Th>
           </>
         }
@@ -67,39 +78,98 @@ export function UserAccess() {
                 {u.oems.length === 0 ? <StatusChip tone="info">All OEMs</StatusChip> : u.oems.map((o) => <StatusChip key={o.id} tone="primary">{o.name}</StatusChip>)}
               </div>
             </Td>
+            <Td className="font-data-mono text-data-mono text-on-surface-variant">{u.lastLoginAt ? formatDateTime(u.lastLoginAt) : '—'}</Td>
+            <Td>
+              <StatusChip tone={u.active ? 'success' : 'muted'}>{u.active ? 'Active' : 'Inactive'}</StatusChip>
+            </Td>
             <Td align="right">
-              <Button
-                size="sm"
-                variant="soft"
-                icon="tune"
-                onClick={() => {
-                  setEdit(u);
-                  setPicked(u.oems.map((o) => o.id));
-                }}
-              >
-                Change
-              </Button>
+              <div className="flex justify-end gap-1">
+                <Button size="sm" variant="ghost" icon="tune" onClick={() => setEdit(u)}>
+                  Edit
+                </Button>
+                {u.id !== me?.id && (
+                  <Button size="sm" variant="soft" onClick={() => toggle(u)}>
+                    {u.active ? 'Deactivate' : 'Activate'}
+                  </Button>
+                )}
+              </div>
             </Td>
           </Tr>
         ))}
       </Table>
       {edit && (
-        <Dialog
-          title={`OEM access for ${edit.name}`}
+        <UserDialog
+          user={edit === 'new' ? null : edit}
+          self={edit !== 'new' && edit.id === me?.id}
           onClose={() => setEdit(null)}
-          footer={
-            <>
-              <Button variant="ghost" onClick={() => setEdit(null)}>
-                Cancel
-              </Button>
-              <Button variant="primary" disabled={busy} onClick={save}>
-                Save
-              </Button>
-            </>
-          }
-        >
-          <p className="font-body-sm text-body-sm text-on-surface-variant mb-space-sm">Tick the OEMs this user may see. Leave all unticked for access to every OEM, including new ones.</p>
-          <div className="flex flex-col gap-1">
+          onSaved={(text) => {
+            setEdit(null);
+            setMsg({ ok: true, text });
+            load();
+          }}
+        />
+      )}
+    </Card>
+  );
+}
+
+function UserDialog({ user, self, onClose, onSaved }: { user: UserRow | null; self: boolean; onClose: () => void; onSaved: (text: string) => void }) {
+  const { oems } = useOem();
+  const [f, setF] = useState({ email: user?.email ?? '', name: user?.name ?? '', role: user?.role ?? ('OPERATIONS' as StaffRole) });
+  const [picked, setPicked] = useState<string[]>(user?.oems.map((o) => o.id) ?? []);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (!user) {
+        await api('/users', { method: 'POST', body: JSON.stringify({ email: f.email.trim(), name: f.name.trim(), role: f.role, oemIds: picked }) });
+        onSaved(`${f.name.trim()} invited. In test mode they sign in with the test password.`);
+      } else {
+        if (f.name.trim() !== user.name || f.role !== user.role) await api(`/users/${user.id}`, { method: 'PATCH', body: JSON.stringify({ name: f.name.trim(), role: f.role }) });
+        const before = user.oems.map((o) => o.id).sort().join();
+        if ([...picked].sort().join() !== before) await api(`/users/${user.id}/oem-access`, { method: 'PUT', body: JSON.stringify({ oemIds: picked }) });
+        onSaved(`${f.name.trim()} saved. The change is in the audit log.`);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      title={user ? `Edit ${user.name}` : 'Invite a BrightBlu user'}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" disabled={busy || !f.name.trim() || !f.email.trim()} onClick={save}>
+            {user ? 'Save' : 'Invite'}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-space-md">
+        {error && <p role="alert" className="rounded-lg bg-bb-status-faulted/15 text-error px-space-md py-2 font-body-sm text-body-sm">{error}</p>}
+        <Input id="uEmail" label="Email" required value={f.email} readOnly={!!user} onChange={(e) => setF({ ...f, email: e.target.value })} placeholder="name@brightblu.com" />
+        <Input id="uName" label="Name" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+        <Select id="uRole" label="Role" value={f.role} disabled={self} onChange={(e) => setF({ ...f, role: e.target.value as StaffRole })}>
+          {ROLES.map((r) => (
+            <option key={r} value={r}>
+              {r}
+            </option>
+          ))}
+        </Select>
+        {self && <p className="-mt-space-sm font-body-sm text-body-sm text-outline">You cannot change your own role.</p>}
+        <div>
+          <span className="font-label-caps text-label-caps text-on-surface-variant">OEM ACCESS (NONE TICKED = ALL OEMS, INCLUDING NEW ONES)</span>
+          <div className="flex flex-col gap-1 mt-1">
             {oems.map((o) => (
               <label key={o.id} className="flex items-center gap-2 font-body-sm text-body-sm text-on-surface">
                 <input type="checkbox" checked={picked.includes(o.id)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, o.id] : p.filter((x) => x !== o.id)))} />
@@ -107,8 +177,8 @@ export function UserAccess() {
               </label>
             ))}
           </div>
-        </Dialog>
-      )}
-    </Card>
+        </div>
+      </div>
+    </Dialog>
   );
 }

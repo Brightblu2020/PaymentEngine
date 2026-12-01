@@ -7,6 +7,8 @@ import { api, type BookingList, type DealerOption } from '../lib/api';
 import { formatCount, formatDate, formatDateTime, formatINR } from '../lib/format';
 import { KIT_STATUSES, STAGE_STATUS, SURVEY_STATUSES } from '../lib/status';
 import { useOem } from '../lib/oem';
+import { useAuth } from '../lib/auth';
+import { BOOKING_ROLES } from '../lib/nav';
 
 const FILTER_KEYS = ['q', 'surveyStatus', 'kitStatus', 'dealerId', 'skuId', 'details', 'from', 'to'] as const;
 
@@ -24,6 +26,8 @@ function SummaryTile({ label, value, icon, bar, tone }: { label: string; value: 
 
 export function Bookings() {
   const { selectedOem, selected } = useOem();
+  const { user } = useAuth();
+  const canCreate = !!user && BOOKING_ROLES.includes(user.role);
   const showOem = !selected;
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
@@ -97,11 +101,13 @@ export function Bookings() {
         }
         subtitle={`Two-stage payment pipeline for dealership bookings${selectedOem ? ` (${selectedOem.name})` : ' across all OEMs'}.`}
         actions={
-          <Link to="/bookings/new">
-            <Button variant="primary" icon="add">
-              New booking
-            </Button>
-          </Link>
+          canCreate ? (
+            <Link to="/bookings/new">
+              <Button variant="primary" icon="add">
+                New booking
+              </Button>
+            </Link>
+          ) : undefined
         }
       />
 

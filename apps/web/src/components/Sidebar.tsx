@@ -6,8 +6,10 @@ import { Icon, RoleBadge } from './ui';
 import { useOem } from '../lib/oem';
 
 export function Sidebar() {
-  const { selectedOem } = useOem();
+  const { selectedOem, oems } = useOem();
   const { user, logout } = useAuth();
+  // OEM users always see their own OEM in the header.
+  const headerOem = user?.orgType === 'OEM' ? (oems.find((o) => o.id === user.oemId) ?? null) : selectedOem;
   const navigate = useNavigate();
   if (!user) return null;
 
@@ -23,7 +25,7 @@ export function Sidebar() {
           <img alt="BrightBlu" src="/brightblu-mark.svg" className="h-8 w-8" />
           <div className="flex flex-col min-w-0">
             <span className="font-label-ui text-label-ui uppercase tracking-wider text-primary truncate">Payment Engine</span>
-            <span className="font-label-caps text-label-caps text-secondary-container truncate">{selectedOem ? `${selectedOem.name} EV` : 'EV CHARGING'} OPERATIONS</span>
+            <span className="font-label-caps text-label-caps text-secondary-container truncate">{headerOem ? `${headerOem.name} EV` : 'EV CHARGING'} {user.orgType === 'OEM' ? 'VIEW' : 'OPERATIONS'}</span>
           </div>
         </div>
         {BOOKING_ROLES.includes(user.role) && (

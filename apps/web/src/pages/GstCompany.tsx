@@ -6,7 +6,8 @@ import { formatINR } from '../lib/format';
 type Company = { legalName: string; tradeName: string; gstin: string; pan: string; address: string; city: string; pincode: string; stateCode: string; stateName: string; email: string; phone: string; complete: boolean };
 type Stage = 'SURVEY' | 'INSTALLATION_KIT';
 export type CompanyData = {
-  pricing: { surveyAmountPaise: number; kitAmountPaise: number; gstRate: number; gstMode: 'INCLUSIVE' | 'EXCLUSIVE' };
+  /** Only the GST rate is global; Survey/Kit amounts and GST mode are per OEM (OEM settings → Pricing). */
+  pricing: { gstRate: number };
   company: Company;
   gstRules: { sac: Record<Stage, string>; lineDescription: Record<Stage, string>; einvoicingApplicable: boolean; reverseCharge: false };
 };
@@ -54,7 +55,6 @@ const Field = ({ label, value, onChange, readOnly, error, placeholder }: { label
 export function GstCompany({ data, onSaved }: { data: CompanyData; onSaved: () => Promise<unknown> | void }) {
   const [c, setC] = useState(data.company);
   const [rate, setRate] = useState(String(data.pricing.gstRate));
-  const [mode, setMode] = useState(data.pricing.gstMode);
   const [sac, setSac] = useState(data.gstRules.sac);
   const [desc, setDesc] = useState(data.gstRules.lineDescription);
   const [irn, setIrn] = useState(data.gstRules.einvoicingApplicable);
@@ -132,26 +132,17 @@ export function GstCompany({ data, onSaved }: { data: CompanyData; onSaved: () =
             <span className="font-label-caps text-label-caps text-on-surface-variant">GST RATE (%)</span>
             <input inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value.replace(/[^\d.]/g, ''))} className="w-28 bg-surface-container text-on-surface px-3 py-2 rounded-lg outline-none focus:shadow-focus-ring" />
           </label>
-          <div className="flex flex-col gap-1">
-            <span className="font-label-caps text-label-caps text-on-surface-variant">GST MODE</span>
-            <div className="flex bg-surface-container-lowest p-1 rounded-lg">
-              {(['INCLUSIVE', 'EXCLUSIVE'] as const).map((m) => (
-                <button key={m} onClick={() => setMode(m)} aria-pressed={mode === m} className={cx('px-space-md py-1.5 rounded font-label-ui text-label-ui', mode === m ? 'bg-primary-container text-on-primary-container' : 'text-on-surface-variant')}>
-                  {m === 'INCLUSIVE' ? 'GST included (default)' : 'GST on top'}
-                </button>
-              ))}
-            </div>
-          </div>
+          <span className="font-body-sm text-body-sm text-on-surface-variant pb-2">GST mode and amounts are set per OEM (OEM settings → Pricing).</span>
           <StatusChip tone="muted">REVERSE CHARGE: NO</StatusChip>
         </div>
         <div className="bg-surface-container-lowest rounded-xl p-space-md grid grid-cols-1 md:grid-cols-2 gap-space-sm">
           {(
             [
-              ['Survey', data.pricing.surveyAmountPaise],
-              ['Installation kit', data.pricing.kitAmountPaise],
+              ['Sample ₹1,770, GST included', 177000],
+              ['Sample ₹57,230, GST included', 5723000],
             ] as const
           ).map(([l, a]) => {
-            const g = gst(a, r || 0, mode);
+            const g = gst(a, r || 0, 'INCLUSIVE');
             const intra = `CGST ${(r / 2).toFixed(1)}% ${formatINR(Math.floor(g.gst / 2))} + SGST ${(r / 2).toFixed(1)}% ${formatINR(g.gst - Math.floor(g.gst / 2))}`;
             return (
               <div key={l} className="font-data-mono text-data-mono text-on-surface">
@@ -182,7 +173,7 @@ export function GstCompany({ data, onSaved }: { data: CompanyData; onSaved: () =
           E-invoicing (IRN) applicable <span className="text-outline">(stored only; handled through Zoho in Step 4)</span>
         </label>
         <div className="flex justify-end">
-          <Button variant="primary" icon="save" disabled={busy || !gstOk} onClick={() => save('/settings/gst', { gstRate: r, gstMode: mode, sac, lineDescription: desc, einvoicingApplicable: irn }, 'GST rules saved. They apply to new requests and invoices.')}>
+          <Button variant="primary" icon="save" disabled={busy || !gstOk} onClick={() => save('/settings/gst', { gstRate: r, sac, lineDescription: desc, einvoicingApplicable: irn }, 'GST rules saved. They apply to new requests and invoices.')}>
             Save GST rules
           </Button>
         </div>

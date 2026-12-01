@@ -1,7 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { RequireAuth } from './lib/auth';
-import { BOOKING_ROLES, NAV_ITEMS } from './lib/nav';
+import { BOOKING_ROLES, BOOKING_VIEW_ROLES, NAV_ITEMS } from './lib/nav';
 import { BookingDetail } from './pages/BookingDetail';
 import { BookingForm } from './pages/BookingForm';
 import { Bookings } from './pages/Bookings';
@@ -13,6 +13,7 @@ import { Refunds } from './pages/Refunds';
 import { Reports } from './pages/Reports';
 import { SearchResults } from './pages/SearchResults';
 import { Settings } from './pages/Settings';
+import { OemSettings } from './pages/Oems';
 import { Dashboard } from './pages/Dashboard';
 import { Login } from './pages/Login';
 import { Placeholder } from './pages/Placeholder';
@@ -29,19 +30,20 @@ export function App() {
         }
       >
         <Route path="/dashboard" element={<Dashboard />} />
-        <Route path="/bookings" element={<RequireAuth roles={BOOKING_ROLES}><Bookings /></RequireAuth>} />
+        <Route path="/bookings" element={<RequireAuth roles={BOOKING_VIEW_ROLES}><Bookings /></RequireAuth>} />
         <Route path="/bookings/new" element={<RequireAuth roles={BOOKING_ROLES}><BookingForm key="create" mode="create" /></RequireAuth>} />
-        <Route path="/bookings/:id" element={<RequireAuth roles={BOOKING_ROLES}><BookingDetail /></RequireAuth>} />
+        <Route path="/bookings/:id" element={<RequireAuth roles={BOOKING_VIEW_ROLES}><BookingDetail /></RequireAuth>} />
         <Route path="/bookings/:id/edit" element={<RequireAuth roles={BOOKING_ROLES}><BookingForm key="edit" mode="edit" /></RequireAuth>} />
         <Route path="/invoices" element={<Invoices />} />
         <Route path="/dealer-dues" element={<RequireAuth roles={BOOKING_ROLES}><DealerDues /></RequireAuth>} />
         <Route path="/dealer-dues/:id" element={<RequireAuth roles={BOOKING_ROLES}><DealerDuesDetail /></RequireAuth>} />
-        <Route path="/refunds" element={<RequireAuth roles={BOOKING_ROLES}><Refunds /></RequireAuth>} />
+        <Route path="/refunds" element={<RequireAuth roles={BOOKING_VIEW_ROLES}><Refunds /></RequireAuth>} />
         <Route path="/reconciliation" element={<RequireAuth roles={['ADMIN', 'MANAGER']}><Reconciliation /></RequireAuth>} />
         <Route path="/audit-log" element={<RequireAuth roles={['ADMIN', 'MANAGER']}><AuditLog /></RequireAuth>} />
         <Route path="/reports" element={<Reports />} />
         <Route path="/search" element={<SearchResults />} />
         <Route path="/settings" element={<RequireAuth roles={['ADMIN']}><Settings /></RequireAuth>} />
+        <Route path="/settings/oems/:id" element={<RequireAuth roles={['ADMIN']}><OemSettings /></RequireAuth>} />
         {NAV_ITEMS.filter((i) => !['/dashboard', '/bookings', '/dealer-dues', '/invoices', '/refunds', '/reconciliation', '/audit-log', '/reports', '/settings'].includes(i.path)).map((i) => (
           <Route
             key={i.path}

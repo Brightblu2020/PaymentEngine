@@ -11,12 +11,18 @@ export type EmailTemplateKey =
   | 'REFUND_INITIATED'
   | 'REFUND_PROCESSED';
 type Template = { subject: string; body: string; keepInThread: boolean };
+/** GET /settings (global default copies) or GET /oems/:id/email (one OEM's templates and sender). */
 export type EmailData = {
   from: string;
   supportContact: string;
-  refundInitiatedEnabled: boolean;
+  refundInitiatedEnabled?: boolean;
   templates: Record<EmailTemplateKey, Template>;
-  defaults: Record<EmailTemplateKey, Template>;
+  defaults?: Record<EmailTemplateKey, Template>;
+  /** OEM only */
+  senderName?: string | null;
+  showLogo?: boolean;
+  hasLogo?: boolean;
+  oemSupportContact?: string | null;
   labels: Record<EmailTemplateKey, string>;
   starters: EmailTemplateKey[];
   inThreadSubject: string;
@@ -45,11 +51,21 @@ const SAMPLE: Record<string, string> = {
   date: '28 Nov 2026',
 };
 
-/** Settings > Email: subject + body per template, the one-thread-per-booking subject rule, preview and a 2-email test. */
-export function EmailSettings({ email, onSaved }: { email: EmailData; onSaved: () => Promise<unknown> | void }) {
-  const [templates, setTemplates] = useState(email.templates);
+const plain = (t: Record<EmailTemplateKey, Template>) =>
+  Object.fromEntries(Object.entries(t).map(([k, v]) => [k, { subject: v.subject, body: v.body, keepInThread: v.keepInThread }])) as Record<EmailTemplateKey, Template>;
+
+/**
+ * Subject + body per template, the one-thread-per-booking subject rule, preview and a 2-email test.
+ * Without `oem`: Global settings → Default email templates (copied into new OEMs, never sent).
+ * With `oem`: OEM settings → Email templates (what that OEM's dealers receive), plus sender name and logo.
+ */
+export function EmailSettings({ email, onSaved, oem }: { email: EmailData; onSaved: () => Promise<unknown> | void; oem?: { id: string; name: string } }) {
+  const [templates, setTemplates] = useState(() => plain(email.templates));
   const [support, setSupport] = useState(email.supportContact);
-  const [refundInitiated, setRefundInitiated] = useState(email.refundInitiatedEnabled);
+  const [refundInitiated, setRefundInitiated] = useState(!!email.refundInitiatedEnabled);
+  const [senderName, setSenderName] = useState(email.senderName ?? '');
+  const [showLogo, setShowLogo] = useState(!!email.showLogo);
+  const base = oem ? `/oems/${oem.id}/email` : '/settings/email';
   const [key, setKey] = useState<EmailTemplateKey>('PAYMENT_REQUEST_LINK');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -98,7 +114,7 @@ export function EmailSettings({ email, onSaved }: { email: EmailData; onSaved: (
 
   return (
     <Card className="p-space-lg flex flex-col gap-space-md">
-      <h2 className="font-headline-sm text-headline-sm text-on-surface">Dealer emails</h2>
+      <h2 className="font-headline-sm text-headline-sm text-on-surface">{oem ? `${oem.name} dealer emails` : 'Default dealer emails'}</h2>
       <div className="rounded-lg bg-surface-container-lowest px-space-md py-2 font-body-sm text-body-sm text-on-surface-variant flex items-start gap-2">
         <Icon name="forum" className="text-secondary text-base mt-0.5" />
         <span>
@@ -112,11 +128,29 @@ export function EmailSettings({ email, onSaved }: { email: EmailData; onSaved: (
           <span className="font-label-caps text-label-caps text-on-surface-variant">NO-REPLY SENDER (FROM ENV, NO REPLY-TO)</span>
           <input readOnly value={email.from} className="bg-surface-container-high text-on-surface-variant font-data-mono px-3 py-2 rounded-lg cursor-not-allowed" />
         </label>
-        <label className="flex flex-col gap-1">
-          <span className="font-label-caps text-label-caps text-on-surface-variant">SUPPORT CONTACT (EMAIL FOOTER)</span>
-          <input value={support} onChange={(e) => setSupport(e.target.value)} className="bg-surface-container text-on-surface font-data-mono px-3 py-2 rounded-lg outline-none focus:shadow-focus-ring" />
-        </label>
+        {oem ? (
+          <label className="flex flex-col gap-1">
+            <span className="font-label-caps text-label-caps text-on-surface-variant">SENDER DISPLAY NAME (OPTIONAL)</span>
+            <input value={senderName} maxLength={100} onChange={(e) => setSenderName(e.target.value)} placeholder={`${oem.name} Home Charging – BrightBlu`} className="bg-surface-container text-on-surface px-3 py-2 rounded-lg outline-none focus:shadow-focus-ring" />
+          </label>
+        ) : (
+          <label className="flex flex-col gap-1">
+            <span className="font-label-caps text-label-caps text-on-surface-variant">SUPPORT CONTACT (EMAIL FOOTER, ALL OEMS WITHOUT THEIR OWN)</span>
+            <input value={support} onChange={(e) => setSupport(e.target.value)} className="bg-surface-container text-on-surface font-data-mono px-3 py-2 rounded-lg outline-none focus:shadow-focus-ring" />
+          </label>
+        )}
       </div>
+      {oem && (
+        <div className="flex flex-wrap items-center gap-space-md font-body-sm text-body-sm text-on-surface-variant">
+          <label className={cx('inline-flex items-center gap-2', email.hasLogo ? 'text-on-surface' : 'opacity-60')}>
+            <input type="checkbox" checked={showLogo} disabled={!email.hasLogo} onChange={(e) => setShowLogo(e.target.checked)} />
+            Show the {oem.name} logo in the email header {!email.hasLogo && '(upload a logo in Profile first)'}
+          </label>
+          <span>
+            Support contact in the footer: <span className="font-data-mono text-on-surface">{support}</span> {email.oemSupportContact ? `(${oem.name}'s own, set in Profile)` : '(global; set one in Profile)'}
+          </span>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-space-md">
         <div className="flex flex-col gap-1">
@@ -126,16 +160,18 @@ export function EmailSettings({ email, onSaved }: { email: EmailData; onSaved: (
               {problems[k] && <Icon name="error" className="text-base text-error" />}
             </button>
           ))}
-          <label className="mt-space-sm inline-flex items-center gap-2 font-body-sm text-body-sm text-on-surface">
-            <input type="checkbox" checked={refundInitiated} onChange={(e) => setRefundInitiated(e.target.checked)} />
-            Send “Refund initiated” on approval
-          </label>
+          {!oem && (
+            <label className="mt-space-sm inline-flex items-center gap-2 font-body-sm text-body-sm text-on-surface">
+              <input type="checkbox" checked={refundInitiated} onChange={(e) => setRefundInitiated(e.target.checked)} />
+              Send “Refund initiated” on approval (all OEMs)
+            </label>
+          )}
         </div>
 
         <div className="flex flex-col gap-space-sm min-w-0">
           <div className="flex items-center gap-2">
             <StatusChip tone={isStarter ? 'primary' : 'muted'}>{isStarter ? 'STARTS THE THREAD' : 'IN THREAD'}</StatusChip>
-            {key === 'REFUND_INITIATED' && !refundInitiated && <StatusChip tone="warning">OFF</StatusChip>}
+            {key === 'REFUND_INITIATED' && !oem && !refundInitiated && <StatusChip tone="warning">OFF</StatusChip>}
           </div>
           <label className="flex flex-col gap-1">
             <span className="font-label-caps text-label-caps text-on-surface-variant">SUBJECT ({tpl.subject.length}/150)</span>
@@ -192,20 +228,31 @@ export function EmailSettings({ email, onSaved }: { email: EmailData; onSaved: (
           </div>
 
           <div className="flex flex-wrap justify-between gap-space-sm">
-            <Button variant="ghost" icon="restart_alt" onClick={() => set(email.defaults[key])}>
-              Reset this template
-            </Button>
+            {email.defaults ? (
+              <Button variant="ghost" icon="restart_alt" onClick={() => set(email.defaults![key])}>
+                Reset this template
+              </Button>
+            ) : (
+              <span />
+            )}
             <div className="flex gap-space-sm">
-              <Button icon="send" disabled={busy} onClick={() => call('/settings/email/test', 'POST', { template: key }, 'Test sent to Mailpit (http://localhost:8025) as a 2-email thread, using the saved templates.')}>
+              <Button icon="send" disabled={busy} onClick={() => call(`${base}/test`, 'POST', { template: key }, 'Test sent to Mailpit (http://localhost:8025) as a 2-email thread, using the saved templates.')}>
                 Send test (2-email thread)
               </Button>
               <Button
                 variant="primary"
                 icon="save"
-                disabled={busy || Object.keys(problems).length > 0 || support.trim().length < 3}
-                onClick={() => call('/settings/email', 'PUT', { supportContact: support, refundInitiatedEnabled: refundInitiated, templates }, 'Email settings saved (versioned and audited).')}
+                disabled={busy || Object.keys(problems).length > 0 || (!oem && support.trim().length < 3)}
+                onClick={() =>
+                  call(
+                    base,
+                    'PUT',
+                    oem ? { senderName: senderName.trim() || null, showLogo, templates } : { supportContact: support, refundInitiatedEnabled: refundInitiated, templates },
+                    oem ? `${oem.name} email templates saved (versioned and audited).` : 'Default templates saved. New OEMs get these copies.',
+                  )
+                }
               >
-                Save email settings
+                {oem ? 'Save templates' : 'Save defaults'}
               </Button>
             </div>
           </div>
