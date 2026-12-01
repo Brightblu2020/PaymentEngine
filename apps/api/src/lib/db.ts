@@ -35,6 +35,8 @@ const SCOPED: Record<string, Filter> = {
   Payment: paymentCond,
   PaymentAllocation: (s) => ({ bookingStage: viaBooking(s) }),
   Refund: (s) => ({ payment: paymentCond(s) }),
+  PaymentBatch: (s) => ({ oemId: { in: s.ids }, ...(s.dealerId ? { dealerId: s.dealerId } : {}) }),
+  PaymentBatchItem: (s) => ({ batch: { oemId: { in: s.ids }, ...(s.dealerId ? { dealerId: s.dealerId } : {}) } }),
   FollowUp: (s) => (s.dealerId ? NONE : { dealer: { oemId: { in: s.ids } } }),
   Commissioning: viaBooking,
   DealerImport: (s) => (s.dealerId ? NONE : { oemId: { in: s.ids } }),

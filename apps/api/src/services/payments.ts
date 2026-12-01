@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { prisma } from '../lib/db.js';
 import { toPaise } from '../lib/money.js';
 import { enqueueJob } from './jobs.js';
+import { batchForOrder, captureBatch } from './paymentBatches.js';
 import { cancelRequestTx, lockStages, OPEN_STATUSES, touchBooking } from './paymentRequests.js';
 import { verifyWebhookSignature } from './razorpay/index.js';
 import { applyRefundResult } from './refunds.js';
@@ -25,6 +26,7 @@ const PaymentEntity = z
     error_description: z.string().nullish(),
     error_reason: z.string().nullish(),
     created_at: z.number().nullish(),
+    order_id: z.string().nullish(),
     notes: z.union([z.record(z.string()), z.array(z.unknown())]).nullish(),
   })
   .passthrough();
@@ -37,6 +39,7 @@ const Envelope = z
       .object({
         payment: z.object({ entity: PaymentEntity }).optional(),
         payment_link: z.object({ entity: z.object({ id: z.string() }).passthrough() }).optional(),
+        order: z.object({ entity: z.object({ id: z.string() }).passthrough() }).optional(),
         refund: z.object({ entity: z.object({ id: z.string(), payment_id: z.string(), amount: z.number().int(), status: z.string().optional() }).passthrough() }).optional(),
       })
       .passthrough(),
@@ -99,9 +102,26 @@ async function processEvent(ev: Envelope): Promise<string> {
     case 'payment_link.paid':
       if (!p.payment || !p.payment_link) throw new Error('payment_link.paid without payment/payment_link');
       return capturePayment({ linkId: p.payment_link.entity.id }, p.payment.entity);
+    // Dealer bulk payment (Step 5i): an Order paid in Checkout. Either event may arrive first; both are idempotent.
+    case 'order.paid':
+    case 'payment.captured': {
+      if (!p.payment) throw new Error(`${ev.event} without payment`);
+      const orderId = p.order?.entity.id ?? p.payment.entity.order_id;
+      // Payment links also use orders internally: only our batch orders are handled here.
+      if (!(await batchForOrder(orderId))) return 'ignored';
+      return captureBatch(orderId!, p.payment.entity);
+    }
     case 'payment.failed':
       if (!p.payment) throw new Error('payment.failed without payment');
+    {
+      const batch = await batchForOrder(p.payment.entity.order_id);
+      if (batch) {
+        // The batch stays open until it expires, so the dealer can try again in Checkout.
+        await prisma.auditLog.create({ data: { action: 'PAYMENT_BATCH_ATTEMPT_FAILED', entityType: 'payment_batch', entityId: batch.id, after: { razorpayPaymentId: p.payment.entity.id, reason: p.payment.entity.error_description ?? null } } });
+        return 'batch_attempt_failed';
+      }
       return paymentFailed(p.payment.entity);
+    }
     case 'refund.processed':
     case 'refund.failed':
       if (!p.refund) throw new Error(`${ev.event} without refund`);

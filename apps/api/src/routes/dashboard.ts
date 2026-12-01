@@ -121,7 +121,7 @@ export async function getDashboard(now = new Date(), oemIds: string[] | null = n
   const inScope = scopeWhere.request(oemIds);
   const followUpCutoff = new Date(now.getTime() - FOLLOW_UP_DAYS * DAY_MS);
 
-  const [blocks, followUps, recent, stageCounts, overdueCount, dueFollowUps] = await Promise.all([
+  const [blocks, followUps, recent, stageCounts, overdueCount, dueFollowUps, excess] = await Promise.all([
     periodBlocks(now, oemIds),
     prisma.paymentRequest.findMany({
       where: { status: 'SENT', lastSentAt: { lt: followUpCutoff }, ...inScope },
@@ -138,6 +138,7 @@ export async function getDashboard(now = new Date(), oemIds: string[] | null = n
     prisma.bookingStage.groupBy({ by: ['stage', 'status'], where: scopeWhere.stage(oemIds), _count: true }),
     prisma.paymentRequest.count({ where: { status: 'SENT', lastSentAt: { lt: followUpCutoff }, ...inScope } }),
     followUpsDue(now, oemIds),
+    bulkExcessOpen(oemIds),
   ]);
 
   const countOf = (stage: string, status: string) =>
@@ -166,6 +167,7 @@ export async function getDashboard(now = new Date(), oemIds: string[] | null = n
   return {
     generatedAt: now.toISOString(),
     ...blocks,
+    now: { ...blocks.now, bulkExcessNotRefunded: excess },
     pipeline: {
       awaitingSurvey: countOf('SURVEY', 'PAUSE'),
       surveyPaid: countOf('SURVEY', 'INITIATE_SURVEY'),
@@ -178,6 +180,27 @@ export async function getDashboard(now = new Date(), oemIds: string[] | null = n
     pendingFollowUps: followUps.map(row),
     recentPayments: recent.map(row),
   };
+}
+
+/**
+ * Dealer bulk payments with EXCESS money (items already paid another way) not yet refunded (Step 5i).
+ * Shown on the Admin dashboard next to open mismatches.
+ */
+async function bulkExcessOpen(oemIds: string[] | null) {
+  const batches = await prisma.paymentBatch.findMany({
+    where: { excessPaise: { gt: 0 }, ...(oemIds ? { oemId: { in: oemIds } } : {}) },
+    select: { excessPaise: true, payment: { select: { refunds: { where: { allocationId: null, status: 'PROCESSED' }, select: { amountPaise: true } } } } },
+  });
+  let count = 0;
+  let amountPaise = 0;
+  for (const b of batches) {
+    const left = toPaise(b.excessPaise) - (b.payment?.refunds ?? []).reduce((n, r) => n + toPaise(r.amountPaise), 0);
+    if (left > 0) {
+      count++;
+      amountPaise += left;
+    }
+  }
+  return { count, amountPaise };
 }
 
 export type DashboardPayload = Awaited<ReturnType<typeof getDashboard>>;

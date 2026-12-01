@@ -15,6 +15,15 @@ export class MockRazorpayClient implements RazorpayClient {
 
   async cancelPaymentLink() {}
 
+  async createOrder() {
+    return { id: rid('order') };
+  }
+
+  /** Mock orders are only "paid" through the simulator. */
+  async fetchOrderPayments(_orderId: string): Promise<GatewayPayment[]> {
+    return [];
+  }
+
   async createRefund() {
     return { id: rid('rfnd'), status: 'pending' };
   }
@@ -29,8 +38,9 @@ export class MockRazorpayClient implements RazorpayClient {
    * no mismatches), and settles captured payments older than 2 days in one daily batch (T+2).
    */
   async listPayments(from: Date, to: Date): Promise<(GatewayPayment & { notes?: Record<string, string> | unknown[] | null })[]> {
-    const rows = await prisma.payment.findMany({ where: { createdAt: { gte: from, lt: to } } });
+    const rows = await prisma.payment.findMany({ where: { createdAt: { gte: from, lt: to } }, include: { batch: { select: { razorpayOrderId: true } } } });
     return rows.map((p) => ({
+      order_id: p.batch?.razorpayOrderId ?? null,
       id: p.razorpayPaymentId,
       amount: Number(p.amountPaise),
       status: p.status === 'FAILED' ? 'failed' : p.status === 'CAPTURED' ? 'captured' : 'refunded',

@@ -4,7 +4,7 @@ import { gatewayErrorMessage } from './razorpay/index.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
-export type JobType = 'CREATE_INVOICE' | 'SAVE_PDF' | 'SEND_RECEIPT' | 'SEND_FAILED_NOTICE' | 'CANCEL_GATEWAY_REQUEST' | 'CREATE_CREDIT_NOTE' | 'SEND_CANCEL_NOTICE' | 'SEND_REFUND_PROCESSED' | 'SEND_REFUND_INITIATED' | 'COMMISSIONING_REPORT';
+export type JobType = 'CREATE_INVOICE' | 'SAVE_PDF' | 'SEND_RECEIPT' | 'SEND_FAILED_NOTICE' | 'CANCEL_GATEWAY_REQUEST' | 'CREATE_CREDIT_NOTE' | 'SEND_CANCEL_NOTICE' | 'SEND_REFUND_PROCESSED' | 'SEND_REFUND_INITIATED' | 'COMMISSIONING_REPORT' | 'EXPIRE_PAYMENT_BATCH';
 export type JobHandler = (refId: string, job: Job) => Promise<void>;
 
 const MIN = 60 * 1000;

@@ -275,7 +275,7 @@ export type RequestBlock = {
   customerName: string | null;
   carModel: string | null;
   stageLabel: string;
-  channel: 'RAZORPAY_LINK';
+  channel: 'RAZORPAY_LINK' | 'RAZORPAY_ORDER';
   totalPaise: number;
   taxablePaise: number;
   gstPaise: number;

@@ -340,7 +340,17 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
       stages: {
         include: {
           paymentRequests: { orderBy: { createdAt: 'desc' }, include: { createdBy: { select: { name: true } } } },
-          payments: { orderBy: { createdAt: 'desc' }, include: { refunds: { orderBy: { createdAt: 'desc' }, include: { requestedBy: { select: { id: true, name: true } }, approvedBy: { select: { name: true } } } } } },
+          // Failed attempts of the stage's links (captured money is shown per allocation below).
+          payments: { where: { status: 'FAILED' }, orderBy: { createdAt: 'desc' } },
+          // Money applied to this stage: a link payment, or this stage's part of a dealer bulk payment.
+          allocations: {
+            orderBy: { createdAt: 'desc' },
+            include: {
+              payment: { include: { batch: { select: { id: true, publicId: true } } } },
+              invoice: { select: { id: true, invoiceNumber: true, status: true, pdfPath: true } },
+              refunds: { orderBy: { createdAt: 'desc' }, include: { requestedBy: { select: { id: true, name: true } }, approvedBy: { select: { name: true } } } },
+            },
+          },
           invoices: { select: { id: true, invoiceNumber: true, status: true, pdfPath: true, paymentId: true } },
         },
       },
@@ -351,7 +361,7 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
   const stageIds = b.stages.map((s) => s.id);
   const requestIds = b.stages.flatMap((s) => s.paymentRequests.map((r) => r.id));
   const invoiceIds = b.stages.flatMap((s) => s.invoices.map((i) => i.id));
-  const refundIds = b.stages.flatMap((s) => s.payments.flatMap((p) => p.refunds.map((r) => r.id)));
+  const refundIds = b.stages.flatMap((s) => s.allocations.flatMap((a) => a.refunds.map((r) => r.id)));
   const logs = await prisma.auditLog.findMany({
     where: {
       OR: [
@@ -432,43 +442,70 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
           lastSentAt: r.lastSentAt,
           createdBy: r.createdBy?.name ?? null,
         })),
-        payments: s.payments.map((p) => {
-          const invoice = s.invoices.find((i) => i.paymentId === p.id);
-          const pending = p.refunds.filter((r) => ['REQUESTED', 'APPROVED', 'PROCESSING', 'PROCESSED'].includes(r.status)).reduce((n, r) => n + toPaise(r.amountPaise), 0);
-          return {
+        payments: [
+          ...s.allocations.map((a) => {
+            const p = a.payment;
+            const pending = a.refunds.filter((r) => ['REQUESTED', 'APPROVED', 'PROCESSING', 'PROCESSED'].includes(r.status)).reduce((n, r) => n + toPaise(r.amountPaise), 0);
+            const live = p.status === 'CAPTURED' || p.status === 'PARTIALLY_REFUNDED';
+            return {
+              id: p.id,
+              allocationId: a.id,
+              status: p.status,
+              channel: p.channel,
+              // This stage's part (the whole payment for a link payment).
+              amountPaise: toPaise(a.amountPaise),
+              paymentTotalPaise: toPaise(p.amountPaise),
+              amountRefundedPaise: toPaise(a.amountRefundedPaise),
+              refundablePaise: live ? Math.max(0, toPaise(a.amountPaise) - pending) : 0,
+              razorpayPaymentId: p.razorpayPaymentId,
+              method: p.method,
+              vpa: p.vpa,
+              errorReason: p.errorReason,
+              capturedAt: p.capturedAt,
+              createdAt: p.createdAt,
+              // "Paid via bulk payment BTCH-…"
+              batch: p.batch,
+              invoice: a.invoice ? { id: a.invoice.id, invoiceNumber: a.invoice.invoiceNumber, status: a.invoice.status, hasPdf: !!a.invoice.pdfPath } : null,
+              refunds: a.refunds.map((r) => ({
+                id: r.id,
+                status: r.status,
+                amountPaise: toPaise(r.amountPaise),
+                reason: r.reason,
+                kitAlreadyPaid: r.kitAlreadyPaid,
+                selfApproved: r.selfApproved,
+                failureReason: r.failureReason,
+                decisionNote: r.decisionNote,
+                createdAt: r.createdAt,
+                requestedBy: r.requestedBy.name,
+                approvedBy: r.approvedBy?.name ?? null,
+                requestedById: r.requestedBy.id,
+                // Manager (not their own) or the Admin who raised it; the API enforces this too.
+                canDecide: r.status === 'REQUESTED' && canDecideRefund(req.user!, r.requestedBy.id),
+              })),
+            };
+          }),
+          ...s.payments.map((p) => ({
             id: p.id,
+            allocationId: null,
             status: p.status,
             channel: p.channel,
             amountPaise: toPaise(p.amountPaise),
-            amountRefundedPaise: toPaise(p.amountRefundedPaise),
-            refundablePaise: p.status === 'CAPTURED' || p.status === 'PARTIALLY_REFUNDED' ? Math.max(0, toPaise(p.amountPaise) - pending) : 0,
+            paymentTotalPaise: toPaise(p.amountPaise),
+            amountRefundedPaise: 0,
+            refundablePaise: 0,
             razorpayPaymentId: p.razorpayPaymentId,
             method: p.method,
             vpa: p.vpa,
             errorReason: p.errorReason,
             capturedAt: p.capturedAt,
             createdAt: p.createdAt,
-            invoice: invoice ? { id: invoice.id, invoiceNumber: invoice.invoiceNumber, status: invoice.status, hasPdf: !!invoice.pdfPath } : null,
-            refunds: p.refunds.map((r) => ({
-              id: r.id,
-              status: r.status,
-              amountPaise: toPaise(r.amountPaise),
-              reason: r.reason,
-              kitAlreadyPaid: r.kitAlreadyPaid,
-              selfApproved: r.selfApproved,
-              failureReason: r.failureReason,
-              decisionNote: r.decisionNote,
-              createdAt: r.createdAt,
-              requestedBy: r.requestedBy.name,
-              approvedBy: r.approvedBy?.name ?? null,
-              requestedById: r.requestedBy.id,
-              // Manager (not their own) or the Admin who raised it; the API enforces this too.
-              canDecide: r.status === 'REQUESTED' && canDecideRefund(req.user!, r.requestedBy.id),
-            })),
-          };
-        }),
+            batch: null,
+            invoice: null,
+            refunds: [],
+          })),
+        ].sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime()),
         // "Last attempt failed": the newest payment on an unpaid stage is a failure.
-        lastFailure: !s.paidAt && s.payments[0]?.status === 'FAILED' ? { at: s.payments[0].createdAt, reason: s.payments[0].errorReason } : null,
+        lastFailure: !s.paidAt && s.payments[0] && (!s.allocations[0] || s.payments[0].createdAt > s.allocations[0].payment.createdAt) ? { at: s.payments[0].createdAt, reason: s.payments[0].errorReason } : null,
       })),
   );
 

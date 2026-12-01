@@ -79,6 +79,24 @@ enum GstMode {
 /// Razorpay payment link only (UPI QR was removed in step 5e). Kept as an enum so another channel can be added later.
 enum PaymentChannel {
   RAZORPAY_LINK
+  /// Razorpay Order paid in Standard Checkout: a dealer's bulk payment (Step 5i). Never a payment request channel.
+  RAZORPAY_ORDER
+}
+
+enum PaymentBatchStatus {
+  CREATED
+  PAID
+  FAILED
+  EXPIRED
+  /// Paid, but some items were already paid another way: their amount is EXCESS (refund raised).
+  PARTIALLY_APPLIED
+}
+
+enum PaymentBatchItemStatus {
+  PENDING
+  APPLIED
+  EXCESS
+  RELEASED
 }
 
 enum PaymentRequestStatus {
@@ -189,6 +207,7 @@ model User {
   requestsCancelled  PaymentRequest[]     @relation("RequestCancelledBy")
   settingsUpdated    Setting[]
   refundsRequested   Refund[]             @relation("RefundRequestedBy")
+  paymentBatches     PaymentBatch[]
   refundsDecided     Refund[]             @relation("RefundDecidedBy")
   reconRuns          ReconciliationRun[]
   reconResolved      ReconciliationItem[]
@@ -227,11 +246,12 @@ model Dealer {
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   version        Int      @default(1)
 
-  oem       Oem        @relation(fields: [oemId], references: [id], onDelete: Restrict)
-  bookings  Booking[]
-  invoices  Invoice[]
-  followUps FollowUp[]
-  users     User[]     @relation("DealerUsers")
+  oem            Oem            @relation(fields: [oemId], references: [id], onDelete: Restrict)
+  bookings       Booking[]
+  invoices       Invoice[]
+  followUps      FollowUp[]
+  users          User[]         @relation("DealerUsers")
+  paymentBatches PaymentBatch[]
 
   @@unique([oemId, dealerCode])
   /// Lets bookings point at (dealer_id, oem_id): a booking's dealer always belongs to its OEM.
@@ -357,6 +377,7 @@ model PaymentRequest {
   cancelledBy  User?               @relation("RequestCancelledBy", fields: [cancelledById], references: [id])
   payments     Payment[]
   allocations  PaymentAllocation[]
+  batchItems   PaymentBatchItem[]
   followUps    FollowUp[]
 
   @@index([status, lastSentAt])
@@ -429,10 +450,64 @@ model Payment {
   invoices       Invoice[]
   refunds        Refund[]
   allocations    PaymentAllocation[]
+  batch          PaymentBatch?
 
   @@index([bookingStageId])
   @@index([capturedAt])
   @@map("payments")
+}
+
+/// A dealer's bulk payment (Step 5i): one Razorpay Order for several open payment requests of one dealer.
+/// Paid once in Checkout; each item becomes an allocation with its own invoice and receipt.
+model PaymentBatch {
+  id              String             @id @default(uuid()) @db.Uuid
+  /// BTCH-XXXXXXXXXXXX: shown to dealers and used as the Razorpay order receipt.
+  publicId        String             @unique @default(dbgenerated("next_batch_public_id()")) @map("public_id")
+  oemId           String             @map("oem_id") @db.Uuid
+  dealerId        String             @map("dealer_id") @db.Uuid
+  createdById     String             @map("created_by_user_id") @db.Uuid
+  totalPaise      BigInt             @map("total_paise")
+  itemCount       Int                @map("item_count")
+  razorpayOrderId String?            @unique @map("razorpay_order_id")
+  status          PaymentBatchStatus @default(CREATED)
+  /// The captured payment (set when paid).
+  paymentId       String?            @unique @map("payment_id") @db.Uuid
+  /// Money for items that were already paid (or cancelled) before this payment captured.
+  excessPaise     BigInt             @default(0) @map("excess_paise")
+  expiresAt       DateTime           @map("expires_at") @db.Timestamptz(6)
+  paidAt          DateTime?          @map("paid_at") @db.Timestamptz(6)
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version         Int                @default(1)
+
+  oem       Oem                @relation(fields: [oemId], references: [id], onDelete: Restrict)
+  dealer    Dealer             @relation(fields: [dealerId], references: [id], onDelete: Restrict)
+  createdBy User               @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  payment   Payment?           @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  items     PaymentBatchItem[]
+
+  @@index([dealerId, status])
+  @@index([status, expiresAt])
+  @@index([createdAt])
+  @@map("payment_batches")
+}
+
+model PaymentBatchItem {
+  id               String                 @id @default(uuid()) @db.Uuid
+  batchId          String                 @map("batch_id") @db.Uuid
+  paymentRequestId String                 @map("payment_request_id") @db.Uuid
+  /// The request's amount when the batch was created.
+  amountPaise      BigInt                 @map("amount_paise")
+  status           PaymentBatchItemStatus @default(PENDING)
+  allocationId     String?                @unique @map("allocation_id") @db.Uuid
+
+  batch          PaymentBatch       @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  paymentRequest PaymentRequest     @relation(fields: [paymentRequestId], references: [id], onDelete: Restrict)
+  allocation     PaymentAllocation? @relation(fields: [allocationId], references: [id], onDelete: Restrict)
+
+  @@unique([batchId, paymentRequestId])
+  @@index([paymentRequestId, status])
+  @@map("payment_batch_items")
 }
 
 /// The part of a captured payment applied to one payment request / stage (Step 5i). A link payment has one;
@@ -449,11 +524,12 @@ model PaymentAllocation {
   updatedAt           DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   version             Int      @default(1)
 
-  payment        Payment         @relation(fields: [paymentId], references: [id], onDelete: Restrict)
-  paymentRequest PaymentRequest? @relation(fields: [paymentRequestId], references: [id], onDelete: Restrict)
-  bookingStage   BookingStage    @relation(fields: [bookingStageId], references: [id], onDelete: Restrict)
+  payment        Payment           @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  paymentRequest PaymentRequest?   @relation(fields: [paymentRequestId], references: [id], onDelete: Restrict)
+  bookingStage   BookingStage      @relation(fields: [bookingStageId], references: [id], onDelete: Restrict)
   invoice        Invoice?
   refunds        Refund[]
+  batchItem      PaymentBatchItem?
 
   @@unique([paymentId, bookingStageId])
   @@index([bookingStageId])
@@ -699,6 +775,7 @@ model Oem {
   dealerImports   DealerImport[]
   dealers         Dealer[]
   users           User[]              @relation("OemUsers")
+  paymentBatches  PaymentBatch[]
   invoiceSettings OemInvoiceSettings?
   emailTemplates  OemEmailTemplate[]
   chargerSkuLinks OemChargerSku[]

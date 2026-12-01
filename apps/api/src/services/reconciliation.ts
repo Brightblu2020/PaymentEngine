@@ -2,7 +2,8 @@ import type { Prisma, ReconRunType, Role } from '@prisma/client';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { toPaise } from '../lib/money.js';
-import { capturePayment } from './payments.js';
+import { batchForOrder, captureBatch } from './paymentBatches.js';
+import { capturePayment, type PaymentEntity } from './payments.js';
 import { pollOpenRequests } from './poller.js';
 import { gatewayErrorMessage, razorpay } from './razorpay/index.js';
 
@@ -14,6 +15,9 @@ export const MISMATCH_KINDS = [
   'DUPLICATE_PAYMENT_FOR_STAGE',
   'REFUND_MISMATCH',
   'SETTLEMENT_PENDING',
+  // Dealer bulk payments (Step 5i)
+  'BATCH_TOTAL_MISMATCH',
+  'BULK_EXCESS_NOT_REFUNDED',
 ] as const;
 export type MismatchKind = (typeof MISMATCH_KINDS)[number];
 
@@ -68,6 +72,10 @@ export async function runReconciliation(input: { type: ReconRunType; from: Date;
     let knownIds = await known(captured.map((p) => p.id));
     if (captured.some((p) => !knownIds.has(p.id))) {
       await pollOpenRequests();
+      // Bulk payments: a captured payment of a batch order is applied through the batch code path.
+      for (const p of captured.filter((x) => !knownIds.has(x.id) && x.order_id)) {
+        if (await batchForOrder(p.order_id)) await captureBatch(p.order_id!, p as PaymentEntity, 'reconciliation');
+      }
       // Payments that carry our request ID in notes can be applied directly.
       for (const p of captured.filter((x) => !knownIds.has(x.id))) {
         const reqId = p.notes && !Array.isArray(p.notes) ? (p.notes as Record<string, string>).payment_request_id : undefined;
@@ -139,6 +147,26 @@ export async function runReconciliation(input: { type: ReconRunType; from: Date;
         expected: { paymentsForStage: 1 },
         actual: { paymentsForStage: d._count, stage: stage.stage },
       });
+    }
+
+    // 3b) Bulk payments: the payment must equal the batch total and cover exactly its allocations plus
+    //     any excess; excess must be refunded within the refund grace period.
+    const batches = await prisma.paymentBatch.findMany({
+      where: { status: { in: ['PAID', 'PARTIALLY_APPLIED'] }, paidAt: { gte: input.from, lt: input.to } },
+      include: { payment: { include: { allocations: { select: { amountPaise: true } }, refunds: { where: { allocationId: null }, select: { status: true, amountPaise: true } } } }, items: { select: { paymentRequest: { select: { bookingStage: { select: { bookingId: true } } } } }, take: 1 } },
+    });
+    for (const b of batches) {
+      const p = b.payment;
+      if (!p) continue;
+      const allocated = p.allocations.reduce((n, a) => n + toPaise(a.amountPaise), 0);
+      const bookingId = b.items[0]?.paymentRequest.bookingStage.bookingId ?? null;
+      if (toPaise(p.amountPaise) !== toPaise(b.totalPaise) || allocated + toPaise(b.excessPaise) !== toPaise(p.amountPaise)) {
+        findings.push({ kind: 'BATCH_TOTAL_MISMATCH', bookingId, razorpayId: p.razorpayPaymentId, expected: { batch: b.publicId, totalPaise: toPaise(b.totalPaise) }, actual: { paymentPaise: toPaise(p.amountPaise), allocatedPaise: allocated, excessPaise: toPaise(b.excessPaise) } });
+      }
+      const refunded = p.refunds.filter((r) => r.status === 'PROCESSED').reduce((n, r) => n + toPaise(r.amountPaise), 0);
+      if (toPaise(b.excessPaise) > refunded && now - (b.paidAt ?? b.createdAt).getTime() > REFUND_GRACE_MS) {
+        findings.push({ kind: 'BULK_EXCESS_NOT_REFUNDED', bookingId, razorpayId: p.razorpayPaymentId, expected: { batch: b.publicId, refundPaise: toPaise(b.excessPaise) }, actual: { refundedPaise: refunded, refunds: p.refunds.map((r) => r.status) } });
+      }
     }
 
     // 4) Refunds: Razorpay vs DB status/amount, and refunds stuck in PROCESSING.

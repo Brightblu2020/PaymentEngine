@@ -8,6 +8,10 @@ type Sdk = {
     cancel(id: string): Promise<unknown>;
     fetch(id: string): Promise<{ status: string; payments?: { payment_id: string; status: string }[] | null }>;
   };
+  orders: {
+    create(body: object): Promise<{ id: string }>;
+    fetchPayments(orderId: string): Promise<{ items: GatewayPayment[] }>;
+  };
   payments: {
     refund(paymentId: string, body: object): Promise<{ id: string; status: string }>;
     fetch(id: string): Promise<GatewayPayment>;
@@ -59,6 +63,15 @@ export class RealRazorpayClient implements RazorpayClient {
       notes: input.notes,
     });
     return { id: r.id, shortUrl: r.short_url };
+  }
+
+  async createOrder(input: Parameters<RazorpayClient['createOrder']>[0]) {
+    const r = await this.sdk.orders.create({ amount: input.amountPaise, currency: 'INR', receipt: input.receipt, notes: input.notes });
+    return { id: r.id };
+  }
+
+  async fetchOrderPayments(orderId: string) {
+    return (await this.sdk.orders.fetchPayments(orderId)).items ?? [];
   }
 
   async cancelPaymentLink(id: string) {

@@ -38,6 +38,7 @@ vi.mock('../src/lib/db.js', async () => {
       },
       bookingStage: { groupBy: vi.fn(async () => []) },
       userOemAccess: { findMany: vi.fn(async () => []) },
+      paymentBatch: { findMany: vi.fn(async () => []) },
       refund: { aggregate: vi.fn(async () => ({ _count: 0, _sum: { amountPaise: null } })) },
     },
   };
@@ -136,7 +137,7 @@ describe('GET /api/v1/dashboard', () => {
       generatedAt: expect.any(String),
       today: period,
       thisMonth: period,
-      now: { pending: metric, pendingOver7Days: metric, openMismatches: { count: 0 }, refundsAwaitingApproval: metric },
+      now: { pending: metric, pendingOver7Days: metric, openMismatches: { count: 0 }, refundsAwaitingApproval: metric, bulkExcessNotRefunded: metric },
       pipeline: expect.objectContaining({ kitLocked: expect.any(Number), overdue: expect.any(Number) }),
       followUpsDue: [],
       pendingFollowUps: expect.any(Array),

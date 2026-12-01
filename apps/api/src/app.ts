@@ -28,6 +28,8 @@ import { commissioningRouter } from './routes/commissionings.js';
 import { chargerSkuRouter } from './routes/chargerSkus.js';
 import { oemRouter } from './routes/oems.js';
 import { meRouter, userRouter } from './routes/users.js';
+import { dealerPortalRouter } from './routes/dealerPortal.js';
+import { paymentBatchRouter } from './routes/paymentBatches.js';
 
 export function createApp() {
   const app = express();
@@ -69,6 +71,9 @@ export function createApp() {
   app.use('/api/v1/settings', requireAuth, settingsRouter);
   if (env.devToolsEnabled) app.use('/api/v1/dev', requireAuth, devRouter);
   app.use('/api/v1/dealers', requireAuth, bookingReadRoles, dealerRouter);
+  // Dealer portal (Step 5i): dealer users only, scoped to their dealer.
+  app.use('/api/v1/dealer', requireAuth, requireRole('DEALER_USER'), dealerPortalRouter);
+  app.use('/api/v1/payment-batches', requireAuth, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), paymentBatchRouter);
   app.use('/api/v1/charger-skus', requireAuth, chargerSkuRouter);
   app.use('/api/v1/me', requireAuth, meRouter);
   app.use('/api/v1/users', requireAuth, userRouter);

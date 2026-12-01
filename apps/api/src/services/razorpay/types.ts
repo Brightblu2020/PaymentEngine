@@ -10,6 +10,8 @@ export type GatewayPayment = {
   created_at?: number | null;
   error_code?: string | null;
   error_description?: string | null;
+  /** Set for payments made against an Order (dealer bulk payments, Step 5i; links also use orders internally). */
+  order_id?: string | null;
 };
 
 export type GatewayRefund = { id: string; payment_id: string; amount: number; status: string; created_at?: number | null };
@@ -26,6 +28,10 @@ export interface RazorpayClient {
     notes: Record<string, string>;
   }): Promise<{ id: string; shortUrl: string }>;
   cancelPaymentLink(id: string): Promise<void>;
+  /** Order for a dealer's bulk payment, paid in Standard Checkout (Step 5i). receipt = batch public id. */
+  createOrder(input: { amountPaise: number; receipt: string; notes: Record<string, string> }): Promise<{ id: string }>;
+  /** Poller / reconciliation: payments made against an order. */
+  fetchOrderPayments(orderId: string): Promise<GatewayPayment[]>;
   createRefund(input: { paymentId: string; amountPaise: number; notes: Record<string, string> }): Promise<{ id: string; status: string }>;
   /** Poller: current link status and its payments. */
   fetchLink(id: string): Promise<{ status: string; payments: GatewayPayment[] }>;

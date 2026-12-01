@@ -9,6 +9,8 @@ export const SESSION_COOKIE = 'bb_session';
 
 /** The only API paths a dealer user may call. Everything else is staff or OEM API. */
 export const DEALER_PATHS = ['/api/v1/auth', '/api/v1/me', '/api/v1/oems', '/api/v1/dealer'];
+/** The only writes a dealer user may make: its bulk payments. */
+export const DEALER_WRITE_PATHS = ['/api/v1/dealer/payment-batches'];
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -33,8 +35,9 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
   if (req.user.orgType === 'DEALER' && (!req.user.dealerId || !DEALER_PATHS.some((p) => url === p || url.startsWith(`${p}/`)))) {
     return next(new HttpError(403, 'DEALER_PORTAL_ONLY', 'Dealer accounts can use the dealer portal only'));
   }
-  // OEM and dealer users are read-only everywhere (only sign-out writes; dealer payments come in Step 5i).
-  if (req.user.orgType !== 'BRIGHTBLU' && !['GET', 'HEAD'].includes(req.method) && !url.startsWith('/api/v1/auth/logout')) {
+  // OEM and dealer users are read-only everywhere: only sign-out, and for dealers their bulk payments.
+  const dealerWrite = req.user.orgType === 'DEALER' && DEALER_WRITE_PATHS.some((p) => url === p || url.startsWith(`${p}/`));
+  if (req.user.orgType !== 'BRIGHTBLU' && !['GET', 'HEAD'].includes(req.method) && !url.startsWith('/api/v1/auth/logout') && !dealerWrite) {
     return next(new HttpError(403, 'READ_ONLY', 'Your account can view data only'));
   }
   try {

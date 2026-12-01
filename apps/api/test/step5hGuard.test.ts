@@ -189,14 +189,16 @@ describe('OEM scope guard (every GET route)', () => {
     expect(leaks, leaks.join("\n")).toEqual([]);
   }, 120_000);
 
-  it('every write route refuses OEM and dealer users (read-only), except sign-out', async () => {
+  it('every write route refuses OEM and dealer users (read-only), except sign-out and dealer bulk payments', async () => {
     const root = (app as unknown as { router: AnyRouter }).router;
     const open = [/^\/api\/v1\/auth\/(login|logout)$/, /^\/api\/v1\/webhooks\//, /^\/api\/v1\/mobile\//];
     const wrong: string[] = [];
     let checked = 0;
     for (const u of users.filter((x) => !x.label.startsWith('ADMIN'))) {
       for (const method of ['post', 'put', 'patch', 'delete'] as const) {
-        for (const p of getPaths(root, method).filter((x) => !open.some((re) => re.test(x)))) {
+        // Dealer users may write only their bulk payments (Step 5i); those routes check the dealer themselves.
+        const allowed = u.label.startsWith('DEALER') ? [...open, /^\/api\/v1\/dealer\/payment-batches/] : open;
+        for (const p of getPaths(root, method).filter((x) => !allowed.some((re) => re.test(x)))) {
           const r = await request(server)[method](fill(p)).set('Cookie', u.cookie).send({});
           checked++;
           if (r.status !== 403) wrong.push(`${u.label} ${method.toUpperCase()} ${p}: HTTP ${r.status}`);

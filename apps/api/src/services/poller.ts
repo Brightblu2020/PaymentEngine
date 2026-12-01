@@ -1,5 +1,6 @@
 import { prisma } from '../lib/db.js';
 import { capturePayment } from './payments.js';
+import { pollOpenBatches } from './paymentBatches.js';
 import { gatewayErrorMessage, razorpay } from './razorpay/index.js';
 
 const MIN = 60 * 1000;
@@ -48,6 +49,14 @@ export async function pollOpenRequests(): Promise<PollResult> {
     },
     { timeout: 10 * MIN, maxWait: 10_000 },
   );
+  // Dealer bulk payments (Step 5i): orders of open (or just expired) batches.
+  try {
+    const b = await pollOpenBatches();
+    result.checked += b.checked;
+    result.captured += b.captured;
+  } catch (e) {
+    result.errors.push({ requestId: 'payment_batches', error: gatewayErrorMessage(e).slice(0, 300) });
+  }
   if (result.captured || result.errors.length) console.log('[poller]', JSON.stringify(result));
   return result;
 }

@@ -6,6 +6,7 @@ import { failCommissioningReport, generateCommissioningReport } from './commissi
 import { createInvoiceForPayment, saveInvoicePdf, sendReceipt } from './invoices.js';
 import { registerJobHandler } from './jobs.js';
 import { cancelAtGateway, sendCancelNotice, STAGE_LABEL } from './paymentRequests.js';
+import { expireBatch } from './paymentBatches.js';
 import { zoho } from './zoho/index.js';
 
 /** "Last attempt failed" notice, in the booking's email thread. */
@@ -75,6 +76,7 @@ export function registerAllJobHandlers() {
   registerJobHandler('SEND_RECEIPT', sendReceipt);
   registerJobHandler('SEND_FAILED_NOTICE', sendFailedNotice);
   registerJobHandler('CANCEL_GATEWAY_REQUEST', cancelAtGateway);
+  registerJobHandler('EXPIRE_PAYMENT_BATCH', expireBatch);
   registerJobHandler('CREATE_CREDIT_NOTE', createCreditNote);
   registerJobHandler('SEND_CANCEL_NOTICE', sendCancelNotice);
   registerJobHandler('SEND_REFUND_PROCESSED', (id) => sendRefundEmail(id, 'REFUND_PROCESSED'));
