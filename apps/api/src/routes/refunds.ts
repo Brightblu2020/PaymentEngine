@@ -63,7 +63,7 @@ refundRouter.get('/', REQUESTERS, validate({ query: ListQuery }), async (req, re
       include: {
         requestedBy: { select: { id: true, name: true, role: true } },
         approvedBy: { select: { name: true } },
-        payment: { select: { razorpayPaymentId: true, amountPaise: true, bookingStage: { select: { stage: true, booking: { select: { bookingId: true, customerName: true, dealer: { select: { name: true } } } } } } } },
+        payment: { select: { razorpayPaymentId: true, amountPaise: true, bookingStage: { select: { stage: true, booking: { select: { publicId: true, oemBookingId: true, customerName: true, dealer: { select: { name: true } } } } } } } },
       },
     }),
     prisma.refund.groupBy({ by: ['status'], _count: true, _sum: { amountPaise: true } }),
@@ -102,7 +102,8 @@ refundRouter.get('/', REQUESTERS, validate({ query: ListQuery }), async (req, re
       razorpayPaymentId: r.payment.razorpayPaymentId,
       paymentAmountPaise: toPaise(r.payment.amountPaise),
       stage: r.payment.bookingStage.stage,
-      bookingId: r.payment.bookingStage.booking.bookingId,
+      bookingId: r.payment.bookingStage.booking.oemBookingId,
+      publicId: r.payment.bookingStage.booking.publicId,
       customerName: r.payment.bookingStage.booking.customerName,
       dealerName: r.payment.bookingStage.booking.dealer.name,
       selfApproved: r.selfApproved,

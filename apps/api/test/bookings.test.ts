@@ -10,7 +10,7 @@ import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/db.js';
 import { gstBreakdown } from '../src/services/gst.js';
 import { canRequestPayment } from '../src/services/interlock.js';
-import { resetDb } from './helpers.js';
+import { resetDb, bid } from './helpers.js';
 
 const app = createApp();
 const cookies: Record<string, string> = {};
@@ -59,9 +59,9 @@ describe('POST /api/v1/bookings', () => {
   it('creates both stages: SURVEY = PAUSE and KIT = LOCKED, with amounts from settings, and audits it', async () => {
     const res = await request(app).post('/api/v1/bookings').set('Cookie', cookies.OPERATIONS!).send(validBooking('hnd-t-1001'));
     expect(res.status).toBe(201);
-    expect(res.body.bookingId).toBe('HND-T-1001');
+    expect(res.body).toMatchObject({ oemBookingId: 'HND-T-1001', publicId: expect.stringMatching(/^BK-\d{2}-\d{6}$/) });
 
-    const stages = await prisma.bookingStage.findMany({ where: { bookingId: 'HND-T-1001' } });
+    const stages = await prisma.bookingStage.findMany({ where: { booking: { oemBookingId: 'HND-T-1001' } } });
     const survey = stages.find((s) => s.stage === 'SURVEY')!;
     const kit = stages.find((s) => s.stage === 'INSTALLATION_KIT')!;
     expect(survey.status).toBe('PAUSE');
@@ -71,7 +71,7 @@ describe('POST /api/v1/bookings', () => {
     expect(Number(kit.gstRate)).toBe(18);
     expect(kit.gstMode).toBe('INCLUSIVE');
 
-    const booking = await prisma.booking.findUniqueOrThrow({ where: { bookingId: 'HND-T-1001' } });
+    const booking = await prisma.booking.findFirstOrThrow({ where: { oemBookingId: 'HND-T-1001' } });
     expect(booking.phone).toBe('9845012345');
 
     const actions = (await prisma.auditLog.findMany({ select: { action: true } })).map((a) => a.action);
@@ -98,7 +98,7 @@ describe('POST /api/v1/bookings', () => {
       .set('Cookie', cookies.ADMIN!)
       .send({ ...validBooking('HND-T-2002'), dealerId: inactiveDealerId });
     expect(inactive.status).toBe(422);
-    expect(await prisma.booking.count({ where: { bookingId: 'HND-T-2002' } })).toBe(0);
+    expect(await prisma.booking.count({ where: { oemBookingId: 'HND-T-2002' } })).toBe(0);
   });
 });
 
@@ -112,20 +112,20 @@ describe('roles', () => {
 
 describe('canRequestPayment', () => {
   it('refuses the kit while the survey is unpaid and allows it once paid', async () => {
-    expect(await canRequestPayment('HND-T-1001', 'SURVEY')).toMatchObject({ allowed: true });
-    expect(await canRequestPayment('HND-T-1001', 'INSTALLATION_KIT')).toMatchObject({ allowed: false, reason: 'SURVEY_NOT_PAID' });
+    expect(await canRequestPayment(await bid('HND-T-1001'), 'SURVEY')).toMatchObject({ allowed: true });
+    expect(await canRequestPayment(await bid('HND-T-1001'), 'INSTALLATION_KIT')).toMatchObject({ allowed: false, reason: 'SURVEY_NOT_PAID' });
 
     const paidAt = new Date();
     await prisma.$transaction([
-      prisma.bookingStage.update({ where: { bookingId_stage: { bookingId: 'HND-T-1001', stage: 'SURVEY' } }, data: { status: 'INITIATE_SURVEY', paidAt } }),
+      prisma.bookingStage.update({ where: { bookingId_stage: { bookingId: await bid('HND-T-1001'), stage: 'SURVEY' } }, data: { status: 'INITIATE_SURVEY', paidAt } }),
       prisma.bookingStage.update({
-        where: { bookingId_stage: { bookingId: 'HND-T-1001', stage: 'INSTALLATION_KIT' } },
+        where: { bookingId_stage: { bookingId: await bid('HND-T-1001'), stage: 'INSTALLATION_KIT' } },
         data: { status: 'KIT_PAYMENT_PENDING', unlockedAt: paidAt },
       }),
     ]);
 
-    expect(await canRequestPayment('HND-T-1001', 'INSTALLATION_KIT')).toMatchObject({ allowed: true });
-    expect(await canRequestPayment('HND-T-1001', 'SURVEY')).toMatchObject({ allowed: false, reason: 'ALREADY_PAID' });
+    expect(await canRequestPayment(await bid('HND-T-1001'), 'INSTALLATION_KIT')).toMatchObject({ allowed: true });
+    expect(await canRequestPayment(await bid('HND-T-1001'), 'SURVEY')).toMatchObject({ allowed: false, reason: 'ALREADY_PAID' });
     expect(await canRequestPayment('NOPE', 'SURVEY')).toMatchObject({ allowed: false, reason: 'BOOKING_NOT_FOUND' });
   });
 });
@@ -148,7 +148,7 @@ describe('GET + PATCH /api/v1/bookings/:id', () => {
   it('lists with search and stage filters', async () => {
     const res = await request(app).get('/api/v1/bookings?q=asha&kitStatus=KIT_PAYMENT_PENDING').set('Cookie', cookies.OPERATIONS!);
     expect(res.status).toBe(200);
-    expect(res.body.items.map((i: { bookingId: string }) => i.bookingId)).toEqual(['HND-T-1001']);
+    expect(res.body.items.map((i: { oemBookingId: string }) => i.oemBookingId)).toEqual(['HND-T-1001']);
     const none = await request(app).get('/api/v1/bookings?kitStatus=LOCKED').set('Cookie', cookies.OPERATIONS!);
     expect(none.body.total).toBe(0);
   });

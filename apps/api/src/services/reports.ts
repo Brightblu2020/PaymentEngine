@@ -148,7 +148,7 @@ const DEFS: Record<ReportType, Def> = {
       ).map((p) => ({
         date: p.capturedAt?.toISOString() ?? null,
         paymentId: p.razorpayPaymentId,
-        bookingId: p.bookingStage.bookingId,
+        bookingId: p.bookingStage.booking.oemBookingId,
         dealer: p.bookingStage.booking.dealer.name,
         stage: stageName(p.bookingStage.stage),
         sku: skuLabel(p.bookingStage.booking.chargerSku),
@@ -185,7 +185,7 @@ const DEFS: Record<ReportType, Def> = {
       ).map((i) => ({
         date: i.createdAt.toISOString(),
         invoiceNumber: i.invoiceNumber,
-        bookingId: i.bookingStage.bookingId,
+        bookingId: i.bookingStage.booking.oemBookingId,
         dealer: i.dealer.name,
         gstin: i.dealer.gstin,
         state: i.dealer.state,
@@ -230,7 +230,7 @@ const DEFS: Record<ReportType, Def> = {
         date: r.createdAt.toISOString(),
         refundId: r.razorpayRefundId,
         paymentId: r.payment.razorpayPaymentId,
-        bookingId: r.payment.bookingStage.bookingId,
+        bookingId: r.payment.bookingStage.booking.oemBookingId,
         dealer: r.payment.bookingStage.booking.dealer.name,
         stage: stageName(r.payment.bookingStage.stage),
         amount: toPaise(r.amountPaise),
@@ -298,7 +298,7 @@ const DEFS: Record<ReportType, Def> = {
       ).map((r) => ({
         sentAt: r.lastSentAt?.toISOString() ?? null,
         days: r.lastSentAt ? Math.floor((Date.now() - r.lastSentAt.getTime()) / DAY) : null,
-        bookingId: r.bookingStage.bookingId,
+        bookingId: r.bookingStage.booking.oemBookingId,
         customer: r.bookingStage.booking.customerName,
         dealer: r.bookingStage.booking.dealer.name,
         stage: stageName(r.bookingStage.stage),

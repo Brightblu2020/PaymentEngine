@@ -20,11 +20,12 @@ export const OPEN_STATUSES = ['CREATED', 'SENT'] as const;
 
 /** Row-locks both stages of a booking for the rest of the transaction. */
 export async function lockStages(tx: Tx, bookingId: string) {
-  await tx.$queryRaw`SELECT id FROM booking_stages WHERE booking_id = ${bookingId} FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM booking_stages WHERE booking_id = ${bookingId}::uuid FOR UPDATE`;
 }
 
 /** Touch bookings.updated_at so the list (sorted by last update) reflects stage and request changes. */
-export const touchBooking = (tx: Tx, bookingId: string) => tx.booking.update({ where: { bookingId }, data: { updatedAt: new Date() } });
+/** `bookingId` is the booking's uuid everywhere in the services. */
+export const touchBooking = (tx: Tx, bookingId: string) => tx.booking.update({ where: { id: bookingId }, data: { updatedAt: new Date() } });
 
 function interlockError(reason: string, message: string): never {
   if (reason === 'BOOKING_NOT_FOUND' || reason === 'STAGE_NOT_FOUND') throw new HttpError(404, 'NOT_FOUND', message);
@@ -59,7 +60,7 @@ export async function previewRequest(bookingId: string, stage: StageType, channe
   const check = await canRequestPayment(bookingId, stage);
   const open = await prisma.paymentRequest.findFirst({ where: { bookingStageId: s.id, channel, status: { in: [...OPEN_STATUSES] } }, select: { id: true } });
   const block: RequestBlock = {
-    bookingId,
+    bookingId: s.booking.oemBookingId,
     customerName: s.booking.customerName,
     carModel: s.booking.carModel,
     stageLabel: STAGE_LABEL[stage],
@@ -148,7 +149,8 @@ export async function createPaymentRequest(input: {
         gstPaise: BigInt(gst.gstPaise),
         gstRate: gst.ratePercent,
         gstMode: gst.mode,
-        referenceId: `${bookingId}-${STAGE_CODE[stage]}-${n}`,
+        // Unique across OEMs: built from the booking's public_id.
+        referenceId: `${s.booking.publicId}-${STAGE_CODE[stage]}-${n}`,
         createdById: actor?.id ?? null,
       },
     });
@@ -159,19 +161,19 @@ export async function createPaymentRequest(input: {
         action: 'PAYMENT_REQUEST_CREATED',
         entityType: 'payment_request',
         entityId: created.id,
-        after: { bookingId, stage, channel, amountPaise: gst.totalPaise, gstMode: gst.mode, referenceId: created.referenceId },
+        after: { bookingId, publicId: s.booking.publicId, stage, channel, amountPaise: gst.totalPaise, gstMode: gst.mode, referenceId: created.referenceId },
         ip: input.ip ?? null,
       },
     });
     await touchBooking(tx, bookingId);
-    return { ...created, dealer: s.booking.dealer, customerName: s.booking.customerName };
+    return { ...created, dealer: s.booking.dealer, customerName: s.booking.customerName, publicId: s.booking.publicId, oemBookingId: s.booking.oemBookingId };
   });
 
   // Gateway call outside the transaction.
   try {
-    const notes = { booking_id: bookingId, stage, payment_request_id: req.id };
+    const notes = { booking_id: req.publicId, oem_booking_id: req.oemBookingId, stage, payment_request_id: req.id };
     const amountPaise = toPaise(req.amountPaise);
-    const description = `${STAGE_LABEL[stage]} - ${bookingId}`;
+    const description = `${STAGE_LABEL[stage]} - ${req.oemBookingId}`;
     const link = await razorpay().createPaymentLink({
       amountPaise,
       referenceId: req.referenceId!,
@@ -209,7 +211,7 @@ export async function sendRequestEmail(requestId: string, kind: 'PAYMENT_REQUEST
   });
   const b = r.bookingStage.booking;
   const block: RequestBlock = {
-    bookingId: b.bookingId,
+    bookingId: b.oemBookingId,
     customerName: b.customerName,
     carModel: b.carModel,
     stageLabel: STAGE_LABEL[r.bookingStage.stage],
@@ -224,7 +226,7 @@ export async function sendRequestEmail(requestId: string, kind: 'PAYMENT_REQUEST
   const template: TemplateKey = 'PAYMENT_REQUEST_LINK';
 
   const messageId = await sendBookingEmail({
-    bookingId: b.bookingId,
+    bookingId: b.id,
     template,
     kind: effectiveKind === 'PAYMENT_REMINDER' ? 'PAYMENT_REMINDER' : template,
     vars: requestVars(block),
@@ -254,7 +256,7 @@ export async function sendRequestEmail(requestId: string, kind: 'PAYMENT_REQUEST
         ip: ip ?? null,
       },
     });
-    await touchBooking(tx, b.bookingId);
+    await touchBooking(tx, b.id);
   });
 }
 
@@ -268,11 +270,11 @@ export async function resendRequest(requestId: string, actor: Actor, ip?: string
     throw new HttpError(502, 'EMAIL_FAILED', `Email could not be sent: ${e instanceof Error ? e.message : String(e)}`);
   }
   // Every resend counts as a dealer follow-up (Dealer Dues).
-  const ctx = await prisma.paymentRequest.findUniqueOrThrow({ where: { id: requestId }, select: { sendCount: true, bookingStage: { select: { stage: true, booking: { select: { bookingId: true, dealerId: true } } } } } });
+  const ctx = await prisma.paymentRequest.findUniqueOrThrow({ where: { id: requestId }, select: { sendCount: true, bookingStage: { select: { stage: true, booking: { select: { id: true, dealerId: true } } } } } });
   await logFollowUp(
     {
       dealerId: ctx.bookingStage.booking.dealerId,
-      bookingId: ctx.bookingStage.booking.bookingId,
+      bookingId: ctx.bookingStage.booking.id,
       paymentRequestId: requestId,
       type: 'RESEND',
       note: `${STAGE_LABEL[ctx.bookingStage.stage]} payment request re-sent (send #${ctx.sendCount})`,

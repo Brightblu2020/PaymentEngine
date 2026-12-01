@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { StageCard, StageStatusChip, Timeline } from '../components/booking';
 import { ChargerCard } from '../components/charger';
 import { CommissioningPanel } from '../components/commissioning';
@@ -25,6 +25,7 @@ function MetaTile({ icon, iconClass, label, title, sub }: { icon: string; iconCl
 
 export function BookingDetail() {
   const { id = '' } = useParams();
+  const navigate = useNavigate();
   const { user } = useAuth();
   const [data, setData] = useState<Detail | null>(null);
   const [error, setError] = useState<{ status: number; message: string } | null>(null);
@@ -43,6 +44,10 @@ export function BookingDetail() {
       .catch(() => setCommissioning(null));
   }, [id]);
   useEffect(load, [load]);
+  // Old links use the OEM booking ID (or the uuid): move them to the canonical BK-… URL.
+  useEffect(() => {
+    if (data && id !== data.booking.publicId) navigate(`/bookings/${encodeURIComponent(data.booking.publicId)}`, { replace: true });
+  }, [data, id, navigate]);
 
   // While a payment request is open, re-check every 10 s so a webhook payment shows up without a manual refresh.
   const hasOpenRequest = !!data?.stages.some((st) => st.paymentRequests.some((r) => r.status === 'SENT' || r.status === 'CREATED'));
@@ -89,14 +94,14 @@ export function BookingDetail() {
             Bookings
           </Link>
           <Icon name="chevron_right" className="text-sm" />
-          <span className="font-data-mono text-data-mono text-secondary px-space-xs py-0.5 rounded bg-surface-container-high">{b.bookingId}</span>
+          <span className="font-data-mono text-data-mono text-secondary px-space-xs py-0.5 rounded bg-surface-container-high">{b.oemBookingId}</span>
         </div>
         <div className="flex flex-wrap items-center gap-space-xs">
           <Button icon="sync" onClick={load}>
             Refresh
           </Button>
           {canEdit && (
-            <Link to={`/bookings/${encodeURIComponent(b.bookingId)}/edit`}>
+            <Link to={`/bookings/${encodeURIComponent(b.publicId)}/edit`}>
               <Button variant="primary" icon="edit_note">
                 Edit booking
               </Button>
@@ -114,7 +119,10 @@ export function BookingDetail() {
               <div className="w-1.5 h-10 rounded-full bg-bb-status-faulted shadow-glow-crimson" />
               <div className="flex flex-col">
                 <div className="flex items-center gap-space-sm flex-wrap">
-                  <h1 className="font-headline-lg text-headline-lg text-on-surface tracking-tight">{b.bookingId}</h1>
+                  <h1 className="font-headline-lg text-headline-lg text-on-surface tracking-tight">{b.oemBookingId}</h1>
+                  <span className="font-data-mono text-data-mono text-outline" title="Booking reference">
+                    {b.publicId}
+                  </span>
                   <StageStatusChip status={survey?.status ?? null} />
                   <StageStatusChip status={kit?.status ?? null} />
                   <StatusChip tone="muted">{b.source === 'API' ? 'VIA API' : 'MANUAL'}</StatusChip>
@@ -153,7 +161,7 @@ export function BookingDetail() {
                 <Icon name="info" className="text-bb-status-preparing text-base" />
                 Customer or site details are missing. Payments and invoices still work (the invoice is billed to the dealer).
               </span>
-              <Link to={`/bookings/${encodeURIComponent(b.bookingId)}/edit`}>
+              <Link to={`/bookings/${encodeURIComponent(b.publicId)}/edit`}>
                 <Button size="sm" variant="soft" icon="add">
                   Add details
                 </Button>

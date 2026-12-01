@@ -237,10 +237,10 @@ export function Bookings() {
               <SkeletonRows cols={8} />
             ) : (
               data?.items.map((b) => (
-                <Tr key={b.bookingId}>
+                <Tr key={b.id}>
                   <Td className="whitespace-nowrap">
-                    <Link to={`/bookings/${encodeURIComponent(b.bookingId)}`} className="font-data-mono text-data-mono font-semibold text-bb-blue-bright hover:underline">
-                      {b.bookingId}
+                    <Link to={`/bookings/${encodeURIComponent(b.publicId)}`} className="font-data-mono text-data-mono font-semibold text-bb-blue-bright hover:underline">
+                      {b.oemBookingId}
                     </Link>
                   </Td>
                   <Td>
@@ -291,8 +291,8 @@ export function Bookings() {
                   <Td align="right">
                     <button
                       title="View detail"
-                      aria-label={`Open ${b.bookingId}`}
-                      onClick={() => navigate(`/bookings/${encodeURIComponent(b.bookingId)}`)}
+                      aria-label={`Open ${b.oemBookingId}`}
+                      onClick={() => navigate(`/bookings/${encodeURIComponent(b.publicId)}`)}
                       className="p-1.5 rounded hover:bg-surface-container text-on-surface-variant hover:text-on-surface"
                     >
                       <Icon name="visibility" className="text-base" />

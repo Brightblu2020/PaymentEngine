@@ -4,7 +4,7 @@ import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/db.js';
-import { resetDb, seedPricing, EXAMPLE_SKU_ID } from './helpers.js';
+import { resetDb, seedPricing, EXAMPLE_SKU_ID, HONDA_OEM_ID, bid } from './helpers.js';
 
 const app = createApp();
 const KEY = process.env.MOBILE_APP_KEY!;
@@ -29,7 +29,7 @@ beforeAll(async () => {
   const paidAt = new Date('2026-11-20T10:00:00Z');
   await prisma.booking.create({
     data: { chargerSkuId: EXAMPLE_SKU_ID,
-      bookingId: 'HND-2026-0001',
+      oemId: HONDA_OEM_ID, oemBookingId: 'HND-2026-0001',
       customerName: 'Asha Rao',
       phone: '9123456789',
       email: 'asha@example.com',
@@ -49,7 +49,7 @@ beforeAll(async () => {
   });
   await prisma.booking.create({
     data: { chargerSkuId: EXAMPLE_SKU_ID,
-      bookingId: 'HND-2026-0002',
+      oemId: HONDA_OEM_ID, oemBookingId: 'HND-2026-0002',
       dealerId: dealer.id,
       stages: { create: [{ stage: 'SURVEY', status: 'PAUSE', amountPaise: 177000n }, { stage: 'INSTALLATION_KIT', status: 'LOCKED', amountPaise: 5723000n }] },
     },
@@ -108,14 +108,14 @@ describe('GET /bookings/:bookingId', () => {
   });
   it('DRAFT from another device -> IN_PROGRESS_ELSEWHERE with existingCommissioning', async () => {
     const c = await prisma.commissioning.create({
-      data: { clientId: randomUUID(), bookingId: 'HND-2026-0001', engineerName: 'Other Engineer', engineerMobile: '9000000000', deviceId: randomUUID(), appVersion: '1.0.0' },
+      data: { clientId: randomUUID(), bookingId: await bid('HND-2026-0001'), engineerName: 'Other Engineer', engineerMobile: '9000000000', deviceId: randomUUID(), appVersion: '1.0.0' },
     });
     const r = await get('/bookings/HND-2026-0001');
     expect(r.body.readiness).toBe('IN_PROGRESS_ELSEWHERE');
     expect(r.body.existingCommissioning).toEqual({ id: c.id, status: 'DRAFT', completedAt: null, engineerName: 'Other Engineer', reportNumber: null });
     // A second active commissioning on the same booking is blocked by the partial unique index.
     await expect(
-      prisma.commissioning.create({ data: { clientId: randomUUID(), bookingId: 'HND-2026-0001', engineerName: 'X', engineerMobile: '9000000001', deviceId: DEVICE, appVersion: '1.0.0' } }),
+      prisma.commissioning.create({ data: { clientId: randomUUID(), bookingId: await bid('HND-2026-0001'), engineerName: 'X', engineerMobile: '9000000001', deviceId: DEVICE, appVersion: '1.0.0' } }),
     ).rejects.toThrow();
     await prisma.commissioning.update({ where: { id: c.id }, data: { status: 'CANCELLED' } });
   });

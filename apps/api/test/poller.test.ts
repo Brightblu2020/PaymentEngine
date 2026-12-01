@@ -8,7 +8,7 @@ import { pollOpenRequests } from '../src/services/poller.js';
 import { setRazorpayClient } from '../src/services/razorpay/index.js';
 import { MockRazorpayClient } from '../src/services/razorpay/mock.js';
 import type { GatewayPayment } from '../src/services/razorpay/types.js';
-import { resetDb, seedPricing, userWithCookie } from './helpers.js';
+import { resetDb, seedPricing, userWithCookie, bid } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -54,7 +54,7 @@ describe('pollOpenRequests', () => {
 
     const first = await pollOpenRequests();
     expect(first).toMatchObject({ captured: 1, errors: [] });
-    const survey = await prisma.bookingStage.findUniqueOrThrow({ where: { bookingId_stage: { bookingId: 'HND-POLL-1', stage: 'SURVEY' } } });
+    const survey = await prisma.bookingStage.findUniqueOrThrow({ where: { bookingId_stage: { bookingId: await bid('HND-POLL-1'), stage: 'SURVEY' } } });
     expect(survey.status).toBe('INITIATE_SURVEY');
     const audit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'PAYMENT_CAPTURED' } });
     expect(audit.after).toMatchObject({ source: 'poller' });

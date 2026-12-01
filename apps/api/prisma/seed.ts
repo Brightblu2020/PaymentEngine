@@ -94,11 +94,11 @@ async function main() {
     users[u.role] = row.id;
   }
 
-  // Honda is the only OEM for now (also inserted by the migration; kept here so a fresh DB always has it).
+  // Honda is seed data (also inserted by the migrations; kept here so a fresh DB always has it).
   await prisma.oem.upsert({
     where: { id: '00000000-0000-4000-8000-000000000001' },
     update: {},
-    create: { id: '00000000-0000-4000-8000-000000000001', name: 'Honda', code: 'HONDA', invoiceClientCode: 'HD' },
+    create: { id: '00000000-0000-4000-8000-000000000001', publicId: 'oem_honda', name: 'Honda', code: 'HONDA', invoiceClientCode: 'HD', status: 'ACTIVE' },
   });
 
   const dealerIds: string[] = [];
@@ -120,11 +120,11 @@ async function main() {
 
   // Recreate seeded bookings (stages and requests cascade).
   // Money tables use RESTRICT foreign keys, so clear them first (dev seed only).
-  const seeded = { bookingStage: { bookingId: { startsWith: 'HND-SEED-' } } };
+  const seeded = { bookingStage: { booking: { oemBookingId: { startsWith: 'HND-SEED-' } } } };
   await prisma.refund.deleteMany({ where: { payment: seeded } });
   await prisma.invoice.deleteMany({ where: seeded });
   await prisma.payment.deleteMany({ where: seeded });
-  await prisma.booking.deleteMany({ where: { bookingId: { startsWith: 'HND-SEED-' } } });
+  await prisma.booking.deleteMany({ where: { oemBookingId: { startsWith: 'HND-SEED-' } } });
 
   const now = Date.now();
   const ops = users.OPERATIONS;
@@ -176,7 +176,8 @@ async function main() {
 
     await prisma.booking.create({
       data: {
-        bookingId,
+        oemBookingId: bookingId,
+        oemId: '00000000-0000-4000-8000-000000000001',
         customerName: b.name,
         phone: b.phone,
         email: `${b.name.split(' ')[0].toLowerCase()}@example.com`,
@@ -242,12 +243,14 @@ async function main() {
   const istToday = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
   const daysFromToday = (d: number) => new Date(Date.parse(`${istToday}T00:00:00Z`) + d * DAY);
   const ops2 = users.OPERATIONS;
+  const seedIds = new Map((await prisma.booking.findMany({ where: { oemBookingId: { startsWith: 'HND-SEED-' } }, select: { id: true, oemBookingId: true } })).map((b) => [b.oemBookingId, b.id]));
+  const sid = (ref: string) => seedIds.get(ref)!;
   await prisma.followUp.createMany({
     data: [
-      { dealerId: dealerIds[0]!, bookingId: 'HND-SEED-1001', type: 'CALL', note: '[seed] Spoke to accounts; payment promised by Friday', nextFollowUpDate: daysFromToday(0), createdById: ops2, createdAt: new Date(now - 3 * DAY) },
-      { dealerId: dealerIds[1]!, bookingId: 'HND-SEED-1002', type: 'WHATSAPP', note: '[seed] Shared the kit payment link again on WhatsApp', nextFollowUpDate: daysFromToday(-2), createdById: ops2, createdAt: new Date(now - 6 * DAY) },
-      { dealerId: dealerIds[0]!, bookingId: 'HND-SEED-1014', type: 'VISIT', note: '[seed] Visited showroom; GM to approve the kit payment', nextFollowUpDate: daysFromToday(3), createdById: ops2, createdAt: new Date(now - 1 * DAY) },
-      { dealerId: dealerIds[2]!, bookingId: 'HND-SEED-1004', type: 'EMAIL', note: '[seed] Sent a reminder to the dealer accounts team', createdById: ops2, createdAt: new Date(now - 2 * DAY) },
+      { dealerId: dealerIds[0]!, bookingId: sid('HND-SEED-1001'), type: 'CALL', note: '[seed] Spoke to accounts; payment promised by Friday', nextFollowUpDate: daysFromToday(0), createdById: ops2, createdAt: new Date(now - 3 * DAY) },
+      { dealerId: dealerIds[1]!, bookingId: sid('HND-SEED-1002'), type: 'WHATSAPP', note: '[seed] Shared the kit payment link again on WhatsApp', nextFollowUpDate: daysFromToday(-2), createdById: ops2, createdAt: new Date(now - 6 * DAY) },
+      { dealerId: dealerIds[0]!, bookingId: sid('HND-SEED-1014'), type: 'VISIT', note: '[seed] Visited showroom; GM to approve the kit payment', nextFollowUpDate: daysFromToday(3), createdById: ops2, createdAt: new Date(now - 1 * DAY) },
+      { dealerId: dealerIds[2]!, bookingId: sid('HND-SEED-1004'), type: 'EMAIL', note: '[seed] Sent a reminder to the dealer accounts team', createdById: ops2, createdAt: new Date(now - 2 * DAY) },
     ],
   });
 

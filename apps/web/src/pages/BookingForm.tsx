@@ -112,7 +112,7 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
       .then((d) => {
         const b = d.booking;
         setValues({
-          bookingId: b.bookingId,
+          bookingId: b.oemBookingId,
           dealerId: d.dealer.id,
           customerName: b.customerName ?? '',
           phone: b.phone ?? '',

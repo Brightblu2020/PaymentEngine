@@ -3,6 +3,7 @@ import { Prisma, type Commissioning, type CommissioningPhotoType } from '@prisma
 import type { Request } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/db.js';
+import { resolveBooking } from './bookingRef.js';
 import { HttpError } from '../lib/errors.js';
 import { mobileAudit } from '../mobile/audit.js';
 import { ACTIVE_COMMISSIONING_STATUSES, computeReadiness, getCommissioningConfig, type CommissioningConfig } from './commissioning.js';
@@ -37,7 +38,7 @@ async function loadOwn(db: Tx | typeof prisma, id: string, deviceId: string, opt
 
 /** Locks both stages of the booking so a refund cannot change the kit status mid-way. */
 async function readinessInTx(tx: Tx, bookingId: string, deviceId: string) {
-  await tx.$queryRaw`SELECT id FROM booking_stages WHERE booking_id = ${bookingId} FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM booking_stages WHERE booking_id = ${bookingId}::uuid FOR UPDATE`;
   const stages = await tx.bookingStage.findMany({ where: { bookingId }, select: { stage: true, status: true } });
   const commissionings = await tx.commissioning.findMany({ where: { bookingId }, select: { id: true, status: true, deviceId: true } });
   const readiness = computeReadiness({
@@ -60,14 +61,17 @@ export const StartBody = z
 
 export async function startCommissioning(req: Request, body: z.infer<typeof StartBody>): Promise<{ status: number; body: { id: string; status: string } }> {
   const m = req.mobile!;
+  // The app sends the OEM booking ID (or the public_id); everything below uses the booking uuid.
+  const ref = await resolveBooking(body.bookingId).catch((e: unknown) => {
+    if (e instanceof HttpError && e.status === 404) throw new HttpError(404, 'BOOKING_NOT_FOUND', 'No booking with this ID');
+    throw e;
+  });
   const existing = await prisma.commissioning.findUnique({ where: { clientId: body.clientId } });
-  if (existing) return replayStart(existing, body.bookingId);
+  if (existing) return replayStart(existing, ref.id);
 
   try {
     return await prisma.$transaction(async (tx) => {
-      const booking = await tx.booking.findUnique({ where: { bookingId: body.bookingId }, select: { bookingId: true } });
-      if (!booking) throw new HttpError(404, 'BOOKING_NOT_FOUND', 'No booking with this ID');
-      const { readiness, commissionings } = await readinessInTx(tx, body.bookingId, m.deviceId);
+      const { readiness, commissionings } = await readinessInTx(tx, ref.id, m.deviceId);
       if (readiness !== 'READY') throw new HttpError(409, 'BOOKING_NOT_READY', 'This booking cannot be commissioned now', { readiness });
 
       // READY can also mean "a DRAFT/SUBMITTED from this same device exists": resume it instead of a second one.
@@ -77,7 +81,7 @@ export async function startCommissioning(req: Request, body: z.infer<typeof Star
       const c = await tx.commissioning.create({
         data: {
           clientId: body.clientId,
-          bookingId: body.bookingId,
+          bookingId: ref.id,
           engineerName: m.engineerName,
           engineerMobile: m.engineerMobile,
           deviceId: m.deviceId,
@@ -92,7 +96,7 @@ export async function startCommissioning(req: Request, body: z.infer<typeof Star
     if (!isUniqueViolation(e)) throw e;
     // Race: the same clientId was created by a parallel retry, or another device won the booking.
     const again = await prisma.commissioning.findUnique({ where: { clientId: body.clientId } });
-    if (again) return replayStart(again, body.bookingId);
+    if (again) return replayStart(again, ref.id);
     throw new HttpError(409, 'BOOKING_NOT_READY', 'This booking cannot be commissioned now', { readiness: 'IN_PROGRESS_ELSEWHERE' });
   }
 }
@@ -306,8 +310,8 @@ export async function submitCommissioning(req: Request, id: string) {
     if (missing.length) throw new HttpError(422, 'INCOMPLETE', 'Some required data or photos are missing', { missing });
 
     // 3 + 4. Checks, with a non-blocking duplicate-serial warning.
-    const dups = await tx.commissioning.findMany({ where: { chargerSerial: c.chargerSerial, status: 'COMPLETED', id: { not: id } }, select: { id: true, bookingId: true } });
-    const checks = buildChecks(c, config, dups.map((d) => d.bookingId));
+    const dups = await tx.commissioning.findMany({ where: { chargerSerial: c.chargerSerial, status: 'COMPLETED', id: { not: id } }, select: { id: true, booking: { select: { oemBookingId: true } } } });
+    const checks = buildChecks(c, config, dups.map((d) => d.booking.oemBookingId));
     if (dups.length) {
       await mobileAudit(req, { action: 'commissioning.duplicate_serial', entityType: 'commissioning', entityId: id, after: { chargerSerial: c.chargerSerial, otherCommissionings: dups.map((d) => d.id) } }, tx);
     }
@@ -356,7 +360,7 @@ export async function releaseDraft(id: string, actor: { id: string; role: Prisma
 
 /** Report download rule for the app: same device, or any device when the booking lookup says ALREADY_COMMISSIONED. */
 export async function reportForDevice(id: string, deviceId: string) {
-  const c = await prisma.commissioning.findUnique({ where: { id } });
+  const c = await prisma.commissioning.findUnique({ where: { id }, include: { booking: { select: { oemBookingId: true } } } });
   if (!c) throw new HttpError(404, 'COMMISSIONING_NOT_FOUND', 'Commissioning not found');
   if (c.deviceId.toLowerCase() !== deviceId.toLowerCase()) {
     const stages = await prisma.bookingStage.findMany({ where: { bookingId: c.bookingId }, select: { stage: true, status: true } });

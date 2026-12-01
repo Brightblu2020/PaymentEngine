@@ -13,7 +13,7 @@ async function main() {
   const [{ db }] = await prisma.$queryRaw<{ db: string }[]>`SELECT current_database() AS db`;
   if (process.env.NODE_ENV === 'production') throw new Error(`Refusing to seed ${db} in production`);
 
-  if (await prisma.booking.findUnique({ where: { bookingId: BOOKING_ID } })) {
+  if (await prisma.booking.findFirst({ where: { oemBookingId: BOOKING_ID } })) {
     console.log(`${BOOKING_ID} already exists, nothing to do.`);
     return;
   }
@@ -30,9 +30,10 @@ async function main() {
   const kitPaidAt = new Date(Date.now() - 1 * DAY);
 
   await prisma.$transaction(async (tx) => {
-    await tx.booking.create({
+    const created = await tx.booking.create({
       data: {
-        bookingId: BOOKING_ID,
+        oemBookingId: BOOKING_ID,
+        oemId: '00000000-0000-4000-8000-000000000001',
         customerName: 'Commissioning Test Customer',
         address: '12, MG Road',
         city: 'Bengaluru',
@@ -51,7 +52,7 @@ async function main() {
       },
     });
     await tx.auditLog.create({
-      data: { action: 'DEV_SEED_BOOKING', entityType: 'booking', entityId: BOOKING_ID, after: { bookingId: BOOKING_ID, dealerId: dealer.id, note: 'seed-commissioning.ts' } },
+      data: { action: 'DEV_SEED_BOOKING', entityType: 'booking', entityId: created.id, after: { oemBookingId: BOOKING_ID, publicId: created.publicId, dealerId: dealer.id, note: 'seed-commissioning.ts' } },
     });
   });
   console.log(`Created ${BOOKING_ID} (dealer ${dealer.dealerCode}) with kit INITIATE_INSTALLATION.`);

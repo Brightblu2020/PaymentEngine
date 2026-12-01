@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "noEmit": true, "rootDir": "." },
-  "include": ["src", "test", "scripts/import-charger-skus.ts", "prisma/seed.ts", "prisma/seed-commissioning.ts"]
+  "include": ["src", "test", "scripts/import-charger-skus.ts", "scripts/verify-multi-oem.ts", "prisma/seed.ts", "prisma/seed-commissioning.ts"]
 }

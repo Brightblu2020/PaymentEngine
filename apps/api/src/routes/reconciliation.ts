@@ -43,7 +43,15 @@ reconciliationRouter.get('/items', validate({ query: ItemsQuery }), async (req, 
     prisma.reconciliationItem.count({ where }),
     prisma.reconciliationItem.findMany({ where, orderBy: [{ status: 'asc' }, { createdAt: 'desc' }], skip: (q.page - 1) * 20, take: 20, include: { resolvedBy: { select: { name: true } } } }),
   ]);
-  res.json({ page: q.page, total, totalPages: Math.max(1, Math.ceil(total / 20)), items: items.map((i) => ({ ...i, resolvedBy: i.resolvedBy?.name ?? (i.resolvedAt ? 'System' : null) })) });
+  // booking_id is the booking uuid; show the OEM booking ID and link by public_id.
+  const ids = [...new Set(items.map((i) => i.bookingId).filter((x): x is string => !!x))];
+  const refs = new Map((await prisma.booking.findMany({ where: { id: { in: ids } }, select: { id: true, publicId: true, oemBookingId: true } })).map((b) => [b.id, b]));
+  res.json({
+    page: q.page,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / 20)),
+    items: items.map((i) => ({ ...i, bookingId: i.bookingId ? (refs.get(i.bookingId)?.oemBookingId ?? null) : null, publicId: i.bookingId ? (refs.get(i.bookingId)?.publicId ?? null) : null, resolvedBy: i.resolvedBy?.name ?? (i.resolvedAt ? 'System' : null) })),
+  });
 });
 
 reconciliationRouter.post('/run', validate({ body: RunBody, query: none }), async (req, res) => {

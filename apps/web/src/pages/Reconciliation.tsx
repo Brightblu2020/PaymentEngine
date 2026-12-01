@@ -7,7 +7,7 @@ import { api } from '../lib/api';
 import { formatDateTime, formatINR } from '../lib/format';
 
 type Run = { id: string; type: 'AUTO' | 'MANUAL'; periodFrom: string; periodTo: string; status: string; matched: number; mismatched: number; autoResolved: number; error: string | null; runBy: string; createdAt: string; finishedAt: string | null };
-type Item = { id: string; runId: string; kind: string; bookingId: string | null; razorpayId: string | null; expected: Record<string, unknown> | null; actual: Record<string, unknown> | null; status: 'OPEN' | 'RESOLVED'; note: string | null; resolvedBy: string | null; resolvedAt: string | null; createdAt: string };
+type Item = { id: string; runId: string; kind: string; bookingId: string | null; publicId: string | null; razorpayId: string | null; expected: Record<string, unknown> | null; actual: Record<string, unknown> | null; status: 'OPEN' | 'RESOLVED'; note: string | null; resolvedBy: string | null; resolvedAt: string | null; createdAt: string };
 type Runs = { page: number; total: number; totalPages: number; summary: { open: number; byKind: Record<string, number>; lastRun: Run | null }; items: Run[] };
 type Items = { page: number; total: number; totalPages: number; items: Item[] };
 
@@ -194,7 +194,7 @@ export function Reconciliation() {
                   </Td>
                   <Td>
                     {i.bookingId ? (
-                      <Link to={`/bookings/${encodeURIComponent(i.bookingId)}`} className="font-data-mono text-data-mono text-bb-blue-bright hover:underline">
+                      <Link to={`/bookings/${encodeURIComponent(i.publicId ?? i.bookingId)}`} className="font-data-mono text-data-mono text-bb-blue-bright hover:underline">
                         {i.bookingId}
                       </Link>
                     ) : (

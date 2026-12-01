@@ -11,7 +11,7 @@ import { financialYear } from '../src/services/invoiceNumber.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { DEFAULT_COMMISSIONING_CONFIG } from '../src/services/settingsStore.js';
-import { resetDb, seedPricing, userWithCookie, EXAMPLE_SKU_ID } from './helpers.js';
+import { resetDb, seedPricing, userWithCookie, EXAMPLE_SKU_ID, HONDA_OEM_ID, bid } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -62,7 +62,7 @@ const readyBooking = async (bookingId: string) => {
   const paidAt = new Date('2026-11-20T10:00:00Z');
   await prisma.booking.create({
     data: { chargerSkuId: EXAMPLE_SKU_ID,
-      bookingId,
+      oemId: HONDA_OEM_ID, oemBookingId: bookingId,
       customerName: 'Asha Rao',
       address: '12, MG Road',
       city: 'Bengaluru',
@@ -89,7 +89,7 @@ beforeAll(async () => {
   staff = await userWithCookie('OPERATIONS');
   dealerId = (await prisma.dealer.create({ data: { name: 'Flow Honda', dealerCode: 'FL-1', emails: ['a@flow.example'] } })).id;
   for (const b of ['CM-1', 'CM-2', 'CM-3', 'CM-4', 'CM-5']) await readyBooking(b);
-  await prisma.booking.create({ data: { chargerSkuId: EXAMPLE_SKU_ID, bookingId: 'CM-PAUSE', dealerId, stages: { create: [{ stage: 'SURVEY', status: 'PAUSE', amountPaise: 177000n }, { stage: 'INSTALLATION_KIT', status: 'LOCKED', amountPaise: 5723000n }] } } });
+  await prisma.booking.create({ data: { chargerSkuId: EXAMPLE_SKU_ID, oemId: HONDA_OEM_ID, oemBookingId: 'CM-PAUSE', dealerId, stages: { create: [{ stage: 'SURVEY', status: 'PAUSE', amountPaise: 177000n }, { stage: 'INSTALLATION_KIT', status: 'LOCKED', amountPaise: 5723000n }] } } });
 });
 
 describe('formatReportNumber', () => {
@@ -111,7 +111,7 @@ describe('start', () => {
     expect(again.body.id).toBe(a.body.id);
     // Same device, new clientId: returns the existing draft, no second row.
     expect((await start('CM-1', DEV_A)).body.id).toBe(a.body.id);
-    expect(await prisma.commissioning.count({ where: { bookingId: 'CM-1' } })).toBe(1);
+    expect(await prisma.commissioning.count({ where: { booking: { oemBookingId: 'CM-1' } } })).toBe(1);
     // clientId reused for another booking.
     expect((await start('CM-2', DEV_A, clientId)).body.error.code).toBe('CLIENT_ID_CONFLICT');
     const log = await prisma.auditLog.findFirst({ where: { action: 'commissioning.start', entityId: a.body.id } });
@@ -180,7 +180,7 @@ describe('photos', () => {
     expect(second.status).toBe(201);
     const rows = await prisma.commissioningPhoto.findMany({ where: { commissioningId: id, type: 'EARTHING_PIT' } });
     expect(rows.map((r) => r.id)).toEqual([second.body.id]);
-    expect(rows[0]!.filePath).toMatch(new RegExp(`^commissioning/CM-1/${id}/EARTHING_PIT_[0-9a-f-]+\\.jpg$`));
+    expect(rows[0]!.filePath).toMatch(new RegExp(`^commissioning/${await bid('CM-1')}/${id}/EARTHING_PIT_[0-9a-f-]+\\.jpg$`));
 
     for (let i = 0; i < 5; i++) expect((await photo(id, 'OTHER')).status).toBe(201);
     expect((await photo(id, 'OTHER')).body.error.code).toBe('PHOTO_LIMIT_REACHED');
@@ -203,7 +203,7 @@ describe('submit + report job', () => {
 
   it('kit refunded since start -> 409 and FAILED KIT_REFUNDED', async () => {
     const id = await fullDraft('CM-3');
-    await prisma.bookingStage.update({ where: { bookingId_stage: { bookingId: 'CM-3', stage: 'INSTALLATION_KIT' } }, data: { status: 'KIT_PAYMENT_PENDING' } });
+    await prisma.bookingStage.update({ where: { bookingId_stage: { bookingId: await bid('CM-3'), stage: 'INSTALLATION_KIT' } }, data: { status: 'KIT_PAYMENT_PENDING' } });
     const r = await submit(id);
     expect(r.status).toBe(409);
     expect(r.body.error.code).toBe('BOOKING_NOT_READY');
@@ -212,7 +212,7 @@ describe('submit + report job', () => {
   });
 
   it('success enqueues the job; worker numbers reports in sequence, writes the PDF, marks COMPLETED', async () => {
-    await prisma.commissioning.updateMany({ where: { bookingId: 'CM-1', status: 'DRAFT' }, data: { status: 'CANCELLED' } });
+    await prisma.commissioning.updateMany({ where: { booking: { oemBookingId: 'CM-1' }, status: 'DRAFT' }, data: { status: 'CANCELLED' } });
     const id1 = await fullDraft('CM-1');
     const r = await submit(id1);
     expect(r.status).toBe(200);
@@ -230,7 +230,7 @@ describe('submit + report job', () => {
 
     const fy = financialYear(new Date());
     const [c1, c2] = await Promise.all([id1, id2].map((id) => prisma.commissioning.findUniqueOrThrow({ where: { id } })));
-    expect(c1).toMatchObject({ status: 'COMPLETED', reportNumber: `BB/CM/${fy}/0001`, reportPdfPath: `commissioning/CM-1/${id1}/report.pdf` });
+    expect(c1).toMatchObject({ status: 'COMPLETED', reportNumber: `BB/CM/${fy}/0001`, reportPdfPath: `commissioning/${await bid('CM-1')}/${id1}/report.pdf` });
     expect(c2!.reportNumber).toBe(`BB/CM/${fy}/0002`);
     expect(c1!.completedAt).toBeInstanceOf(Date);
     const dup = (c2!.checks as { items: { key: string; result: string }[] }).items.find((i) => i.key === 'serial_unique');
@@ -278,11 +278,11 @@ describe('staff panel + release', () => {
     expect((await request(app).get(`/api/v1/commissionings/by-booking/CM-1`).set('Cookie', accountant.cookie)).status).toBe(403);
 
     // Refund after commissioning -> warning flag.
-    await prisma.bookingStage.update({ where: { bookingId_stage: { bookingId: 'CM-1', stage: 'INSTALLATION_KIT' } }, data: { status: 'KIT_PAYMENT_PENDING' } });
+    await prisma.bookingStage.update({ where: { bookingId_stage: { bookingId: await bid('CM-1'), stage: 'INSTALLATION_KIT' } }, data: { status: 'KIT_PAYMENT_PENDING' } });
     expect((await request(app).get('/api/v1/commissionings/by-booking/CM-1').set('Cookie', staff.cookie)).body.refundedAfterCommissioning).toBe(true);
 
     // Release: DEV_A holds a DRAFT on CM-2's sibling; DEV_B is blocked until staff release it.
-    await prisma.commissioning.updateMany({ where: { bookingId: 'CM-2' }, data: { status: 'CANCELLED' } });
+    await prisma.commissioning.updateMany({ where: { booking: { oemBookingId: 'CM-2' } }, data: { status: 'CANCELLED' } });
     const draft = (await start('CM-2')).body.id;
     expect((await start('CM-2', DEV_B)).status).toBe(409);
     const rel = await request(app).post(`/api/v1/commissionings/${draft}/release`).set('Cookie', staff.cookie).send({ reason: 'Engineer left' });

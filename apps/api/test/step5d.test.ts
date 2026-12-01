@@ -7,7 +7,7 @@ import { getEmailSender, NodemailerSender, setEmailSender, type EmailSender } fr
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { signWebhook } from '../src/services/razorpay/index.js';
-import { resetDb, seedPricing, userWithCookie } from './helpers.js';
+import { resetDb, seedPricing, userWithCookie, bid } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -45,7 +45,7 @@ const pay = async (req: { razorpayLinkId: string | null; amountPaise: bigint }, 
   await webhook({ event: 'payment_link.paid', payload: { payment_link: { entity: { id: req.razorpayLinkId } }, payment } });
   await runDueJobs();
 };
-const logs = (bookingId: string) => prisma.emailLog.findMany({ where: { bookingId, status: 'SENT' }, orderBy: { createdAt: 'asc' } });
+const logs = async (ref: string) => prisma.emailLog.findMany({ where: { bookingId: await bid(ref), status: 'SENT' }, orderBy: { createdAt: 'asc' } });
 
 beforeAll(async () => {
   await resetDb();
@@ -63,7 +63,7 @@ afterAll(() => setEmailSender(original));
 describe('one thread per booking', () => {
   it('survey request starts the thread; receipt and the kit request reply in it', async () => {
     const survey = await sendRequest(B, 'SURVEY');
-    let b = await prisma.booking.findUniqueOrThrow({ where: { bookingId: B } });
+    let b = await prisma.booking.findFirstOrThrow({ where: { oemBookingId: B } });
     const root = b.emailThreadRootMessageId!;
     expect(root).toBeTruthy();
     expect(b.emailThreadSubject).toBe(`Payment request – Booking ${B} – BrightBlu`); // placeholders render
@@ -82,7 +82,7 @@ describe('one thread per booking', () => {
     const refs = Array.isArray(kitMail.references) ? kitMail.references : String(kitMail.references).split(/\s+/);
     expect(refs[0]).toBe(root); // References start with the root
     expect(refs).toContain(all[1]!.messageId);
-    b = await prisma.booking.findUniqueOrThrow({ where: { bookingId: B } });
+    b = await prisma.booking.findFirstOrThrow({ where: { oemBookingId: B } });
     expect(b.emailThreadRootMessageId).toBe(root);
     expect(b.emailThreadLastMessageId).toBe(all[2]!.messageId);
   });
@@ -98,7 +98,7 @@ describe('one thread per booking', () => {
 
 describe('cancellation emails', () => {
   it('a manual cancel emails the dealer in the thread (reason only when ticked)', async () => {
-    const kit = await prisma.paymentRequest.findFirstOrThrow({ where: { bookingStage: { bookingId: B, stage: 'INSTALLATION_KIT' }, status: 'SENT' } });
+    const kit = await prisma.paymentRequest.findFirstOrThrow({ where: { bookingStage: { booking: { oemBookingId: B }, stage: 'INSTALLATION_KIT' }, status: 'SENT' } });
     await request(app).post(`/api/v1/payment-requests/${kit.id}/cancel`).set('Cookie', ops.cookie).send({ reason: 'Wrong amount quoted', includeReasonInEmail: true }).expect(200);
     await runDueJobs();
     const last = (await logs(B)).at(-1)!;

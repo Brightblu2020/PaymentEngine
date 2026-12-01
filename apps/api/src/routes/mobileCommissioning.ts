@@ -90,7 +90,7 @@ export function createMobileCommissioningRouter() {
 
   router.get('/:id/report.pdf', generalLimit, validate({ params: IdParams, query: none }), async (req, res) => {
     const c = await reportForDevice(String(req.params.id), req.mobile!.deviceId);
-    res.type('application/pdf').attachment(reportFileName(c.bookingId)).send(await readStored(c.reportPdfPath!));
+    res.type('application/pdf').attachment(reportFileName(c.booking.oemBookingId)).send(await readStored(c.reportPdfPath!));
   });
 
   return router;

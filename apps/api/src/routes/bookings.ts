@@ -7,6 +7,7 @@ import { toPaise } from '../lib/money.js';
 import { none, validate } from '../lib/validate.js';
 import { gstBreakdown } from '../services/gst.js';
 import { bookingSkuView } from '../services/charger-sku.mapper.js';
+import { defaultOemId, resolveBooking } from '../services/bookingRef.js';
 import { resolveChargerSku } from '../services/chargerSkus.js';
 import { canRequestPayment } from '../services/interlock.js';
 import { canDecideRefund } from '../services/refunds.js';
@@ -79,6 +80,8 @@ export const CreateBookingBody = z.preprocess(
         .transform((v) => v.toUpperCase()),
       ...CustomerFields,
       chargerSku: ChargerSkuField,
+      /** OEM of the booking; optional while only one OEM is ACTIVE. */
+      oemId: z.string().uuid().optional(),
     })
     .strict(),
 );
@@ -124,8 +127,8 @@ async function assertActiveDealer(db: Prisma.TransactionClient | typeof prisma, 
   }
 }
 
-function duplicate(bookingId: string): never {
-  throw new HttpError(409, 'DUPLICATE_BOOKING', 'Booking already exists', { existingBookingId: bookingId });
+function duplicate(oemBookingId: string, publicId?: string): never {
+  throw new HttpError(409, 'DUPLICATE_BOOKING', 'This OEM already has a booking with this ID', { existingBookingId: oemBookingId, existingPublicId: publicId ?? null });
 }
 
 function stageView(s: { id: string; stage: string; status: StageStatus; amountPaise: bigint; gstRate: Prisma.Decimal; gstMode: 'INCLUSIVE' | 'EXCLUSIVE'; unlockedAt: Date | null; paidAt: Date | null }) {
@@ -162,7 +165,8 @@ bookingRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
     const digits = f.q.replace(/\D/g, '');
     and.push({
       OR: [
-        { bookingId: contains },
+        { oemBookingId: contains },
+        { publicId: contains },
         { customerName: contains },
         { dealer: { name: contains } },
         ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : []),
@@ -183,7 +187,7 @@ bookingRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
     prisma.booking.count({ where }),
     prisma.booking.findMany({
       where,
-      orderBy: [{ updatedAt: 'desc' }, { bookingId: 'asc' }],
+      orderBy: [{ updatedAt: 'desc' }, { oemBookingId: 'asc' }],
       skip: (f.page - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
       include: {
@@ -214,7 +218,9 @@ bookingRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
       const survey = b.stages.find((s) => s.stage === 'SURVEY');
       const kit = b.stages.find((s) => s.stage === 'INSTALLATION_KIT');
       return {
-        bookingId: b.bookingId,
+        id: b.id,
+        publicId: b.publicId,
+        oemBookingId: b.oemBookingId,
         customerName: b.customerName,
         phone: b.phone,
         carModel: b.carModel,
@@ -241,10 +247,11 @@ bookingRouter.post('/', validate({ body: CreateBookingBody, query: none }), asyn
 
   try {
     const booking = await prisma.$transaction(async (tx) => {
-      const existing = await tx.booking.findUnique({ where: { bookingId: body.bookingId }, select: { bookingId: true } });
-      if (existing) duplicate(existing.bookingId);
+      const oemId = body.oemId ?? (await defaultOemId(tx));
+      const existing = await tx.booking.findUnique({ where: { oemId_oemBookingId: { oemId, oemBookingId: body.bookingId } }, select: { oemBookingId: true, publicId: true } });
+      if (existing) duplicate(existing.oemBookingId, existing.publicId);
       await assertActiveDealer(tx, body.dealerId);
-      const { chargerSku: skuInput, ...fields } = body;
+      const { chargerSku: skuInput, bookingId: oemBookingId, oemId: _oem, ...fields } = body;
       const sku = await resolveChargerSku(tx, skuInput);
       const pricing = await getPricing(tx);
       const now = new Date();
@@ -252,6 +259,8 @@ bookingRouter.post('/', validate({ body: CreateBookingBody, query: none }), asyn
       const created = await tx.booking.create({
         data: {
           ...fields,
+          oemId,
+          oemBookingId,
           chargerSkuId: sku.id,
           source: 'MANUAL',
           createdById: actor.id,
@@ -267,7 +276,7 @@ bookingRouter.post('/', validate({ body: CreateBookingBody, query: none }), asyn
 
       const base = { actorId: actor.id, actorRole: actor.role, ip: req.ip };
       await tx.auditLog.create({
-        data: { ...base, action: 'BOOKING_CREATED', entityType: 'booking', entityId: created.bookingId, after: { ...fields, chargerSkuId: sku.id, chargerSkuCode: sku.skuCode, source: 'MANUAL' } },
+        data: { ...base, action: 'BOOKING_CREATED', entityType: 'booking', entityId: created.id, after: { ...fields, oemId, oemBookingId, publicId: created.publicId, chargerSkuId: sku.id, chargerSkuCode: sku.skuCode, source: 'MANUAL' } },
       });
       for (const s of created.stages) {
         await tx.auditLog.create({
@@ -276,14 +285,14 @@ bookingRouter.post('/', validate({ body: CreateBookingBody, query: none }), asyn
             action: 'STAGE_CREATED',
             entityType: 'booking_stage',
             entityId: s.id,
-            after: { bookingId: created.bookingId, stage: s.stage, status: s.status, amountPaise: Number(s.amountPaise), gstRate: Number(s.gstRate), gstMode: s.gstMode },
+            after: { bookingId: created.id, publicId: created.publicId, stage: s.stage, status: s.status, amountPaise: Number(s.amountPaise), gstRate: Number(s.gstRate), gstMode: s.gstMode },
           },
         });
       }
       return created;
     });
 
-    res.status(201).json({ bookingId: booking.bookingId });
+    res.status(201).json({ id: booking.id, publicId: booking.publicId, oemBookingId: booking.oemBookingId });
   } catch (e) {
     // Two users creating the same ID at the same moment: the unique key catches it.
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') duplicate(body.bookingId);
@@ -292,10 +301,11 @@ bookingRouter.post('/', validate({ body: CreateBookingBody, query: none }), asyn
 });
 
 bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (req, res) => {
-  const id = String(req.params.id).toUpperCase();
+  const { id } = await resolveBooking(String(req.params.id));
   const b = await prisma.booking.findUnique({
-    where: { bookingId: id },
+    where: { id },
     include: {
+      oem: { select: { id: true, publicId: true, name: true, code: true, status: true } },
       dealer: true,
       chargerSku: true,
       createdBy: { select: { name: true, role: true } },
@@ -317,7 +327,8 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
   const logs = await prisma.auditLog.findMany({
     where: {
       OR: [
-        { entityType: 'booking', entityId: b.bookingId },
+        // Rows written before Step 5g used the OEM booking ID as entity_id (the audit log is never rewritten).
+        { entityType: 'booking', entityId: { in: [b.id, b.oemBookingId] } },
         { entityType: 'booking_stage', entityId: { in: stageIds } },
         { entityType: 'payment_request', entityId: { in: requestIds } },
         { entityType: 'invoice', entityId: { in: invoiceIds } },
@@ -343,7 +354,7 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
 
   // Bookings created before audit logging (e.g. seed data) still get an origin event.
   if (!logs.some((l) => l.action === 'BOOKING_CREATED')) {
-    events.push({ id: `booking:${b.bookingId}`, at: b.createdAt, kind: 'audit', type: 'BOOKING_CREATED', title: 'BOOKING_CREATED', actor: b.createdBy?.name ?? null });
+    events.push({ id: `booking:${b.id}`, at: b.createdAt, kind: 'audit', type: 'BOOKING_CREATED', title: 'BOOKING_CREATED', actor: b.createdBy?.name ?? null });
   }
 
   const auditedRequests = new Set(logs.filter((l) => l.entityType === 'payment_request').map((l) => l.entityId));
@@ -357,7 +368,7 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
     }
   }
   // Dealer emails of this booking's thread.
-  const emails = await prisma.emailLog.findMany({ where: { bookingId: b.bookingId }, orderBy: { createdAt: 'desc' }, take: 100 });
+  const emails = await prisma.emailLog.findMany({ where: { bookingId: b.id }, orderBy: { createdAt: 'desc' }, take: 100 });
   for (const e of emails) {
     events.push({
       id: `email:${e.id}`,
@@ -376,7 +387,7 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
       .sort((x, y) => order[x.stage] - order[y.stage])
       .map(async (s) => ({
         ...stageView(s),
-        canRequest: await canRequestPayment(b.bookingId, s.stage),
+        canRequest: await canRequestPayment(b.id, s.stage),
         paymentRequests: s.paymentRequests.map((r) => ({
           id: r.id,
           channel: r.channel,
@@ -435,7 +446,9 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
 
   res.json({
     booking: {
-      bookingId: b.bookingId,
+      id: b.id,
+      publicId: b.publicId,
+      oemBookingId: b.oemBookingId,
       customerName: b.customerName,
       phone: b.phone,
       email: b.email,
@@ -452,6 +465,7 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
       updatedAt: b.updatedAt,
       createdBy: b.createdBy?.name ?? null,
     },
+    oem: b.oem,
     dealer: { id: b.dealer.id, name: b.dealer.name, dealerCode: b.dealer.dealerCode, state: b.dealer.state, gstin: b.dealer.gstin, active: b.dealer.active },
     stages,
     timeline: events,
@@ -459,15 +473,15 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
 });
 
 bookingRouter.patch('/:id', validate({ params: IdParams, body: UpdateBookingBody, query: none }), async (req, res) => {
-  const id = String(req.params.id).toUpperCase();
+  const { id, publicId } = await resolveBooking(String(req.params.id));
   const patch = req.body as z.infer<typeof UpdateBookingBody>;
   const actor = req.user!;
 
   await prisma.$transaction(async (tx) => {
     // Lock the row so two edits cannot interleave and write a wrong "before".
-    const locked = await tx.$queryRaw<{ booking_id: string }[]>`SELECT booking_id FROM bookings WHERE booking_id = ${id} FOR UPDATE`;
+    const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM bookings WHERE id = ${id}::uuid FOR UPDATE`;
     if (locked.length === 0) throw new HttpError(404, 'NOT_FOUND', 'Booking not found');
-    const current = await tx.booking.findUniqueOrThrow({ where: { bookingId: id } });
+    const current = await tx.booking.findUniqueOrThrow({ where: { id } });
     if (patch.dealerId && patch.dealerId !== current.dealerId) await assertActiveDealer(tx, patch.dealerId);
 
     const before: Record<string, unknown> = {};
@@ -493,7 +507,7 @@ bookingRouter.patch('/:id', validate({ params: IdParams, body: UpdateBookingBody
     }
     if (Object.keys(after).length === 0) return;
 
-    await tx.booking.update({ where: { bookingId: id }, data });
+    await tx.booking.update({ where: { id }, data });
     await tx.auditLog.create({
       data: {
         actorId: actor.id,
@@ -508,5 +522,5 @@ bookingRouter.patch('/:id', validate({ params: IdParams, body: UpdateBookingBody
     });
   });
 
-  res.json({ bookingId: id });
+  res.json({ id, publicId });
 });

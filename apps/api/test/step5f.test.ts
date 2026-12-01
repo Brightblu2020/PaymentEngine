@@ -8,7 +8,7 @@ import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/db.js';
 import { ChargerSkuData, connectorsFromFields, fromFirestore, invoiceSkuText, SkuCode, toFirestore, warrantyLabel } from '../src/services/charger-sku.mapper.js';
 import { importChargerSkus, parseExport } from '../src/services/chargerSkuImport.js';
-import { EXAMPLE_SKU_ID, resetDb, seedPricing, userWithCookie } from './helpers.js';
+import { EXAMPLE_SKU_ID, resetDb, seedPricing, userWithCookie, HONDA_OEM_ID } from './helpers.js';
 
 const app = createApp();
 const SAMPLE = JSON.parse(readFileSync(new URL('../../../docs/samples/charger_master_data.sample.json', import.meta.url), 'utf8')) as Record<string, unknown>;
@@ -184,7 +184,7 @@ describe('JSON import (charger_master_data export)', () => {
 
   it('a placeholder used by a booking is deactivated, not deleted', async () => {
     await prisma.chargerSku.create({ data: { id: EXAMPLE_SKU_ID, skuCode: 'JOLT-LITE', modelName: 'Placeholder', chargerType: 'JOLTHOME', warrantyPeriodDays: 365, connectors: [{ standard: 'Type 2', type: 'Socket' }] } });
-    await prisma.booking.create({ data: { bookingId: 'HND-F-PH', dealerId, chargerSkuId: EXAMPLE_SKU_ID } });
+    await prisma.booking.create({ data: { oemId: HONDA_OEM_ID, oemBookingId: 'HND-F-PH', dealerId, chargerSkuId: EXAMPLE_SKU_ID } });
     const r = await importChargerSkus(exportDocs(), { apply: true });
     expect(r.placeholder).toBe('deactivated');
     expect((await prisma.chargerSku.findUniqueOrThrow({ where: { id: EXAMPLE_SKU_ID } })).active).toBe(false);

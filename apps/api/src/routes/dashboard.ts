@@ -23,7 +23,7 @@ const requestInclude = {
       status: true,
       paidAt: true,
       booking: {
-        select: { bookingId: true, customerName: true, carModel: true, city: true, dealer: { select: { name: true, dealerCode: true } } },
+        select: { publicId: true, oemBookingId: true, customerName: true, carModel: true, city: true, dealer: { select: { name: true, dealerCode: true } } },
       },
     },
   },
@@ -92,16 +92,17 @@ export async function periodBlocks(now = new Date()) {
 
 /** Follow-ups whose next date is today or earlier (IST) and that no later follow-up for the same dealer has replaced. */
 export async function followUpsDue(now = new Date()) {
-  const rows = await prisma.$queryRaw<{ id: string; dealer_id: string; dealer_name: string; booking_id: string | null; type: string; note: string | null; next_follow_up_date: Date; created_by: string | null }[]>(Prisma.sql`
-    SELECT f.id, f.dealer_id, d.name AS dealer_name, f.booking_id, f.type, f.note, f.next_follow_up_date, u.name AS created_by
+  const rows = await prisma.$queryRaw<{ id: string; dealer_id: string; dealer_name: string; booking_id: string | null; public_id: string | null; type: string; note: string | null; next_follow_up_date: Date; created_by: string | null }[]>(Prisma.sql`
+    SELECT f.id, f.dealer_id, d.name AS dealer_name, b.oem_booking_id AS booking_id, b.public_id, f.type, f.note, f.next_follow_up_date, u.name AS created_by
     FROM follow_ups f
     JOIN dealers d ON d.id = f.dealer_id
     LEFT JOIN users u ON u.id = f.created_by
+    LEFT JOIN bookings b ON b.id = f.booking_id
     WHERE f.next_follow_up_date <= (${now}::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
       AND NOT EXISTS (SELECT 1 FROM follow_ups g WHERE g.dealer_id = f.dealer_id AND g.created_at > f.created_at)
     ORDER BY f.next_follow_up_date ASC
     LIMIT 10`);
-  return rows.map((r) => ({ id: r.id, dealerId: r.dealer_id, dealerName: r.dealer_name, bookingId: r.booking_id, type: r.type, note: r.note, dueDate: r.next_follow_up_date.toISOString().slice(0, 10), createdBy: r.created_by }));
+  return rows.map((r) => ({ id: r.id, dealerId: r.dealer_id, dealerName: r.dealer_name, bookingId: r.booking_id, publicId: r.public_id, type: r.type, note: r.note, dueDate: r.next_follow_up_date.toISOString().slice(0, 10), createdBy: r.created_by }));
 }
 
 export async function getDashboard(now = new Date()) {
@@ -131,7 +132,8 @@ export async function getDashboard(now = new Date()) {
 
   const row = (r: (typeof followUps)[number]) => ({
     id: r.id,
-    bookingId: r.bookingStage.booking.bookingId,
+    bookingId: r.bookingStage.booking.oemBookingId,
+    publicId: r.bookingStage.booking.publicId,
     customerName: r.bookingStage.booking.customerName,
     carModel: r.bookingStage.booking.carModel,
     dealerName: r.bookingStage.booking.dealer.name,

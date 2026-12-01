@@ -179,7 +179,7 @@ export function Refunds() {
                   <Td>
                     <div className="flex flex-col">
                       <span className="font-label-ui text-label-ui text-on-surface">{r.customerName}</span>
-                      <Link to={`/bookings/${encodeURIComponent(r.bookingId)}`} className="font-data-mono text-data-mono text-on-surface-variant hover:underline">
+                      <Link to={`/bookings/${encodeURIComponent(r.publicId)}`} className="font-data-mono text-data-mono text-on-surface-variant hover:underline">
                         {r.bookingId} • {r.stage === 'SURVEY' ? 'Survey' : 'Kit'}
                       </Link>
                     </div>

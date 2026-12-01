@@ -26,6 +26,7 @@ export async function createInvoiceForPayment(paymentId: string) {
       include: { paymentRequest: true, bookingStage: { include: { booking: { include: { dealer: true } } } } },
     });
     if (p.status === 'FAILED') return null;
+    const oemId = p.bookingStage.booking.oemId;
     const total = toPaise(p.amountPaise);
     const req = p.paymentRequest;
     // Use the GST snapshot saved on the request; fall back to the stage settings.
@@ -35,11 +36,12 @@ export async function createInvoiceForPayment(paymentId: string) {
         : gstBreakdown(total, Number(req?.gstRate ?? p.bookingStage.gstRate), 'INCLUSIVE').taxablePaise;
     const dealer = p.bookingStage.booking.dealer;
     const split = splitGst(total - taxable, dealerStateCode(dealer), await companyStateCode(tx));
-    const num = await nextInvoiceNumber(tx, p.capturedAt ?? p.createdAt);
+    const num = await nextInvoiceNumber(tx, p.capturedAt ?? p.createdAt, oemId);
 
     const inv = await tx.invoice.create({
       data: {
         invoiceNumber: num.invoiceNumber,
+        oemId,
         fy: num.fy,
         seq: num.seq,
         bookingStageId: p.bookingStageId,
@@ -72,7 +74,7 @@ async function pushInvoiceToZoho(invoiceId: string) {
     invoiceNumber: inv.invoiceNumber,
     date: inv.createdAt,
     dealer: { name: inv.dealer.name, gstin: inv.dealer.gstin, state: inv.dealer.state, emails: inv.dealer.emails },
-    lineDescription: invoiceLineDescription(inv.bookingStage.stage, `${STAGE_LABEL[inv.bookingStage.stage]} - booking ${inv.bookingStage.bookingId}`, invoiceSkuText(inv.bookingStage.booking.chargerSku)),
+    lineDescription: invoiceLineDescription(inv.bookingStage.stage, `${STAGE_LABEL[inv.bookingStage.stage]} - booking ${inv.bookingStage.booking.oemBookingId}`, invoiceSkuText(inv.bookingStage.booking.chargerSku)),
     taxablePaise: toPaise(inv.taxablePaise),
     cgstPaise: toPaise(inv.cgstPaise),
     sgstPaise: toPaise(inv.sgstPaise),
@@ -103,7 +105,7 @@ async function renderInvoicePdf(invoiceId: string): Promise<Buffer> {
   if (company.gstin) doc.text(`GSTIN: ${company.gstin}  PAN: ${company.pan}`);
   if (company.address) doc.text([company.address, company.city, company.pincode].filter(Boolean).join(', '));
   doc.text(`State: ${company.stateName} (${company.stateCode})  Reverse charge: No`).moveDown();
-  doc.text(`Invoice number: ${inv.invoiceNumber}`).text(`Date: ${inv.createdAt.toISOString().slice(0, 10)}`).text(`Booking: ${inv.bookingStage.bookingId}`).moveDown();
+  doc.text(`Invoice number: ${inv.invoiceNumber}`).text(`Date: ${inv.createdAt.toISOString().slice(0, 10)}`).text(`Booking: ${inv.bookingStage.booking.oemBookingId} (${inv.bookingStage.booking.publicId})`).moveDown();
   doc.fontSize(11).text('Bill to').fontSize(10).text(inv.dealer.name).text(inv.dealer.billingAddress ?? '').text(`GSTIN: ${inv.dealer.gstin ?? '-'}`).text(`State: ${inv.dealer.state ?? '-'}`).moveDown();
   const line = (k: string, v: string) => doc.text(k, { continued: true }).text(v, { align: 'right' });
   const stg = inv.bookingStage.stage;
@@ -160,7 +162,7 @@ export async function sendReceipt(paymentId: string) {
       if (p.invoice?.pdfPath) {
         const pdf = await readStored(p.invoice.pdfPath);
         await sendBookingEmail({
-          bookingId: b.bookingId,
+          bookingId: b.id,
           template: 'RECEIPT',
           vars,
           refs,
@@ -170,7 +172,7 @@ export async function sendReceipt(paymentId: string) {
       }
       const paidAt = (p.capturedAt ?? p.createdAt).getTime();
       if (Date.now() - paidAt >= RECEIPT_GRACE_MS && !sent.some((s) => s.template === 'PAYMENT_RECEIVED')) {
-        await sendBookingEmail({ bookingId: b.bookingId, template: 'PAYMENT_RECEIVED', vars, refs });
+        await sendBookingEmail({ bookingId: b.id, template: 'PAYMENT_RECEIVED', vars, refs });
       }
     },
     { timeout: 90_000 },

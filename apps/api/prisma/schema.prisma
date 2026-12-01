@@ -19,6 +19,31 @@ enum BookingSource {
   API
 }
 
+/// OEM lifecycle: DRAFT (being set up) -> ACTIVE (new bookings) -> SUSPENDED (no new bookings/requests).
+enum OemStatus {
+  DRAFT
+  ACTIVE
+  SUSPENDED
+}
+
+/// Who wrote an audit row. Set by a BEFORE INSERT trigger when the app leaves it empty.
+enum ActorType {
+  USER
+  SYSTEM
+  API_CLIENT
+}
+
+enum ApiClientStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum WebhookDeliveryStatus {
+  PENDING
+  DELIVERED
+  FAILED
+}
+
 enum StageType {
   SURVEY
   INSTALLATION_KIT
@@ -150,13 +175,21 @@ model User {
   followUps          FollowUp[]
   chargerSkusCreated ChargerSku[]         @relation("ChargerSkuCreatedBy")
   chargerSkusUpdated ChargerSku[]         @relation("ChargerSkuUpdatedBy")
+  /// OEM picked in the top bar switcher (null = all OEMs).
+  preferredOemId     String?              @map("preferred_oem_id") @db.Uuid
+  preferredOem       Oem?                 @relation("UserPreferredOem", fields: [preferredOemId], references: [id], onDelete: SetNull)
+  oemAccess          UserOemAccess[]      @relation("UserOemAccessUser")
+  oemsCreated        Oem[]                @relation("OemCreatedBy")
+  apiClientsCreated  ApiClient[]
 
   @@map("users")
 }
 
 model Dealer {
   id             String   @id @default(uuid()) @db.Uuid
+  publicId       String @unique @default(dbgenerated("gen_public_id('dlr'::text)")) @map("public_id")
   name           String
+  /// DEPRECATED (Step 5g): the code now lives per OEM in oem_dealers.oem_dealer_code. Removed in phase 2.
   dealerCode     String   @unique @map("dealer_code")
   emails         String[]
   gstin          String?
@@ -166,10 +199,14 @@ model Dealer {
   state          String?
   pincode        String?
   active         Boolean  @default(true)
+  /// DEPRECATED (Step 5g): replaced by oem_dealers. Removed in phase 2.
   oemId          String   @default(dbgenerated("'00000000-0000-4000-8000-000000000001'::uuid")) @map("oem_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version        Int      @default(1)
 
-  oem       Oem        @relation(fields: [oemId], references: [id])
+  oem       Oem         @relation(fields: [oemId], references: [id])
+  oemLinks  OemDealer[]
   bookings  Booking[]
   invoices  Invoice[]
   followUps FollowUp[]
@@ -179,8 +216,12 @@ model Dealer {
   @@map("dealers")
 }
 
+/// Keyed by an internal uuid. `public_id` (BK-YY-NNNNNN) is the reference for UI, emails and APIs;
+/// `oem_booking_id` is the OEM's own booking ID, unique per OEM.
 model Booking {
-  bookingId                String        @id @map("booking_id")
+  id                       String        @id @default(uuid()) @db.Uuid
+  publicId                 String        @unique @default(dbgenerated("next_booking_public_id()")) @map("public_id")
+  oemBookingId             String        @map("oem_booking_id")
   customerName             String?       @map("customer_name")
   phone                    String?
   email                    String?
@@ -199,27 +240,32 @@ model Booking {
   /// Space-separated Message-IDs, root first, capped to the last ~10.
   emailThreadReferences    String?       @map("email_thread_references")
   dealerId                 String        @map("dealer_id") @db.Uuid
-  /// Prepared for multiple OEMs later; always Honda for now.
-  oemId                    String        @default(dbgenerated("'00000000-0000-4000-8000-000000000001'::uuid")) @map("oem_id") @db.Uuid
+  oemId                    String        @map("oem_id") @db.Uuid
   source                   BookingSource @default(MANUAL)
+  /// Partner that created the booking through the API (null for manual bookings).
+  apiClientId              String?       @map("api_client_id") @db.Uuid
   createdById              String?       @map("created_by") @db.Uuid
   createdAt                DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version                  Int           @default(1)
 
   dealer         Dealer          @relation(fields: [dealerId], references: [id])
   oem            Oem             @relation(fields: [oemId], references: [id])
   chargerSku     ChargerSku      @relation(fields: [chargerSkuId], references: [id])
   createdBy      User?           @relation(fields: [createdById], references: [id])
+  apiClient      ApiClient?      @relation(fields: [apiClientId], references: [id])
   stages         BookingStage[]
   followUps      FollowUp[]
   commissionings Commissioning[]
 
+  @@unique([oemId, oemBookingId])
   @@index([dealerId])
   @@index([chargerSkuId])
   @@index([updatedAt])
   @@index([createdAt])
   // Global search (pg_trgm "contains" search)
-  @@index([bookingId(ops: raw("gin_trgm_ops"))], type: Gin, map: "bookings_booking_id_trgm")
+  @@index([oemBookingId(ops: raw("gin_trgm_ops"))], type: Gin, map: "bookings_oem_booking_id_trgm")
+  @@index([publicId(ops: raw("gin_trgm_ops"))], type: Gin, map: "bookings_public_id_trgm")
   @@index([customerName(ops: raw("gin_trgm_ops"))], type: Gin, map: "bookings_customer_name_trgm")
   @@index([phone(ops: raw("gin_trgm_ops"))], type: Gin, map: "bookings_phone_trgm")
   @@map("bookings")
@@ -227,7 +273,7 @@ model Booking {
 
 model BookingStage {
   id          String      @id @default(uuid()) @db.Uuid
-  bookingId   String      @map("booking_id")
+  bookingId   String      @map("booking_id") @db.Uuid
   stage       StageType
   status      StageStatus
   amountPaise BigInt      @map("amount_paise")
@@ -235,8 +281,11 @@ model BookingStage {
   gstMode     GstMode     @default(INCLUSIVE) @map("gst_mode")
   unlockedAt  DateTime?   @map("unlocked_at") @db.Timestamptz(6)
   paidAt      DateTime?   @map("paid_at") @db.Timestamptz(6)
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version     Int         @default(1)
 
-  booking         Booking          @relation(fields: [bookingId], references: [bookingId], onDelete: Cascade)
+  booking         Booking          @relation(fields: [bookingId], references: [id], onDelete: Cascade)
   paymentRequests PaymentRequest[]
   payments        Payment[]
   invoices        Invoice[]
@@ -247,6 +296,7 @@ model BookingStage {
 
 model PaymentRequest {
   id             String               @id @default(uuid()) @db.Uuid
+  publicId       String @unique @default(dbgenerated("gen_public_id('prq'::text)")) @map("public_id")
   bookingStageId String               @map("booking_stage_id") @db.Uuid
   channel        PaymentChannel
   status         PaymentRequestStatus @default(CREATED)
@@ -272,6 +322,8 @@ model PaymentRequest {
   /// The user ticked "include reason in email" when cancelling.
   cancelReasonInEmail Boolean   @default(false) @map("cancel_reason_in_email")
   cancelledAt         DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version             Int       @default(1)
 
   bookingStage BookingStage @relation(fields: [bookingStageId], references: [id], onDelete: Cascade)
   createdBy    User?        @relation("RequestCreatedBy", fields: [createdById], references: [id])
@@ -290,6 +342,8 @@ model AuditLog {
   id         String   @id @default(uuid()) @db.Uuid
   actorId    String?  @map("actor_id") @db.Uuid
   actorRole  Role?    @map("actor_role")
+  /// USER / SYSTEM / API_CLIENT. Filled by a DB trigger when not given; null on rows written before Step 5g.
+  actorType  ActorType? @map("actor_type")
   action     String
   entityType String   @map("entity_type")
   entityId   String?  @map("entity_id")
@@ -318,6 +372,7 @@ model Setting {
 
 model Payment {
   id                  String         @id @default(uuid()) @db.Uuid
+  publicId            String @unique @default(dbgenerated("gen_public_id('pay'::text)")) @map("public_id")
   paymentRequestId    String?        @map("payment_request_id") @db.Uuid
   bookingStageId      String         @map("booking_stage_id") @db.Uuid
   channel             PaymentChannel
@@ -335,6 +390,8 @@ model Payment {
   createdAt           DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   /// Filled by reconciliation from Razorpay's settlement recon report.
   settlementId        String?        @map("settlement_id")
+  updatedAt           DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version             Int            @default(1)
 
   settlement     RazorpaySettlement? @relation(fields: [settlementId], references: [id])
   paymentRequest PaymentRequest?     @relation(fields: [paymentRequestId], references: [id], onDelete: Restrict)
@@ -349,6 +406,9 @@ model Payment {
 
 model Invoice {
   id             String        @id @default(uuid()) @db.Uuid
+  publicId       String @unique @default(dbgenerated("gen_public_id('inv'::text)")) @map("public_id")
+  /// Invoice series owner: {CLIENT} = this OEM's invoice_client_code; counter per (oem_id, fy).
+  oemId          String        @map("oem_id") @db.Uuid
   invoiceNumber  String        @unique @map("invoice_number")
   fy             String
   seq            Int
@@ -369,27 +429,34 @@ model Invoice {
   lastError      String?       @map("last_error")
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version        Int           @default(1)
 
+  oem          Oem          @relation(fields: [oemId], references: [id], onDelete: Restrict)
   bookingStage BookingStage @relation(fields: [bookingStageId], references: [id], onDelete: Restrict)
   payment      Payment      @relation(fields: [paymentId], references: [id], onDelete: Restrict)
   dealer       Dealer       @relation(fields: [dealerId], references: [id], onDelete: Restrict)
 
-  @@unique([fy, seq])
+  @@unique([oemId, fy, seq])
   @@index([createdAt])
   @@index([invoiceNumber(ops: raw("gin_trgm_ops"))], type: Gin, map: "invoices_number_trgm")
   @@map("invoices")
 }
 
-/// Gap-free invoice sequence per financial year. Locked with SELECT ... FOR UPDATE.
+/// Gap-free invoice sequence per OEM and financial year. Locked with SELECT ... FOR UPDATE.
 model InvoiceCounter {
-  fy      String @id
+  oemId   String @map("oem_id") @db.Uuid
+  fy      String
   lastSeq Int    @default(0) @map("last_seq")
 
+  oem Oem @relation(fields: [oemId], references: [id], onDelete: Restrict)
+
+  @@id([oemId, fy])
   @@map("invoice_counters")
 }
 
 model Refund {
   id               String       @id @default(uuid()) @db.Uuid
+  publicId         String @unique @default(dbgenerated("gen_public_id('rfd'::text)")) @map("public_id")
   paymentId        String       @map("payment_id") @db.Uuid
   amountPaise      BigInt       @map("amount_paise")
   reason           String
@@ -407,6 +474,7 @@ model Refund {
   decidedAt        DateTime?    @map("decided_at") @db.Timestamptz(6)
   processedAt      DateTime?    @map("processed_at") @db.Timestamptz(6)
   updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version          Int          @default(1)
 
   payment     Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
   requestedBy User    @relation("RefundRequestedBy", fields: [requestedById], references: [id])
@@ -450,7 +518,7 @@ model EmailLog {
   to               String[]
   subject          String
   template         String
-  bookingId        String?     @map("booking_id")
+  bookingId        String?     @map("booking_id") @db.Uuid
   paymentRequestId String?     @map("payment_request_id") @db.Uuid
   invoiceId        String?     @map("invoice_id") @db.Uuid
   messageId        String?     @map("message_id")
@@ -506,7 +574,7 @@ model ReconciliationItem {
   id           String          @id @default(uuid()) @db.Uuid
   runId        String          @map("run_id") @db.Uuid
   kind         String
-  bookingId    String?         @map("booking_id")
+  bookingId    String?         @map("booking_id") @db.Uuid
   razorpayId   String?         @map("razorpay_id")
   expected     Json?
   actual       Json?
@@ -540,18 +608,196 @@ model RazorpaySettlement {
   @@map("razorpay_settlements")
 }
 
-/// Vehicle makers. Only Honda now; the table exists so multi-OEM can be added later.
+/// Vehicle makers (OEMs). Honda is seed data; the Admin adds and unlocks others (Step 5g).
 model Oem {
-  id                String  @id @db.Uuid
+  id                String    @id @default(uuid()) @db.Uuid
+  publicId          String @unique @default(dbgenerated("gen_public_id('oem'::text)")) @map("public_id")
   name              String
-  code              String  @unique
-  invoiceClientCode String  @map("invoice_client_code")
-  active            Boolean @default(true)
+  code              String    @unique
+  /// {CLIENT} in the invoice number: 2-4 upper-case letters, unique (HD, HY …).
+  invoiceClientCode String    @unique @map("invoice_client_code")
+  status            OemStatus @default(DRAFT)
+  logoPath          String?   @map("logo_path")
+  /// Overrides the global support contact in this OEM's emails.
+  supportContact    String?   @map("support_contact")
+  createdById       String?   @map("created_by") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version           Int       @default(1)
 
-  dealers  Dealer[]
-  bookings Booking[]
+  createdBy       User?           @relation("OemCreatedBy", fields: [createdById], references: [id])
+  dealers         Dealer[]
+  dealerLinks     OemDealer[]
+  chargerSkuLinks OemChargerSku[]
+  pricing         OemPricing?
+  bookings        Booking[]
+  invoices        Invoice[]
+  invoiceCounters InvoiceCounter[]
+  userAccess      UserOemAccess[]
+  preferredBy     User[]          @relation("UserPreferredOem")
 
   @@map("oems")
+}
+
+/// A dealer working with an OEM, with the code that OEM uses for it.
+model OemDealer {
+  id            String   @id @default(uuid()) @db.Uuid
+  oemId         String   @map("oem_id") @db.Uuid
+  dealerId      String   @map("dealer_id") @db.Uuid
+  oemDealerCode String   @map("oem_dealer_code")
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  oem    Oem    @relation(fields: [oemId], references: [id], onDelete: Restrict)
+  dealer Dealer @relation(fields: [dealerId], references: [id], onDelete: Restrict)
+
+  @@unique([oemId, oemDealerCode])
+  @@unique([oemId, dealerId])
+  @@index([dealerId])
+  @@map("oem_dealers")
+}
+
+/// Charger SKUs (global master) enabled for an OEM.
+model OemChargerSku {
+  id           String   @id @default(uuid()) @db.Uuid
+  oemId        String   @map("oem_id") @db.Uuid
+  chargerSkuId String   @map("charger_sku_id") @db.Uuid
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  oem        Oem        @relation(fields: [oemId], references: [id], onDelete: Restrict)
+  chargerSku ChargerSku @relation(fields: [chargerSkuId], references: [id], onDelete: Restrict)
+
+  @@unique([oemId, chargerSkuId])
+  @@index([chargerSkuId])
+  @@map("oem_charger_skus")
+}
+
+/// Per-OEM prices; a null field falls back to the global setting. GST rate and company stay global.
+model OemPricing {
+  oemId             String   @id @map("oem_id") @db.Uuid
+  surveyAmountPaise BigInt?  @map("survey_amount_paise")
+  kitAmountPaise    BigInt?  @map("kit_amount_paise")
+  gstMode           GstMode? @map("gst_mode")
+  updatedById       String?  @map("updated_by") @db.Uuid
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version           Int      @default(1)
+
+  oem Oem @relation(fields: [oemId], references: [id], onDelete: Cascade)
+
+  @@map("oem_pricing")
+}
+
+/// Restricts a user to some OEMs. No rows for a user = access to all OEMs.
+model UserOemAccess {
+  userId      String   @map("user_id") @db.Uuid
+  oemId       String   @map("oem_id") @db.Uuid
+  createdById String?  @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation("UserOemAccessUser", fields: [userId], references: [id], onDelete: Cascade)
+  oem  Oem  @relation(fields: [oemId], references: [id], onDelete: Cascade)
+
+  @@id([userId, oemId])
+  @@map("user_oem_access")
+}
+
+// ---------- Partner API groundwork (Step 5g): tables only, no endpoints yet ----------
+
+/// A partner system (e.g. Tata Power) that will call the API.
+model ApiClient {
+  id            String          @id @default(uuid()) @db.Uuid
+  publicId      String @unique @default(dbgenerated("gen_public_id('apc'::text)")) @map("public_id")
+  name          String
+  status        ApiClientStatus @default(ACTIVE)
+  allowedOemIds String[]        @default([]) @map("allowed_oem_ids") @db.Uuid
+  /// e.g. bookings:write, bookings:read
+  scopes        String[]        @default([])
+  createdById   String?         @map("created_by") @db.Uuid
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version       Int             @default(1)
+
+  createdBy       User?             @relation(fields: [createdById], references: [id])
+  keys            ApiKey[]
+  idempotencyKeys IdempotencyKey[]
+  webhooks        OutboundWebhook[]
+  bookings        Booking[]
+
+  @@map("api_clients")
+}
+
+/// API key: only a hash is stored; the plain key is shown once at creation.
+model ApiKey {
+  id          String    @id @default(uuid()) @db.Uuid
+  apiClientId String    @map("api_client_id") @db.Uuid
+  keyPrefix   String    @unique @map("key_prefix")
+  keyHash     String    @map("key_hash")
+  lastUsedAt  DateTime? @map("last_used_at") @db.Timestamptz(6)
+  expiresAt   DateTime? @map("expires_at") @db.Timestamptz(6)
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  apiClient ApiClient @relation(fields: [apiClientId], references: [id], onDelete: Cascade)
+
+  @@index([apiClientId])
+  @@map("api_keys")
+}
+
+/// Replay protection for partner POSTs (Idempotency-Key header).
+model IdempotencyKey {
+  id               String   @id @default(uuid()) @db.Uuid
+  apiClientId      String   @map("api_client_id") @db.Uuid
+  key              String
+  requestHash      String   @map("request_hash")
+  responseStatus   Int?     @map("response_status")
+  responseSnapshot Json?    @map("response_snapshot")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  apiClient ApiClient @relation(fields: [apiClientId], references: [id], onDelete: Cascade)
+
+  @@unique([apiClientId, key])
+  @@map("idempotency_keys")
+}
+
+/// Partner webhook endpoint (e.g. "stage paid"). Not sent yet.
+model OutboundWebhook {
+  id          String   @id @default(uuid()) @db.Uuid
+  apiClientId String   @map("api_client_id") @db.Uuid
+  url         String
+  /// Signing secret (HMAC). Must be stored recoverable to sign payloads; protect DB access accordingly.
+  secret      String
+  events      String[] @default([])
+  status      String   @default("ACTIVE")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  apiClient  ApiClient                 @relation(fields: [apiClientId], references: [id], onDelete: Cascade)
+  deliveries OutboundWebhookDelivery[]
+
+  @@index([apiClientId])
+  @@map("outbound_webhooks")
+}
+
+model OutboundWebhookDelivery {
+  id             String                @id @default(uuid()) @db.Uuid
+  webhookId      String                @map("webhook_id") @db.Uuid
+  event          String
+  payload        Json
+  status         WebhookDeliveryStatus @default(PENDING)
+  attempts       Int                   @default(0)
+  nextAttemptAt  DateTime?             @map("next_attempt_at") @db.Timestamptz(6)
+  responseStatus Int?                  @map("response_status")
+  lastError      String?               @map("last_error")
+  createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  deliveredAt    DateTime?             @map("delivered_at") @db.Timestamptz(6)
+
+  webhook OutboundWebhook @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextAttemptAt])
+  @@map("outbound_webhook_deliveries")
 }
 
 /// One dealer-master upload (Settings > Dealer master).
@@ -577,7 +823,7 @@ model DealerImport {
 model FollowUp {
   id               String       @id @default(uuid()) @db.Uuid
   dealerId         String       @map("dealer_id") @db.Uuid
-  bookingId        String?      @map("booking_id")
+  bookingId        String?      @map("booking_id") @db.Uuid
   paymentRequestId String?      @map("payment_request_id") @db.Uuid
   type             FollowUpType
   note             String?
@@ -586,7 +832,7 @@ model FollowUp {
   createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
 
   dealer         Dealer          @relation(fields: [dealerId], references: [id])
-  booking        Booking?        @relation(fields: [bookingId], references: [bookingId], onDelete: SetNull)
+  booking        Booking?        @relation(fields: [bookingId], references: [id], onDelete: SetNull)
   paymentRequest PaymentRequest? @relation(fields: [paymentRequestId], references: [id], onDelete: SetNull)
   createdBy      User?           @relation(fields: [createdById], references: [id])
 
@@ -607,7 +853,7 @@ model Commissioning {
   id        String              @id @default(uuid()) @db.Uuid
   /// Generated by the app; makes create/submit calls idempotent.
   clientId  String              @unique @map("client_id")
-  bookingId String              @map("booking_id")
+  bookingId String              @map("booking_id") @db.Uuid
   status    CommissioningStatus @default(DRAFT)
 
   engineerName   String @map("engineer_name")
@@ -656,7 +902,7 @@ model Commissioning {
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  booking Booking              @relation(fields: [bookingId], references: [bookingId], onDelete: Restrict)
+  booking Booking              @relation(fields: [bookingId], references: [id], onDelete: Restrict)
   photos  CommissioningPhoto[]
 
   @@index([bookingId])
@@ -697,6 +943,7 @@ model CommissioningCounter {
 /// (modelCode = sku_code); mapping in src/services/charger-sku.mapper.ts. Never hard-deleted once a booking uses it.
 model ChargerSku {
   id                 String   @id @default(uuid()) @db.Uuid
+  publicId           String @unique @default(dbgenerated("gen_public_id('sku'::text)")) @map("public_id")
   /// Firestore modelCode. Upper-case letters, digits and hyphens. Read-only after creation.
   skuCode            String   @unique @map("sku_code")
   modelName          String   @map("model_name")
@@ -713,8 +960,10 @@ model ChargerSku {
   updatedById        String?  @map("updated_by") @db.Uuid
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version            Int      @default(1)
 
   bookings  Booking[]
+  oemLinks  OemChargerSku[]
   createdBy User?     @relation("ChargerSkuCreatedBy", fields: [createdById], references: [id])
   updatedBy User?     @relation("ChargerSkuUpdatedBy", fields: [updatedById], references: [id])
 

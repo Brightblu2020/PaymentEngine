@@ -101,7 +101,8 @@ export function SendRequestPanel({ detail, initialStage, onClose, onSent }: { de
   const [preview, setPreview] = useState<RequestPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const bookingId = detail.booking.bookingId;
+  // URL key for the API; the badge shows the OEM's booking ID.
+  const bookingId = detail.booking.publicId;
 
   useEffect(() => {
     setError(null);
@@ -134,7 +135,7 @@ export function SendRequestPanel({ detail, initialStage, onClose, onSent }: { de
   return (
     <SlideOver
       title="Send Payment Request"
-      badge={bookingId}
+      badge={detail.booking.oemBookingId}
       subtitle={`${detail.booking.customerName} • ${detail.dealer.name}`}
       onClose={onClose}
       footer={

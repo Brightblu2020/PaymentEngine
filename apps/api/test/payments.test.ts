@@ -11,7 +11,7 @@ import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { signWebhook } from '../src/services/razorpay/index.js';
 import { splitGst } from '../src/services/company.js';
-import { resetDb, seedPricing, userWithCookie } from './helpers.js';
+import { resetDb, seedPricing, userWithCookie, HONDA_OEM_ID, bid } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -36,7 +36,7 @@ const linkPaid = (linkId: string, payId: string, amount: number) => ({
 });
 
 const stages = async () => {
-  const rows = await prisma.bookingStage.findMany({ where: { bookingId: BOOKING } });
+  const rows = await prisma.bookingStage.findMany({ where: { booking: { oemBookingId: BOOKING } } });
   return { survey: rows.find((r) => r.stage === 'SURVEY')!, kit: rows.find((r) => r.stage === 'INSTALLATION_KIT')! };
 };
 
@@ -77,7 +77,7 @@ describe('payment requests', () => {
     expect(qr.status).toBe(400);
 
     const l = await prisma.paymentRequest.findUniqueOrThrow({ where: { id: link.body.id } });
-    expect(l).toMatchObject({ status: 'SENT', referenceId: `${BOOKING}-SURVEY-1`, gstMode: 'INCLUSIVE', sendCount: 1 });
+    expect(l).toMatchObject({ status: 'SENT', referenceId: expect.stringMatching(/^BK-\d{2}-\d{6}-SURVEY-1$/), gstMode: 'INCLUSIVE', sendCount: 1 });
     expect(Number(l.amountPaise)).toBe(177000);
     expect(Number(l.taxablePaise)).toBe(150000);
     expect(l.razorpayLinkId).toMatch(/^plink_/);
@@ -100,7 +100,7 @@ describe('payment requests', () => {
     const res = await request(app).post(`/api/v1/payment-requests/${r.id}/resend`).set('Cookie', U.OPERATIONS!.cookie);
     expect(res.status).toBe(200);
     // One thread per booking: the resend replies to the booking's previous email.
-    const [last, prev] = await prisma.emailLog.findMany({ where: { bookingId: BOOKING }, orderBy: { createdAt: 'desc' }, take: 2 });
+    const [last, prev] = await prisma.emailLog.findMany({ where: { bookingId: await bid(BOOKING) }, orderBy: { createdAt: 'desc' }, take: 2 });
     expect(last!.inReplyTo).toBe(prev!.messageId);
     expect(last!.subject.startsWith('Re: ')).toBe(true);
   });
@@ -149,7 +149,7 @@ describe('webhooks', () => {
     expect(inv.pdfPath).toMatch(/\.pdf$/);
 
     const receipt = await prisma.emailLog.findFirstOrThrow({ where: { template: 'RECEIPT' } });
-    const before = await prisma.emailLog.findFirstOrThrow({ where: { bookingId: BOOKING, createdAt: { lt: receipt.createdAt } }, orderBy: { createdAt: 'desc' } });
+    const before = await prisma.emailLog.findFirstOrThrow({ where: { bookingId: await bid(BOOKING), createdAt: { lt: receipt.createdAt } }, orderBy: { createdAt: 'desc' } });
     expect(receipt.inReplyTo).toBe(before.messageId);
     expect(receipt.attachments).toEqual([expect.objectContaining({ contentType: 'application/pdf' })]);
 
@@ -240,19 +240,19 @@ describe('invoice numbering', () => {
 
   it('starts at 0001 per FY, increases by one, and stays gap-free under concurrency', async () => {
     const at = new Date('2030-06-01T00:00:00Z'); // FY 30-31, unused elsewhere
-    const first = await prisma.$transaction((tx) => nextInvoiceNumber(tx, at));
+    const first = await prisma.$transaction((tx) => nextInvoiceNumber(tx, at, HONDA_OEM_ID));
     expect(first.invoiceNumber).toBe('BB/HD/30-31/0001');
 
     // A rolled-back transaction must not burn a number.
     await prisma.$transaction(async (tx) => {
-      await nextInvoiceNumber(tx, at);
+      await nextInvoiceNumber(tx, at, HONDA_OEM_ID);
       throw new Error('rollback');
     }).catch(() => undefined);
 
-    const results = await Promise.all(Array.from({ length: 8 }, () => prisma.$transaction((tx) => nextInvoiceNumber(tx, at))));
+    const results = await Promise.all(Array.from({ length: 8 }, () => prisma.$transaction((tx) => nextInvoiceNumber(tx, at, HONDA_OEM_ID))));
     expect(results.map((r) => r.seq).sort((a, b) => a - b)).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
 
-    const next = await prisma.$transaction((tx) => nextInvoiceNumber(tx, new Date('2031-04-01T00:00:00Z')));
+    const next = await prisma.$transaction((tx) => nextInvoiceNumber(tx, new Date('2031-04-01T00:00:00Z'), HONDA_OEM_ID));
     expect(next.invoiceNumber).toBe('BB/HD/31-32/0001');
   });
 

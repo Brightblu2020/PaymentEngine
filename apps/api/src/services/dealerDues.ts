@@ -1,6 +1,7 @@
 import { Prisma, type FollowUpType, type Role } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/db.js';
+import { resolveBooking } from './bookingRef.js';
 import { HttpError } from '../lib/errors.js';
 import { toPaise } from '../lib/money.js';
 
@@ -71,7 +72,7 @@ export async function dealerDues(f: DuesFilters, opts: { limit?: number; offset?
       SELECT b.dealer_id, bs.stage, pr.amount_paise, floor(extract(epoch FROM (t.t1 - pr.created_at)) / 86400)::int AS age
       FROM payment_requests pr
       JOIN booking_stages bs ON bs.id = pr.booking_stage_id
-      JOIN bookings b ON b.booking_id = bs.booking_id, t
+      JOIN bookings b ON b.id = bs.booking_id, t
       WHERE pr.status = 'SENT' ${stageCond}
     ),
     a AS (
@@ -89,7 +90,7 @@ export async function dealerDues(f: DuesFilters, opts: { limit?: number; offset?
     ),
     ku AS (
       SELECT b.dealer_id, count(*) AS n
-      FROM booking_stages bs JOIN bookings b ON b.booking_id = bs.booking_id
+      FROM booking_stages bs JOIN bookings b ON b.id = bs.booking_id
       WHERE bs.stage = 'INSTALLATION_KIT' AND bs.status = 'KIT_PAYMENT_PENDING'
         AND NOT EXISTS (SELECT 1 FROM payment_requests pr WHERE pr.booking_stage_id = bs.id AND pr.status IN ('CREATED', 'SENT'))
       GROUP BY b.dealer_id
@@ -101,13 +102,13 @@ export async function dealerDues(f: DuesFilters, opts: { limit?: number; offset?
     ),
     lp AS (
       SELECT DISTINCT ON (b.dealer_id) b.dealer_id, p.captured_at, p.amount_paise
-      FROM payments p JOIN booking_stages bs ON bs.id = p.booking_stage_id JOIN bookings b ON b.booking_id = bs.booking_id
+      FROM payments p JOIN booking_stages bs ON bs.id = p.booking_stage_id JOIN bookings b ON b.id = bs.booking_id
       WHERE p.status <> 'FAILED' AND p.captured_at IS NOT NULL
       ORDER BY b.dealer_id, p.captured_at DESC
     ),
     mc AS (
       SELECT b.dealer_id, coalesce(sum(p.amount_paise), 0) AS amt
-      FROM payments p JOIN booking_stages bs ON bs.id = p.booking_stage_id JOIN bookings b ON b.booking_id = bs.booking_id, t
+      FROM payments p JOIN booking_stages bs ON bs.id = p.booking_stage_id JOIN bookings b ON b.id = bs.booking_id, t
       WHERE p.status <> 'FAILED' AND p.captured_at >= t.m0 AND p.captured_at <= t.t1
       GROUP BY b.dealer_id
     )
@@ -184,14 +185,14 @@ export async function dealerDuesDetail(dealerId: string) {
     prisma.paymentRequest.findMany({
       where: { status: 'SENT', bookingStage: { booking: { dealerId } } },
       orderBy: { createdAt: 'asc' },
-      include: { bookingStage: { include: { booking: { select: { bookingId: true, customerName: true, chargerSku: { select: { skuCode: true, modelName: true } } } } } } },
+      include: { bookingStage: { include: { booking: { select: { id: true, publicId: true, oemBookingId: true, customerName: true, chargerSku: { select: { skuCode: true, modelName: true } } } } } } },
     }),
     prisma.followUp.findMany({ where: { dealerId }, orderBy: { createdAt: 'desc' }, take: 50, include: { createdBy: { select: { name: true } } } }),
     prisma.payment.findMany({
       where: { status: { not: 'FAILED' }, bookingStage: { booking: { dealerId } } },
       orderBy: { capturedAt: 'desc' },
       take: 10,
-      include: { bookingStage: { select: { bookingId: true, stage: true } }, invoice: { select: { invoiceNumber: true } } },
+      include: { bookingStage: { select: { stage: true, booking: { select: { publicId: true, oemBookingId: true } } } }, invoice: { select: { invoiceNumber: true } } },
     }),
   ]);
   const DAY = 86_400_000;
@@ -200,7 +201,8 @@ export async function dealerDuesDetail(dealerId: string) {
     summary: summary.items[0] ?? null,
     pending: pending.map((r) => ({
       requestId: r.id,
-      bookingId: r.bookingStage.booking.bookingId,
+      bookingId: r.bookingStage.booking.oemBookingId,
+      publicId: r.bookingStage.booking.publicId,
       customerName: r.bookingStage.booking.customerName,
       chargerSku: r.bookingStage.booking.chargerSku,
       stage: r.bookingStage.stage,
@@ -222,7 +224,8 @@ export async function dealerDuesDetail(dealerId: string) {
     payments: payments.map((p) => ({
       id: p.id,
       razorpayPaymentId: p.razorpayPaymentId,
-      bookingId: p.bookingStage.bookingId,
+      bookingId: p.bookingStage.booking.oemBookingId,
+      publicId: p.bookingStage.booking.publicId,
       stage: p.bookingStage.stage,
       amountPaise: toPaise(p.amountPaise),
       capturedAt: p.capturedAt,
@@ -256,14 +259,18 @@ export async function logFollowUp(
 ) {
   const dealer = await db.dealer.findUnique({ where: { id: input.dealerId }, select: { id: true } });
   if (!dealer) throw new HttpError(422, 'INVALID_DEALER', 'Dealer not found');
+  let bookingUuid: string | null = null;
   if (input.bookingId) {
-    const b = await db.booking.findUnique({ where: { bookingId: input.bookingId.toUpperCase() }, select: { dealerId: true } });
+    // Accepts the booking's uuid, public_id or OEM booking ID.
+    const ref = await resolveBooking(input.bookingId, db).catch(() => null);
+    const b = ref && (await db.booking.findUnique({ where: { id: ref.id }, select: { id: true, dealerId: true } }));
     if (!b || b.dealerId !== input.dealerId) throw new HttpError(422, 'INVALID_BOOKING', 'Booking not found for this dealer');
+    bookingUuid = b.id;
   }
   const f = await db.followUp.create({
     data: {
       dealerId: input.dealerId,
-      bookingId: input.bookingId ? input.bookingId.toUpperCase() : null,
+      bookingId: bookingUuid,
       paymentRequestId: input.paymentRequestId ?? null,
       type: input.type,
       note: input.note ?? null,

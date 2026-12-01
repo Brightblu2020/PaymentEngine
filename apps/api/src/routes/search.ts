@@ -22,7 +22,8 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
 
   const bookingWhere: Prisma.BookingWhereInput = {
     OR: [
-      { bookingId: c },
+      { oemBookingId: c },
+      { publicId: c },
       { customerName: c },
       ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : []),
       { dealer: { OR: [{ name: c }, { dealerCode: c }] } },
@@ -32,14 +33,14 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
     ],
   };
   const invoiceWhere: Prisma.InvoiceWhereInput = {
-    OR: [{ invoiceNumber: c }, { bookingStage: { bookingId: c } }, { payment: { razorpayPaymentId: c } }, { dealer: { OR: [{ name: c }, { dealerCode: c }] } }],
+    OR: [{ invoiceNumber: c }, { bookingStage: { booking: { OR: [{ oemBookingId: c }, { publicId: c }] } } }, { payment: { razorpayPaymentId: c } }, { dealer: { OR: [{ name: c }, { dealerCode: c }] } }],
   };
   const dealerWhere: Prisma.DealerWhereInput = { OR: [{ name: c }, { dealerCode: c }, { gstin: c }] };
 
   const [bookings, bookingCount, invoices, invoiceCount, dealers, dealerCount] = await Promise.all([
     accountantOnly ? [] : prisma.booking.findMany({ where: bookingWhere, take: limit, orderBy: { updatedAt: 'desc' }, include: { dealer: { select: { name: true } }, chargerSku: { select: { skuCode: true } } } }),
     accountantOnly ? 0 : prisma.booking.count({ where: bookingWhere }),
-    prisma.invoice.findMany({ where: invoiceWhere, take: limit, orderBy: { createdAt: 'desc' }, include: { dealer: { select: { name: true } }, bookingStage: { select: { bookingId: true, stage: true } } } }),
+    prisma.invoice.findMany({ where: invoiceWhere, take: limit, orderBy: { createdAt: 'desc' }, include: { dealer: { select: { name: true } }, bookingStage: { select: { stage: true, booking: { select: { oemBookingId: true, publicId: true } } } } } }),
     prisma.invoice.count({ where: invoiceWhere }),
     accountantOnly ? [] : prisma.dealer.findMany({ where: dealerWhere, take: limit, orderBy: { name: 'asc' } }),
     accountantOnly ? 0 : prisma.dealer.count({ where: dealerWhere }),
@@ -55,7 +56,7 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
               key: 'bookings',
               label: 'Bookings',
               total: bookingCount,
-              items: bookings.map((b) => ({ id: b.bookingId, title: b.bookingId, subtitle: [b.customerName, b.phone, b.dealer.name, b.chargerSku.skuCode].filter(Boolean).join(' • '), href: `/bookings/${encodeURIComponent(b.bookingId)}` })),
+              items: bookings.map((b) => ({ id: b.publicId, title: b.oemBookingId, subtitle: [b.customerName, b.phone, b.dealer.name, b.chargerSku.skuCode].filter(Boolean).join(' • '), href: `/bookings/${encodeURIComponent(b.publicId)}` })),
             },
           ]),
       {
@@ -65,7 +66,7 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
         items: invoices.map((i) => ({
           id: i.id,
           title: i.invoiceNumber,
-          subtitle: `${i.bookingStage.bookingId} • ${i.dealer.name} • ₹${(toPaise(i.totalPaise) / 100).toLocaleString('en-IN')}`,
+          subtitle: `${i.bookingStage.booking.oemBookingId} • ${i.dealer.name} • ₹${(toPaise(i.totalPaise) / 100).toLocaleString('en-IN')}`,
           href: `/invoices?q=${encodeURIComponent(i.invoiceNumber)}`,
         })),
       },

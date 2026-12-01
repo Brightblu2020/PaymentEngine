@@ -325,9 +325,9 @@ export function DealerDues() {
 type Detail = {
   dealer: { id: string; name: string; dealerCode: string; gstin: string | null; emails: string[]; phone: string | null; city: string | null; state: string | null; active: boolean };
   summary: Row | null;
-  pending: { requestId: string; bookingId: string; customerName: string | null; stage: 'SURVEY' | 'INSTALLATION_KIT'; chargerSku: { skuCode: string; modelName: string }; amountPaise: number; createdAt: string; lastSentAt: string | null; sendCount: number; ageDays: number }[];
+  pending: { requestId: string; bookingId: string; publicId: string; customerName: string | null; stage: 'SURVEY' | 'INSTALLATION_KIT'; chargerSku: { skuCode: string; modelName: string }; amountPaise: number; createdAt: string; lastSentAt: string | null; sendCount: number; ageDays: number }[];
   followUps: { id: string; type: string; note: string | null; bookingId: string | null; nextFollowUpDate: string | null; createdAt: string; createdBy: string }[];
-  payments: { id: string; razorpayPaymentId: string; bookingId: string; stage: string; amountPaise: number; capturedAt: string | null; invoiceNumber: string | null }[];
+  payments: { id: string; razorpayPaymentId: string; bookingId: string; publicId: string; stage: string; amountPaise: number; capturedAt: string | null; invoiceNumber: string | null }[];
 };
 
 export function DealerDuesDetail() {
@@ -422,7 +422,7 @@ export function DealerDuesDetail() {
           {data.pending.map((p) => (
             <Tr key={p.requestId}>
               <Td>
-                <Link to={`/bookings/${encodeURIComponent(p.bookingId)}`} className="font-data-mono text-data-mono text-bb-blue-bright hover:underline">
+                <Link to={`/bookings/${encodeURIComponent(p.publicId)}`} className="font-data-mono text-data-mono text-bb-blue-bright hover:underline">
                   {p.bookingId}
                 </Link>
                 <div className="font-body-sm text-body-sm text-on-surface-variant">{p.customerName ?? '—'}</div>
@@ -444,7 +444,7 @@ export function DealerDuesDetail() {
               </Td>
               <Td align="right">
                 <div className="flex justify-end gap-1">
-                  <Button size="sm" variant="ghost" icon="add_comment" onClick={() => setLog({ bookingId: p.bookingId, requestId: p.requestId })}>
+                  <Button size="sm" variant="ghost" icon="add_comment" onClick={() => setLog({ bookingId: p.publicId, requestId: p.requestId })}>
                     Log follow-up
                   </Button>
                   <Button size="sm" variant="soft" icon="forward_to_inbox" disabled={busy === p.requestId} onClick={() => resend(p.requestId)}>

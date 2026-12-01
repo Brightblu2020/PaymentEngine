@@ -63,7 +63,8 @@ async function renderReportPdf(id: string, reportNumber: string, completedAt: Da
   const b = c.booking;
 
   section('1. Booking');
-  row('Booking ID', b.bookingId);
+  row('Booking ID', b.oemBookingId);
+  row('Booking reference', b.publicId);
   row('Dealer', b.dealer.name);
   row('Car model', b.carModel);
   section('2. Customer');

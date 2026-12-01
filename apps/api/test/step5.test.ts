@@ -9,7 +9,7 @@ import { runDueJobs } from '../src/services/jobs.js';
 import { setRazorpayClient } from '../src/services/razorpay/index.js';
 import { MockRazorpayClient } from '../src/services/razorpay/mock.js';
 import type { GatewayPayment } from '../src/services/razorpay/types.js';
-import { resetDb, seedPricing, userWithCookie } from './helpers.js';
+import { resetDb, seedPricing, userWithCookie, HONDA_OEM_ID, bid } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -56,7 +56,7 @@ describe('reconciliation', () => {
     expect(run.status).toBe(201);
     expect(run.body).toMatchObject({ status: 'COMPLETED', autoResolved: 1 });
     expect(await prisma.payment.count({ where: { razorpayPaymentId: 'pay_missed1' } })).toBe(1);
-    const stage = await prisma.bookingStage.findUniqueOrThrow({ where: { bookingId_stage: { bookingId: 'HND-R-1', stage: 'SURVEY' } } });
+    const stage = await prisma.bookingStage.findUniqueOrThrow({ where: { bookingId_stage: { bookingId: await bid('HND-R-1'), stage: 'SURVEY' } } });
     expect(stage.status).toBe('INITIATE_SURVEY');
     const item = await prisma.reconciliationItem.findFirstOrThrow({ where: { kind: 'PAID_IN_RAZORPAY_NOT_IN_DB' } });
     expect(item.status).toBe('RESOLVED');
@@ -109,7 +109,7 @@ describe('settings', () => {
 
   it('a format change affects new invoices only and never resets the sequence', async () => {
     const at = new Date('2032-05-01T00:00:00Z');
-    const first = await prisma.$transaction((tx) => nextInvoiceNumber(tx, at));
+    const first = await prisma.$transaction((tx) => nextInvoiceNumber(tx, at, HONDA_OEM_ID));
     expect(first).toMatchObject({ invoiceNumber: 'BB/HD/32-33/0001', formatVersion: 1 });
 
     const bad = await request(app).put('/api/v1/settings/invoice-format').set('Cookie', admin.cookie).send({ format: '{BRAND}{SEQ:4}', brand: 'BB', client: 'HD' });
@@ -117,7 +117,7 @@ describe('settings', () => {
     const ok = await request(app).put('/api/v1/settings/invoice-format').set('Cookie', admin.cookie).send({ format: '{BRAND}-{FY}-{SEQ:5}', brand: 'BB', client: 'HD' });
     expect(ok.status).toBe(200);
 
-    const second = await prisma.$transaction((tx) => nextInvoiceNumber(tx, at));
+    const second = await prisma.$transaction((tx) => nextInvoiceNumber(tx, at, HONDA_OEM_ID));
     expect(second).toMatchObject({ invoiceNumber: 'BB-32-33-00002', formatVersion: 2, seq: 2 });
     // Put the default back for the other tests.
     await request(app).put('/api/v1/settings/invoice-format').set('Cookie', admin.cookie).send({ format: '{BRAND}/{CLIENT}/{FY}/{SEQ:4}', brand: 'BB', client: 'HD' }).expect(200);
@@ -126,7 +126,7 @@ describe('settings', () => {
   it('new requests use the current settings price (only new requests are affected)', async () => {
     const preview = await request(app).get('/api/v1/bookings/HND-R-1/stages/INSTALLATION_KIT/requests/preview?channel=RAZORPAY_LINK').set('Cookie', ops.cookie);
     expect(preview.body.gst.totalPaise).toBe(5723000);
-    const oldReq = await prisma.paymentRequest.findFirstOrThrow({ where: { bookingStage: { bookingId: 'HND-R-1', stage: 'SURVEY' } }, orderBy: { createdAt: 'asc' } });
+    const oldReq = await prisma.paymentRequest.findFirstOrThrow({ where: { bookingStage: { booking: { oemBookingId: 'HND-R-1' }, stage: 'SURVEY' } }, orderBy: { createdAt: 'asc' } });
     expect(Number(oldReq.amountPaise)).toBe(177000); // the request sent before the change keeps its amount
   });
 });

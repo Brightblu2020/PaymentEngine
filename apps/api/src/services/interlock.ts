@@ -14,7 +14,9 @@ const deny = (reason: InterlockReason, message: string): InterlockResult => ({ a
  * Step 3 must call this inside the same transaction that creates the request, after taking
  * a row lock on the booking's stages (SELECT ... FOR UPDATE), so the answer cannot go stale.
  */
+/** `bookingId` is the booking uuid. */
 export async function canRequestPayment(bookingId: string, stage: StageType, db: Db = prisma): Promise<InterlockResult> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(bookingId)) return deny('BOOKING_NOT_FOUND', 'Booking not found');
   const stages = await db.bookingStage.findMany({ where: { bookingId }, select: { stage: true, status: true, paidAt: true } });
   if (stages.length === 0) return deny('BOOKING_NOT_FOUND', 'Booking not found');
 

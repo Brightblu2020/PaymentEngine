@@ -6,7 +6,7 @@ import { prisma } from '../src/lib/db.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { signWebhook } from '../src/services/razorpay/index.js';
-import { resetDb, seedPricing, userWithCookie, EXAMPLE_SKU_ID } from './helpers.js';
+import { resetDb, seedPricing, userWithCookie, EXAMPLE_SKU_ID, HONDA_OEM_ID, bid } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -51,10 +51,10 @@ describe('optional customer details', () => {
   it('creates a booking with only Booking ID and dealer, marked incomplete', async () => {
     const res = await request(app).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ chargerSku: 'JOLT-LITE', bookingId: 'HND-MIN-1', dealerId, customerName: '', phone: '' });
     expect(res.status).toBe(201);
-    const b = await prisma.booking.findUniqueOrThrow({ where: { bookingId: 'HND-MIN-1' } });
+    const b = await prisma.booking.findFirstOrThrow({ where: { oemBookingId: 'HND-MIN-1' } });
     expect(b).toMatchObject({ customerName: null, phone: null, oemId: '00000000-0000-4000-8000-000000000001' });
     const list = await request(app).get('/api/v1/bookings?details=incomplete').set('Cookie', ops.cookie);
-    expect(list.body.items.map((i: { bookingId: string }) => i.bookingId)).toContain('HND-MIN-1');
+    expect(list.body.items.map((i: { oemBookingId: string }) => i.oemBookingId)).toContain('HND-MIN-1');
     expect(list.body.items[0].detailsComplete).toBe(false);
   });
 
@@ -66,7 +66,7 @@ describe('optional customer details', () => {
 
   it('adding details later is audited with before/after', async () => {
     await request(app).patch('/api/v1/bookings/HND-MIN-1').set('Cookie', ops.cookie).send({ customerName: 'Later Name', phone: '9845012345' }).expect(200);
-    const a = await prisma.auditLog.findFirstOrThrow({ where: { action: 'BOOKING_UPDATED', entityId: 'HND-MIN-1' } });
+    const a = await prisma.auditLog.findFirstOrThrow({ where: { action: 'BOOKING_UPDATED', entityId: await bid('HND-MIN-1') } });
     expect(a.before).toEqual({ customerName: null, phone: null });
     expect(a.after).toEqual({ customerName: 'Later Name', phone: '9845012345' });
   });
@@ -100,7 +100,7 @@ describe('dealer master import', () => {
   });
 
   it('can deactivate dealers missing from the file, never deletes them', async () => {
-    await prisma.booking.create({ data: { chargerSkuId: EXAMPLE_SKU_ID, bookingId: 'HND-USES-B', dealerId: (await prisma.dealer.findUniqueOrThrow({ where: { dealerCode: 'HND-B-1' } })).id } });
+    await prisma.booking.create({ data: { chargerSkuId: EXAMPLE_SKU_ID, oemId: HONDA_OEM_ID, oemBookingId: 'HND-USES-B', dealerId: (await prisma.dealer.findUniqueOrThrow({ where: { dealerCode: 'HND-B-1' } })).id } });
     const onlyA = `${HEADER}\nHND-A-1,Alpha Honda Prabhadevi,27AABCA9012G1Z8,a@alpha.in; b@alpha.in,9820000001,1 Road,Mumbai,Maharashtra,400001`;
     const res = await upload('commit', onlyA, true);
     expect(res.body.deactivated).toBeGreaterThanOrEqual(2); // HND-B-1 and BASE-1
@@ -158,13 +158,13 @@ describe('refund from booking', () => {
     expect(approved.body.status).toBe('PROCESSING');
     const r = await prisma.refund.findUniqueOrThrow({ where: { id: full.body.id } });
     await webhook({ event: 'refund.processed', payload: { refund: { entity: { id: r.razorpayRefundId, payment_id: pay.razorpayPaymentId, amount: 177000, status: 'processed' } } } });
-    const stages = await prisma.bookingStage.findMany({ where: { bookingId: 'HND-RF-1' } });
+    const stages = await prisma.bookingStage.findMany({ where: { booking: { oemBookingId: 'HND-RF-1' } } });
     expect(Object.fromEntries(stages.map((s) => [s.stage, s.status]))).toEqual({ SURVEY: 'PAUSE', INSTALLATION_KIT: 'LOCKED' });
   });
 
   it('flags a survey refund raised after the kit is paid', async () => {
     const pay = await paidSurvey('HND-RF-2');
-    await prisma.bookingStage.update({ where: { bookingId_stage: { bookingId: 'HND-RF-2', stage: 'INSTALLATION_KIT' } }, data: { status: 'INITIATE_INSTALLATION', paidAt: new Date() } });
+    await prisma.bookingStage.update({ where: { bookingId_stage: { bookingId: await bid('HND-RF-2'), stage: 'INSTALLATION_KIT' } }, data: { status: 'INITIATE_INSTALLATION', paidAt: new Date() } });
     const res = await request(app).post(`/api/v1/payments/${pay.id}/refunds`).set('Cookie', ops.cookie).send({ amountPaise: 177000, reason: 'Duplicate survey charge' });
     expect(res.body.kitAlreadyPaid).toBe(true);
     const list = await request(app).get('/api/v1/refunds?tab=awaiting').set('Cookie', manager.cookie);

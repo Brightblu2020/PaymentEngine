@@ -9,7 +9,7 @@ import { dealerDues } from '../src/services/dealerDues.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { signWebhook } from '../src/services/razorpay/index.js';
-import { resetDb, seedPricing, userWithCookie, EXAMPLE_SKU_ID } from './helpers.js';
+import { resetDb, seedPricing, userWithCookie, EXAMPLE_SKU_ID, HONDA_OEM_ID, bid } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -26,7 +26,7 @@ async function pendingRequest(bookingId: string, dealerId: string, ageDays: numb
   const createdAt = new Date(Date.now() - ageDays * DAY);
   await prisma.booking.create({
     data: { chargerSkuId: EXAMPLE_SKU_ID,
-      bookingId,
+      oemId: HONDA_OEM_ID, oemBookingId: bookingId,
       dealerId,
       stages: {
         create: [
@@ -51,7 +51,7 @@ beforeAll(async () => {
 describe('dashboard today / this month (IST)', () => {
   it('puts 23:59 IST in yesterday and 00:01 IST in today; month starts on the 1st in IST', async () => {
     await pendingRequest('HND-DB-1', dealerA, 0);
-    const stage = await prisma.bookingStage.findFirstOrThrow({ where: { bookingId: 'HND-DB-1', stage: 'SURVEY' } });
+    const stage = await prisma.bookingStage.findFirstOrThrow({ where: { booking: { oemBookingId: 'HND-DB-1' }, stage: 'SURVEY' } });
     const pay = (id: string, at: string) =>
       prisma.payment.create({ data: { bookingStageId: stage.id, channel: 'RAZORPAY_LINK', status: 'CAPTURED', amountPaise: 100000n, razorpayPaymentId: id, capturedAt: new Date(at) } });
     await pay('pay_may31_2359', '2030-05-31T18:29:00Z'); // 31 May 23:59 IST -> previous month
@@ -90,7 +90,7 @@ describe('dealer dues', () => {
     const sent = await request(app).post('/api/v1/bookings/HND-RS-1/stages/SURVEY/requests').set('Cookie', ops.cookie).send({ channel: 'RAZORPAY_LINK' });
     await request(app).post(`/api/v1/payment-requests/${sent.body.id}/resend`).set('Cookie', ops.cookie).expect(200);
     const f = await prisma.followUp.findFirstOrThrow({ where: { paymentRequestId: sent.body.id } });
-    expect(f).toMatchObject({ type: 'RESEND', dealerId: dealerA, bookingId: 'HND-RS-1' });
+    expect(f).toMatchObject({ type: 'RESEND', dealerId: dealerA, bookingId: await bid('HND-RS-1') });
     expect(await prisma.auditLog.count({ where: { action: 'FOLLOW_UP_LOGGED', entityId: f.id } })).toBe(1);
   });
 

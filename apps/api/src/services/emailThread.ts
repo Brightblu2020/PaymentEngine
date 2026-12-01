@@ -69,12 +69,12 @@ export async function sendBookingEmail(input: {
   return prisma.$transaction(
     async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`email-thread:${input.bookingId}`}))`;
-      const b = await tx.booking.findUnique({ where: { bookingId: input.bookingId }, include: { dealer: true } });
+      const b = await tx.booking.findUnique({ where: { id: input.bookingId }, include: { dealer: true } });
       if (!b) throw new HttpError(404, 'NOT_FOUND', `Booking ${input.bookingId} not found`);
       const t = await loadTemplates();
-      const vars: Vars = { ...(await baseVars(t)), booking_id: b.bookingId, dealer_name: b.dealer.name, customer_name: b.customerName ?? '', ...input.vars };
+      const vars: Vars = { ...(await baseVars(t)), booking_id: b.oemBookingId, dealer_name: b.dealer.name, customer_name: b.customerName ?? '', ...input.vars };
       const { subject, threadSubject, warning } = resolveSubject(t, input.template, vars, b.emailThreadSubject);
-      if (warning) console.warn(`[email] ${b.bookingId} ${input.template}: ${warning}`);
+      if (warning) console.warn(`[email] ${b.oemBookingId} ${input.template}: ${warning}`);
 
       const body = (input.prefix ?? '') + fill(t[input.template].body, { ...vars, thread_subject: threadSubject }) + (input.suffix ?? '');
       const { html, text } = renderEmail(body, { dealerName: b.dealer.name, supportContact: t.supportContact, block: input.block });
@@ -89,7 +89,7 @@ export async function sendBookingEmail(input: {
         inReplyTo: b.emailThreadLastMessageId,
         references: b.emailThreadRootMessageId ? capReferences([b.emailThreadRootMessageId, ...chain, b.emailThreadLastMessageId ?? '']) : [],
         attachments: input.attachments,
-        refs: { bookingId: b.bookingId, ...input.refs },
+        refs: { bookingId: b.id, ...input.refs },
         warning,
       });
 
@@ -99,7 +99,7 @@ export async function sendBookingEmail(input: {
       await tx.$executeRaw`
         UPDATE bookings SET email_thread_root_message_id = ${root}, email_thread_subject = ${threadSubject},
           email_thread_last_message_id = ${messageId}, email_thread_references = ${refs}
-        WHERE booking_id = ${b.bookingId}`;
+        WHERE id = ${b.id}::uuid`;
       return messageId;
     },
     { timeout: 60_000, maxWait: 30_000 },
@@ -108,8 +108,8 @@ export async function sendBookingEmail(input: {
 
 /** Subject the next email of this booking would get (used by the Send panel preview). */
 export async function nextSubject(bookingId: string, template: TemplateKey, vars: Vars) {
-  const b = await prisma.booking.findUnique({ where: { bookingId }, include: { dealer: true } });
+  const b = await prisma.booking.findUnique({ where: { id: bookingId }, include: { dealer: true } });
   const t = await loadTemplates();
-  const all: Vars = { ...(await baseVars(t)), booking_id: bookingId, dealer_name: b?.dealer.name ?? '', ...vars };
+  const all: Vars = { ...(await baseVars(t)), booking_id: b?.oemBookingId ?? '', dealer_name: b?.dealer.name ?? '', ...vars };
   return { ...resolveSubject(t, template, all, b?.emailThreadSubject ?? null), templates: t, vars: all };
 }

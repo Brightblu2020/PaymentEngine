@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { none, validate } from '../lib/validate.js';
+import { resolveBooking } from '../services/bookingRef.js';
 import { releaseDraft, reportFileName } from '../services/commissioningFlow.js';
 import { readStored } from '../services/storage.js';
 
@@ -18,7 +19,7 @@ const num = (d: Prisma.Decimal | null) => (d == null ? null : Number(d));
 export const commissioningRouter = Router();
 
 commissioningRouter.get('/by-booking/:bookingId', validate({ params: BookingParams, query: none }), async (req, res) => {
-  const bookingId = String(req.params.bookingId);
+  const { id: bookingId } = await resolveBooking(String(req.params.bookingId));
   const [kit, rows] = await Promise.all([
     prisma.bookingStage.findUnique({ where: { bookingId_stage: { bookingId, stage: 'INSTALLATION_KIT' } }, select: { status: true } }),
     prisma.commissioning.findMany({ where: { bookingId }, orderBy: { createdAt: 'desc' }, include: { photos: { orderBy: [{ type: 'asc' }, { uploadedAt: 'asc' }] } } }),
@@ -78,10 +79,10 @@ commissioningRouter.get('/:id/photos/:photoId', validate({ params: PhotoParams, 
 });
 
 commissioningRouter.get('/:id/report.pdf', validate({ params: IdParams, query: none }), async (req, res) => {
-  const c = await prisma.commissioning.findUnique({ where: { id: String(req.params.id) } });
+  const c = await prisma.commissioning.findUnique({ where: { id: String(req.params.id) }, include: { booking: { select: { oemBookingId: true } } } });
   if (!c) throw new HttpError(404, 'NOT_FOUND', 'Commissioning not found');
   if (!c.reportPdfPath) throw new HttpError(409, 'REPORT_NOT_READY', 'The report is not ready yet');
-  res.type('application/pdf').attachment(reportFileName(c.bookingId)).send(await readStored(c.reportPdfPath));
+  res.type('application/pdf').attachment(reportFileName(c.booking.oemBookingId)).send(await readStored(c.reportPdfPath));
 });
 
 commissioningRouter.post('/:id/release', validate({ params: IdParams, body: ReleaseBody, query: none }), async (req, res) => {

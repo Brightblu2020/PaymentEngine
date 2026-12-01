@@ -9,7 +9,7 @@ import { invoiceLineDescription } from '../src/services/invoices.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { signWebhook } from '../src/services/razorpay/index.js';
-import { EXAMPLE_SKU_ID, resetDb, seedPricing, userWithCookie } from './helpers.js';
+import { EXAMPLE_SKU_ID, resetDb, seedPricing, userWithCookie, bid } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -83,9 +83,9 @@ describe('charger SKU on bookings', () => {
   it('accepts the sku_code (any case) or the id', async () => {
     expect((await createBooking('HND-SKU-1', { chargerSku: 'jolt-lite' })).status).toBe(201);
     expect((await createBooking('HND-SKU-2', { chargerSku: EXAMPLE_SKU_ID })).status).toBe(201);
-    const b = await prisma.booking.findUniqueOrThrow({ where: { bookingId: 'HND-SKU-1' } });
+    const b = await prisma.booking.findFirstOrThrow({ where: { oemBookingId: 'HND-SKU-1' } });
     expect(b.chargerSkuId).toBe(EXAMPLE_SKU_ID);
-    const audit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'BOOKING_CREATED', entityId: 'HND-SKU-1' } });
+    const audit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'BOOKING_CREATED', entityId: await bid('HND-SKU-1') } });
     expect(audit.after).toMatchObject({ chargerSkuCode: 'JOLT-LITE' });
   });
 
@@ -96,21 +96,21 @@ describe('charger SKU on bookings', () => {
     const inactive = await createBooking('HND-SKU-3', { chargerSku: 'JH07SBB-W-E' });
     expect(inactive.status).toBe(422);
     expect(inactive.body.error.code).toBe('INACTIVE_SKU');
-    expect(await prisma.booking.count({ where: { bookingId: 'HND-SKU-3' } })).toBe(0);
+    expect(await prisma.booking.count({ where: { oemBookingId: 'HND-SKU-3' } })).toBe(0);
   });
 
   it('edit changes the SKU (audited); list filter and search find it', async () => {
     const other = await request(app).post('/api/v1/charger-skus').set('Cookie', U.ADMIN!.cookie).send({ skuCode: 'JH11SBB-W-E', modelName: 'Jolt Home 11 kW', ...SKU_FIELDS });
     await request(app).patch('/api/v1/bookings/HND-SKU-2').set('Cookie', U.OPERATIONS!.cookie).send({ chargerSku: 'JH11SBB-W-E' }).expect(200);
-    const audit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'BOOKING_UPDATED', entityId: 'HND-SKU-2' } });
+    const audit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'BOOKING_UPDATED', entityId: await bid('HND-SKU-2') } });
     expect(audit).toMatchObject({ before: { chargerSku: 'JOLT-LITE' }, after: { chargerSku: 'JH11SBB-W-E' } });
 
     const list = await request(app).get(`/api/v1/bookings?skuId=${other.body.id}`).set('Cookie', U.OPERATIONS!.cookie);
-    expect(list.body.items.map((b: { bookingId: string }) => b.bookingId)).toEqual(['HND-SKU-2']);
+    expect(list.body.items.map((b: { oemBookingId: string }) => b.oemBookingId)).toEqual(['HND-SKU-2']);
     expect(list.body.items[0].chargerSku).toMatchObject({ modelCode: 'JH11SBB-W-E' });
 
     const search = await request(app).get('/api/v1/search?q=JH11SBB').set('Cookie', U.OPERATIONS!.cookie);
-    expect(search.body.groups.find((g: { key: string }) => g.key === 'bookings').items.map((i: { id: string }) => i.id)).toEqual(['HND-SKU-2']);
+    expect(search.body.groups.find((g: { key: string }) => g.key === 'bookings').items.map((i: { title: string }) => i.title)).toEqual(['HND-SKU-2']);
 
     const detail = await request(app).get('/api/v1/bookings/HND-SKU-2').set('Cookie', U.OPERATIONS!.cookie);
     expect(detail.body.booking.chargerSku).toMatchObject({ modelCode: 'JH11SBB-W-E', modelName: 'Jolt Home 11 kW' });

@@ -35,7 +35,9 @@ export type PeriodBlock = {
 };
 export type PaymentRow = {
   id: string;
+  /** OEM booking ID (shown); `publicId` is used in links. */
   bookingId: string;
+  publicId: string;
   customerName: string;
   carModel: string | null;
   dealerName: string;
@@ -60,7 +62,7 @@ export type Dashboard = {
     openMismatches: { count: number };
     refundsAwaitingApproval: Metric;
   };
-  followUpsDue: { id: string; dealerId: string; dealerName: string; bookingId: string | null; type: string; note: string | null; dueDate: string; createdBy: string | null }[];
+  followUpsDue: { id: string; dealerId: string; dealerName: string; bookingId: string | null; publicId: string | null; type: string; note: string | null; dueDate: string; createdBy: string | null }[];
   pipeline: {
     awaitingSurvey: number;
     surveyPaid: number;
@@ -81,7 +83,11 @@ export type Gst = { mode: 'INCLUSIVE' | 'EXCLUSIVE'; ratePercent: number; totalP
 export type DealerOption = { id: string; name: string; dealerCode: string; state: string | null };
 
 export type BookingListItem = {
-  bookingId: string;
+  id: string;
+  /** BK-YY-NNNNNN, used in URLs. */
+  publicId: string;
+  /** The OEM's booking ID (shown to users). */
+  oemBookingId: string;
   customerName: string | null;
   phone: string | null;
   carModel: string | null;
@@ -244,6 +250,7 @@ export type InvoiceRow = {
   id: string;
   invoiceNumber: string;
   bookingId: string;
+  publicId: string;
   stage: StageType;
   dealer: { name: string; state: string | null; gstin: string | null };
   taxablePaise: number;
@@ -279,6 +286,7 @@ export type RefundRow = {
   paymentAmountPaise: number;
   stage: StageType;
   bookingId: string;
+  publicId: string;
   customerName: string;
   dealerName: string;
   selfApproved: boolean;
@@ -302,9 +310,12 @@ export const getConfig = () => (configPromise ??= api<AppConfig>('/auth/config')
 
 export type BookingDetail = {
   booking: Nullable<Omit<BookingInput, 'dealerId' | 'bookingId' | 'chargerSku'>> & {
-    bookingId: string;
+    id: string;
+    publicId: string;
+    oemBookingId: string;
     chargerSku: BookingSku; detailsComplete: boolean; source: 'MANUAL' | 'API'; createdAt: string; updatedAt: string; createdBy: string | null };
   dealer: { id: string; name: string; dealerCode: string; state: string | null; gstin: string | null; active: boolean };
+  oem: { id: string; publicId: string; name: string; code: string; status: 'DRAFT' | 'ACTIVE' | 'SUSPENDED' };
   stages: StageDetail[];
   timeline: TimelineEvent[];
 };

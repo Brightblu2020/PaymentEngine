@@ -57,19 +57,24 @@ export function validateInvoiceFormat(format: string, brand: string, client: str
  * until commit, and a rollback gives the number back, so the series has no gaps. The counter is
  * per FY and never resets when the format changes; old invoices are never renumbered.
  */
-export async function nextInvoiceNumber(tx: Prisma.TransactionClient, at: Date) {
+/**
+ * Next number in the OEM's series. {CLIENT} is the OEM's invoice_client_code; the counter is per (oem_id, fy),
+ * locked with SELECT ... FOR UPDATE until the caller's transaction commits (gap-free).
+ */
+export async function nextInvoiceNumber(tx: Prisma.TransactionClient, at: Date, oemId: string) {
   const fy = financialYear(at);
-  const s = await getSettings(['invoice_number_format', 'invoice_brand', 'invoice_client', 'invoice_format_version'], tx);
+  const s = await getSettings(['invoice_number_format', 'invoice_brand', 'invoice_format_version'], tx);
+  const oem = await tx.oem.findUniqueOrThrow({ where: { id: oemId }, select: { invoiceClientCode: true } });
   const format = String(s.invoice_number_format);
   const brand = String(s.invoice_brand);
-  const client = String(s.invoice_client);
+  const client = oem.invoiceClientCode;
   const check = validateInvoiceFormat(format, brand, client);
   if (!check.ok) throw new Error(`Invoice number format is invalid: ${check.errors.join('; ')}`);
 
-  await tx.$executeRaw`INSERT INTO invoice_counters (fy, last_seq) VALUES (${fy}, 0) ON CONFLICT (fy) DO NOTHING`;
-  const [row] = await tx.$queryRaw<{ last_seq: number }[]>`SELECT last_seq FROM invoice_counters WHERE fy = ${fy} FOR UPDATE`;
+  await tx.$executeRaw`INSERT INTO invoice_counters (oem_id, fy, last_seq) VALUES (${oemId}::uuid, ${fy}, 0) ON CONFLICT (oem_id, fy) DO NOTHING`;
+  const [row] = await tx.$queryRaw<{ last_seq: number }[]>`SELECT last_seq FROM invoice_counters WHERE oem_id = ${oemId}::uuid AND fy = ${fy} FOR UPDATE`;
   const seq = row!.last_seq + 1;
   if (seq >= 10 ** check.seqDigits) throw new Error(`Invoice sequence for FY ${fy} exceeded ${10 ** check.seqDigits - 1}; widen {SEQ:n} in Settings`);
-  await tx.$executeRaw`UPDATE invoice_counters SET last_seq = ${seq} WHERE fy = ${fy}`;
+  await tx.$executeRaw`UPDATE invoice_counters SET last_seq = ${seq} WHERE oem_id = ${oemId}::uuid AND fy = ${fy}`;
   return { fy, seq, invoiceNumber: renderInvoiceNumber(format, { brand, client, fy, seq }), formatVersion: Number(s.invoice_format_version) || 1 };
 }

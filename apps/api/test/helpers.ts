@@ -9,7 +9,7 @@ export async function resetDb() {
   const tables = await prisma.$queryRaw<{ tablename: string }[]>`SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
   await prisma.$executeRawUnsafe(`TRUNCATE TABLE ${tables.map((t) => `"${t.tablename}"`).join(', ')} RESTART IDENTITY CASCADE`);
   // Reference data that the migrations insert: Honda is the default OEM for dealers and bookings.
-  await prisma.oem.create({ data: { id: HONDA_OEM_ID, name: 'Honda', code: 'HONDA', invoiceClientCode: 'HD' } });
+  await prisma.oem.create({ data: { id: HONDA_OEM_ID, name: 'Honda', code: 'HONDA', invoiceClientCode: 'HD', status: 'ACTIVE' } });
   // The example charger SKU that migration 20261130120000 seeds.
   await prisma.chargerSku.create({ data: { id: EXAMPLE_SKU_ID, skuCode: 'JOLT-LITE', modelName: 'BrightBlu Jolt Lite', chargerType: 'JOLTHOME', warrantyPeriodDays: 365, connectors: [{ standard: 'Type 2', type: 'Socket' }] } });
 }
@@ -35,3 +35,6 @@ export async function seedPricing() {
     ],
   });
 }
+
+/** Booking uuid for an OEM booking ID (tests create bookings by their OEM ID). */
+export const bid = async (oemBookingId: string) => (await prisma.booking.findFirstOrThrow({ where: { oemBookingId: oemBookingId.toUpperCase() }, select: { id: true } })).id;

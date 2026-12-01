@@ -195,7 +195,7 @@ export function Invoices() {
                     <Td>
                       <div className="flex flex-col">
                         {BOOKING_ROLES.includes(user!.role) ? (
-                          <Link to={`/bookings/${encodeURIComponent(i.bookingId)}`} className="font-data-mono text-data-mono text-on-surface hover:underline">
+                          <Link to={`/bookings/${encodeURIComponent(i.publicId)}`} className="font-data-mono text-data-mono text-on-surface hover:underline">
                             {i.bookingId}
                           </Link>
                         ) : (

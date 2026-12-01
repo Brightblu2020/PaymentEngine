@@ -31,7 +31,7 @@ function whereFrom(f: z.infer<typeof Filters>): Prisma.InvoiceWhereInput {
   const and: Prisma.InvoiceWhereInput[] = [];
   if (f.q) {
     const c = { contains: f.q, mode: 'insensitive' as const };
-    and.push({ OR: [{ invoiceNumber: c }, { bookingStage: { bookingId: c } }, { dealer: { name: c } }] });
+    and.push({ OR: [{ invoiceNumber: c }, { bookingStage: { booking: { OR: [{ oemBookingId: c }, { publicId: c }] } } }, { dealer: { name: c } }] });
   }
   if (f.status) and.push({ status: f.status });
   if (f.dealerId) and.push({ dealerId: f.dealerId });
@@ -42,12 +42,13 @@ function whereFrom(f: z.infer<typeof Filters>): Prisma.InvoiceWhereInput {
   return and.length ? { AND: and } : {};
 }
 
-const include = { dealer: { select: { name: true, state: true, gstin: true } }, bookingStage: { select: { bookingId: true, stage: true } } } as const;
+const include = { dealer: { select: { name: true, state: true, gstin: true } }, bookingStage: { select: { stage: true, booking: { select: { publicId: true, oemBookingId: true } } } } } as const;
 type Row = Prisma.InvoiceGetPayload<{ include: typeof include }>;
 const view = (i: Row) => ({
   id: i.id,
   invoiceNumber: i.invoiceNumber,
-  bookingId: i.bookingStage.bookingId,
+  bookingId: i.bookingStage.booking.oemBookingId,
+  publicId: i.bookingStage.booking.publicId,
   stage: i.bookingStage.stage,
   dealer: i.dealer,
   taxablePaise: toPaise(i.taxablePaise),

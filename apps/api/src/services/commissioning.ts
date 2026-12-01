@@ -1,6 +1,7 @@
 import type { CommissioningStatus, StageStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/db.js';
+import { resolveBooking } from './bookingRef.js';
 import { HttpError } from '../lib/errors.js';
 import { DEFAULT_COMMISSIONING_CONFIG, getSettings } from './settingsStore.js';
 
@@ -76,11 +77,16 @@ export const BookingLookupResponse = z
   .strict();
 export type BookingLookup = z.infer<typeof BookingLookupResponse>;
 
+/** `bookingId` is what the app sends: the OEM booking ID (or the public_id). The response echoes the OEM booking ID. */
 export async function lookupBookingForMobile(bookingId: string, deviceId: string): Promise<BookingLookup> {
+  const ref = await resolveBooking(bookingId).catch((e: unknown) => {
+    if (e instanceof HttpError && e.status === 404) throw new HttpError(404, 'BOOKING_NOT_FOUND', 'No booking with this ID');
+    throw e;
+  });
   const b = await prisma.booking.findUnique({
-    where: { bookingId },
+    where: { id: ref.id },
     select: {
-      bookingId: true,
+      oemBookingId: true,
       carModel: true,
       customerName: true,
       address: true,
@@ -104,7 +110,7 @@ export async function lookupBookingForMobile(bookingId: string, deviceId: string
   const active = b.commissionings.find((c) => ACTIVE_COMMISSIONING_STATUSES.includes(c.status));
 
   return BookingLookupResponse.parse({
-    bookingId: b.bookingId,
+    bookingId: b.oemBookingId,
     dealerName: b.dealer.name,
     carModel: b.carModel,
     customer: { name: b.customerName, address: b.address, city: b.city, state: b.state, pincode: b.pincode },
