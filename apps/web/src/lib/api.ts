@@ -1,7 +1,7 @@
-export type Role = 'ADMIN' | 'MANAGER' | 'OPERATIONS' | 'ACCOUNTANT' | 'OEM_USER';
+export type Role = 'ADMIN' | 'MANAGER' | 'OPERATIONS' | 'ACCOUNTANT' | 'OEM_USER' | 'DEALER_USER';
 export type OrgType = 'BRIGHTBLU' | 'OEM' | 'DEALER';
-/** BrightBlu staff (org BRIGHTBLU) or an OEM's read-only user (org OEM, tied to `oemId`). */
-export type User = { id: string; email: string; name: string; role: Role; orgType: OrgType; oemId: string | null };
+/** BrightBlu staff (org BRIGHTBLU), an OEM's read-only user (org OEM, tied to `oemId`) or a dealer user (org DEALER, tied to `dealerId`). */
+export type User = { id: string; email: string; name: string; role: Role; orgType: OrgType; oemId: string | null; dealerId: string | null };
 
 export class ApiError extends Error {
   constructor(

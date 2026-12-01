@@ -5,7 +5,7 @@
  */
 import Router from 'router';
 import request from 'supertest';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import jwt from 'jsonwebtoken';
 import type { Role } from '@prisma/client';
 import { prisma } from '../src/lib/db.js';
@@ -35,6 +35,9 @@ const { registerAllJobHandlers } = await import('../src/services/jobHandlers.js'
 const { runDueJobs } = await import('../src/services/jobs.js');
 const app = createApp();
 registerAllJobHandlers();
+// One server for the whole file (supertest would otherwise start and stop a server per request).
+const server = app.listen(0);
+afterAll(() => new Promise<void>((done) => server.close(() => done())));
 
 /** Full paths of one method: each route's path prefixed by the mount paths up to the app's root router. */
 function getPaths(root: AnyRouter, method = 'get'): string[] {
@@ -59,9 +62,10 @@ let hy = '';
 const cookie = (id: string, role: Role) => `bb_session=${jwt.sign({ role }, process.env.JWT_SECRET!, { subject: id, expiresIn: 600 })}`;
 const webhook = (body: object) => {
   const raw = JSON.stringify(body);
-  return request(app).post('/api/v1/webhooks/razorpay').set('Content-Type', 'application/json').set('X-Razorpay-Signature', signWebhook(raw, 'test_webhook_secret')).set('X-Razorpay-Event-Id', `evt_${Math.random().toString(36).slice(2)}`).send(raw);
+  return request(server).post('/api/v1/webhooks/razorpay').set('Content-Type', 'application/json').set('X-Razorpay-Signature', signWebhook(raw, 'test_webhook_secret')).set('X-Razorpay-Event-Id', `evt_${Math.random().toString(36).slice(2)}`).send(raw);
 };
-const users: { label: string; cookie: string }[] = [];
+/** Users under test; `extra` = markers of data in the user's own OEM that they still must not see (another dealer). */
+const users: { label: string; cookie: string; extra?: string[] }[] = [];
 
 beforeAll(async () => {
   await resetDb();
@@ -76,11 +80,11 @@ beforeAll(async () => {
   // Honda: dealer, booking, paid survey with invoice, a pending refund request, a follow-up.
   const hd = await createDealer({ name: `${MARK} Motors`, emails: ['acc@secret.example'], state: 'Maharashtra', gstin: '27AABCS9999F1Z5', city: `${MARK} City` }, `${MARK}-D1`);
   H.dealerId = hd.id;
-  const b = await request(app).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ bookingId: `${MARK}-1`, oemId: HONDA_OEM_ID, dealerId: hd.id, chargerSku: 'JOLT-LITE', customerName: `${MARK} Customer`, phone: '9820099999' });
+  const b = await request(server).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ bookingId: `${MARK}-1`, oemId: HONDA_OEM_ID, dealerId: hd.id, chargerSku: 'JOLT-LITE', customerName: `${MARK} Customer`, phone: '9820099999' });
   expect(b.status).toBe(201);
   H.bookingUuid = b.body.id;
   H.booking = b.body.publicId;
-  const send = await request(app).post(`/api/v1/bookings/${H.booking}/stages/SURVEY/requests`).set('Cookie', ops.cookie).send({});
+  const send = await request(server).post(`/api/v1/bookings/${H.booking}/stages/SURVEY/requests`).set('Cookie', ops.cookie).send({});
   H.request = send.body.id;
   const req = await prisma.paymentRequest.findUniqueOrThrow({ where: { id: send.body.id } });
   await webhook({ event: 'payment_link.paid', payload: { payment_link: { entity: { id: req.razorpayLinkId } }, payment: { entity: { id: 'pay_zzsecret_1', amount: Number(req.amountPaise), method: 'upi' } } } });
@@ -90,13 +94,17 @@ beforeAll(async () => {
   H.payment = pay.id;
   H.invoice = pay.invoice!.id;
   H.invoiceNumber = pay.invoice!.invoiceNumber;
-  const rf = await request(app).post(`/api/v1/payments/${pay.id}/refunds`).set('Cookie', ops.cookie).send({ amountPaise: Number(pay.amountPaise), reason: `${MARK} refund reason` });
+  const rf = await request(server).post(`/api/v1/payments/${pay.id}/refunds`).set('Cookie', ops.cookie).send({ amountPaise: Number(pay.amountPaise), reason: `${MARK} refund reason` });
   H.refund = rf.body.id;
 
   // Hyundai: its own dealer and booking (must stay visible).
   const hyDealer = await createDealer({ name: 'Hyundai Visible Motors', emails: ['acc@visible.example'], state: 'Maharashtra', gstin: '27AABCV1234F1Z5' }, 'HY-V1', hy);
-  const hb = await request(app).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ bookingId: 'HY-VISIBLE-1', oemId: hy, dealerId: hyDealer.id, chargerSku: 'JOLT-LITE' });
+  const hb = await request(server).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ bookingId: 'HY-VISIBLE-1', oemId: hy, dealerId: hyDealer.id, chargerSku: 'JOLT-LITE' });
   expect(hb.status).toBe(201);
+  // A second Hyundai dealer with a dealer-portal user: it must not see Hyundai Visible Motors' booking either.
+  const hyDealer2 = await createDealer({ name: 'Hyundai Dealer Two', emails: ['acc@two.example'], state: 'Maharashtra', gstin: '27AABCT1234F1Z5' }, 'HY-T2', hy);
+  const dealerUser = await prisma.user.create({ data: { email: 'guard.dealer@test.local', name: 'Guard dealer', role: 'DEALER_USER', orgType: 'DEALER', oemId: hy, dealerId: hyDealer2.id } });
+  users.push({ label: 'DEALER_USER (Hyundai Dealer Two)', cookie: cookie(dealerUser.id, 'DEALER_USER'), extra: ['HY-VISIBLE-1', 'Hyundai Visible Motors'] });
 
   // The users under test: limited to Hyundai.
   const oemUser = await prisma.user.create({ data: { email: 'guard.oemuser@test.local', name: 'Guard OEM user', role: 'OEM_USER', orgType: 'OEM', oemId: hy } });
@@ -148,45 +156,60 @@ describe('OEM scope guard (every GET route)', () => {
   it('no route returns another OEM\'s data to a user limited to one OEM', async () => {
     const paths = getPaths((app as unknown as { router: AnyRouter }).router).filter((p) => !NOT_STAFF.some((re) => re.test(p)));
     const leaks: string[] = [];
-    const markers = [MARK, H.booking!, H.invoiceNumber!];
     for (const u of users) {
+      const markers = [MARK, H.booking!, H.invoiceNumber!, ...(u.extra ?? [])];
       for (const p of paths) {
         const url = fill(p);
         // Search echoes `q`, so search by the Honda customer's phone: a leak shows up as Honda names in the results.
         const extra = p === '/api/v1/search' ? '?q=9820099999' : '';
-        const r = await request(app).get(url + extra).set('Cookie', u.cookie).buffer(true).parse((res, cb) => {
-          let data = '';
-          res.setEncoding('latin1');
-          res.on('data', (c: string) => (data += c));
-          res.on('end', () => cb(null, data));
-        });
+        const t0 = Date.now();
+        let r;
+        try {
+          r = await request(server)
+            .get(url + extra)
+            .set('Cookie', u.cookie)
+            .timeout({ response: 15_000 })
+            .buffer(true)
+            .parse((res, cb) => {
+              let data = '';
+              res.setEncoding('latin1');
+              res.on('data', (c: string) => (data += c));
+              res.on('end', () => cb(null, data));
+            });
+        } catch (e) {
+          leaks.push(`${u.label} GET ${url}: no response in ${Date.now() - t0} ms (${e instanceof Error ? e.message : String(e)})`);
+          continue;
+        }
         const body = String(r.body ?? '');
         if (r.status >= 500) leaks.push(`${u.label} GET ${url}: HTTP ${r.status}`);
         const hit = markers.find((m) => body.toUpperCase().includes(m.toUpperCase()));
         if (hit) leaks.push(`${u.label} GET ${url}: HTTP ${r.status} contains ${hit}`);
       }
     }
-    expect(leaks).toEqual([]);
+    expect(leaks, leaks.join("\n")).toEqual([]);
   }, 120_000);
 
-  it('every write route refuses an OEM user (read-only), except sign-out', async () => {
+  it('every write route refuses OEM and dealer users (read-only), except sign-out', async () => {
     const root = (app as unknown as { router: AnyRouter }).router;
     const open = [/^\/api\/v1\/auth\/(login|logout)$/, /^\/api\/v1\/webhooks\//, /^\/api\/v1\/mobile\//];
     const wrong: string[] = [];
     let checked = 0;
-    for (const method of ['post', 'put', 'patch', 'delete'] as const) {
-      for (const p of getPaths(root, method).filter((x) => !open.some((re) => re.test(x)))) {
-        const r = await request(app)[method](fill(p)).set('Cookie', users[0]!.cookie).send({});
-        checked++;
-        if (r.status !== 403) wrong.push(`${method.toUpperCase()} ${p}: HTTP ${r.status}`);
+    for (const u of users.filter((x) => !x.label.startsWith('ADMIN'))) {
+      for (const method of ['post', 'put', 'patch', 'delete'] as const) {
+        for (const p of getPaths(root, method).filter((x) => !open.some((re) => re.test(x)))) {
+          const r = await request(server)[method](fill(p)).set('Cookie', u.cookie).send({});
+          checked++;
+          if (r.status !== 403) wrong.push(`${u.label} ${method.toUpperCase()} ${p}: HTTP ${r.status}`);
+        }
       }
     }
     expect(checked).toBeGreaterThan(30);
-    expect(wrong).toEqual([]);
+    expect(wrong, wrong.join("\n")).toEqual([]);
   }, 120_000);
 
   it('the Hyundai user still sees Hyundai data (the guard is not just blocking everything)', async () => {
-    const r = await request(app).get('/api/v1/bookings').set('Cookie', users[0]!.cookie);
+    const oemUser = users.find((u) => u.label.startsWith('OEM_USER'))!;
+    const r = await request(server).get('/api/v1/bookings').set('Cookie', oemUser.cookie);
     expect(r.status).toBe(200);
     expect(JSON.stringify(r.body)).toContain('HY-VISIBLE-1');
   });

@@ -78,6 +78,8 @@ const OemEmailBody = z
   .strict();
 const OemTestEmailBody = z.object({ template: z.enum(TEMPLATE_KEYS), to: z.string().email().optional() }).strict();
 const UserParams = z.object({ id: z.string().uuid(), userId: z.string().uuid() }).strict();
+const DealerParams = z.object({ id: z.string().uuid(), dealerId: z.string().uuid() }).strict();
+const DealerUserParams = DealerParams.extend({ userId: z.string().uuid() }).strict();
 const NewOemUserBody = z.object({ email: z.string().trim().toLowerCase().email().max(200), name: z.string().trim().min(1, 'Required').max(120) }).strict();
 const OemUserPatch = z
   .object({ name: z.string().trim().min(1).max(120), active: z.boolean() })
@@ -114,9 +116,12 @@ export const oemRouter = Router();
 const ADMIN = requireRole('ADMIN');
 
 // Every /oems/:id/... route: 403 OEM_FORBIDDEN for an OEM outside the user's access (OEM scope).
-oemRouter.param('id', async (req, _res, next, id: string) => {
+// A plain path middleware (not router.param): an async param callback sometimes left the request hanging.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+oemRouter.use('/:id', async (req, _res, next) => {
   try {
-    assertOemAllowed(await getOemScope(req), id);
+    const id = String(req.params.id);
+    if (UUID.test(id)) assertOemAllowed(await getOemScope(req), id);
     next();
   } catch (e) {
     next(e);
@@ -435,6 +440,55 @@ oemRouter.patch('/:id/users/:userId', ADMIN, validate({ params: UserParams, body
   const u = await prisma.$transaction(async (tx) => {
     const current = await tx.user.findFirst({ where: { id: String(req.params.userId), oemId, orgType: 'OEM' } });
     if (!current) throw new HttpError(404, 'NOT_FOUND', 'User not found for this OEM');
+    const updated = await tx.user.update({ where: { id: current.id }, data: b });
+    const keys = (['name', 'active'] as const).filter((k) => k in b && current[k] !== updated[k]);
+    if (keys.length) {
+      const action = keys.includes('active') ? (updated.active ? 'USER_ACTIVATED' : 'USER_DEACTIVATED') : 'USER_UPDATED';
+      await audit(tx, req, action, 'user', current.id, Object.fromEntries(keys.map((k) => [k, current[k]])), Object.fromEntries(keys.map((k) => [k, updated[k]])));
+    }
+    return updated;
+  });
+  res.json(userView(u));
+});
+
+/* ---------- users of a dealer (DEALER_USER; managed only by the BrightBlu ADMIN) ---------- */
+
+async function loadOemDealer(oemId: string, dealerId: string) {
+  const d = await prisma.dealer.findFirst({ where: { id: dealerId, oemId } });
+  if (!d) throw new HttpError(404, 'NOT_FOUND', 'Dealer not found for this OEM');
+  return d;
+}
+
+oemRouter.get('/:id/dealers/:dealerId/users', ADMIN, validate({ params: DealerParams, query: none }), async (req, res) => {
+  const d = await loadOemDealer(String(req.params.id), String(req.params.dealerId));
+  const users = await prisma.user.findMany({ where: { dealerId: d.id, orgType: 'DEALER' }, orderBy: [{ active: 'desc' }, { name: 'asc' }] });
+  res.json({ dealer: { id: d.id, name: d.name, dealerCode: d.dealerCode }, items: users.map(userView) });
+});
+
+/** Test-mode "invite" = create the user; they sign in with TEST_USER_PASSWORD and see only this dealer. */
+oemRouter.post('/:id/dealers/:dealerId/users', ADMIN, validate({ params: DealerParams, body: NewOemUserBody, query: none }), async (req, res) => {
+  const b = req.body as z.infer<typeof NewOemUserBody>;
+  const d = await loadOemDealer(String(req.params.id), String(req.params.dealerId));
+  const passwordHash = await testPasswordHash();
+  try {
+    const u = await prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({ data: { email: b.email, name: b.name, role: 'DEALER_USER', orgType: 'DEALER', oemId: d.oemId, dealerId: d.id, passwordHash } });
+      await audit(tx, req, 'USER_CREATED', 'user', created.id, null, { email: created.email, name: created.name, role: created.role, orgType: created.orgType, oemId: d.oemId, dealerId: d.id });
+      return created;
+    });
+    res.status(201).json(userView(u));
+  } catch (e) {
+    if (isUnique(e)) throw new HttpError(409, 'DUPLICATE_EMAIL', 'A user with this email already exists');
+    throw e;
+  }
+});
+
+oemRouter.patch('/:id/dealers/:dealerId/users/:userId', ADMIN, validate({ params: DealerUserParams, body: OemUserPatch, query: none }), async (req, res) => {
+  const b = req.body as z.infer<typeof OemUserPatch>;
+  const d = await loadOemDealer(String(req.params.id), String(req.params.dealerId));
+  const u = await prisma.$transaction(async (tx) => {
+    const current = await tx.user.findFirst({ where: { id: String(req.params.userId), dealerId: d.id, orgType: 'DEALER' } });
+    if (!current) throw new HttpError(404, 'NOT_FOUND', 'User not found for this dealer');
     const updated = await tx.user.update({ where: { id: current.id }, data: b });
     const keys = (['name', 'active'] as const).filter((k) => k in b && current[k] !== updated[k]);
     if (keys.length) {

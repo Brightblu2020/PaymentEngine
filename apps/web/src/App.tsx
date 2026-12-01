@@ -1,6 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
-import { RequireAuth } from './lib/auth';
+import { RequireAuth, useAuth } from './lib/auth';
 import { BOOKING_ROLES, BOOKING_VIEW_ROLES, NAV_ITEMS } from './lib/nav';
 import { BookingDetail } from './pages/BookingDetail';
 import { BookingForm } from './pages/BookingForm';
@@ -18,6 +18,12 @@ import { Dashboard } from './pages/Dashboard';
 import { Login } from './pages/Login';
 import { Placeholder } from './pages/Placeholder';
 
+/** Staff and OEM users start on the Dashboard; dealer users on the dealer portal. */
+function Home() {
+  const { user } = useAuth();
+  return user?.orgType === 'DEALER' ? <Navigate to="/dealer" replace /> : <Dashboard />;
+}
+
 export function App() {
   return (
     <Routes>
@@ -29,7 +35,7 @@ export function App() {
           </RequireAuth>
         }
       >
-        <Route path="/dashboard" element={<Dashboard />} />
+        <Route path="/dashboard" element={<Home />} />
         <Route path="/bookings" element={<RequireAuth roles={BOOKING_VIEW_ROLES}><Bookings /></RequireAuth>} />
         <Route path="/bookings/new" element={<RequireAuth roles={BOOKING_ROLES}><BookingForm key="create" mode="create" /></RequireAuth>} />
         <Route path="/bookings/:id" element={<RequireAuth roles={BOOKING_VIEW_ROLES}><BookingDetail /></RequireAuth>} />

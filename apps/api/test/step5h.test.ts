@@ -1,6 +1,6 @@
 /**
- * Step 5h phase A: OEM-owned dealers, user org types (OEM_USER read-only; OEM_ADMIN and DEALER_USER
- * not enabled yet) and the central OEM scope on every Prisma query.
+ * Step 5h phase A: OEM-owned dealers, user org types (OEM_USER read-only; OEM_ADMIN not enabled yet;
+ * DEALER_USER enabled in Step 5i) and the central OEM scope on every Prisma query.
  */
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -82,8 +82,8 @@ describe('OEM users', () => {
     expect((await request(app).post('/api/v1/auth/logout').set('Cookie', hyUser)).status).toBeLessThan(300);
   });
 
-  it('OEM_ADMIN and DEALER_USER cannot sign in yet', async () => {
-    for (const [role, email] of [['OEM_ADMIN', 'oemadmin@test.local'], ['DEALER_USER', 'dealer@test.local']] as const) {
+  it('OEM_ADMIN cannot sign in yet', async () => {
+    for (const [role, email] of [['OEM_ADMIN', 'oemadmin@test.local']] as const) {
       const cookie = await orgUser(role, hy, email);
       const login = await request(app).post('/api/v1/auth/login').send({ email, password: PASSWORD });
       expect(login.status).toBe(403);

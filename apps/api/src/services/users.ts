@@ -11,7 +11,7 @@ export async function testPasswordHash() {
   return bcrypt.hash(password, 10);
 }
 
-export const userView = (u: { id: string; publicId: string; email: string; name: string; role: string; orgType: string; oemId: string | null; active: boolean; lastLoginAt: Date | null; createdAt: Date }) => ({
+export const userView = (u: { id: string; publicId: string; email: string; name: string; role: string; orgType: string; oemId: string | null; dealerId?: string | null; active: boolean; lastLoginAt: Date | null; createdAt: Date }) => ({
   id: u.id,
   publicId: u.publicId,
   email: u.email,
@@ -19,6 +19,7 @@ export const userView = (u: { id: string; publicId: string; email: string; name:
   role: u.role,
   orgType: u.orgType,
   oemId: u.oemId,
+  dealerId: u.dealerId ?? null,
   active: u.active,
   lastLoginAt: u.lastLoginAt,
   createdAt: u.createdAt,

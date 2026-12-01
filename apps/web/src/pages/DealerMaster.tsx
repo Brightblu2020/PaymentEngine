@@ -48,6 +48,7 @@ export function DealerMaster({ oem, onImported }: { oem: { id: string; name: str
   const [history, setHistory] = useState<ImportHistory[]>([]);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [edit, setEdit] = useState<Dealer | 'new' | null>(null);
+  const [usersOf, setUsersOf] = useState<Dealer | null>(null);
 
   // Upload flow
   const [file, setFile] = useState<{ name: string; b64: string } | null>(null);
@@ -295,6 +296,9 @@ export function DealerMaster({ oem, onImported }: { oem: { id: string; name: str
                     <Button size="sm" variant="ghost" icon="edit" onClick={() => setEdit(d)}>
                       Edit
                     </Button>
+                    <Button size="sm" variant="ghost" icon="group" onClick={() => setUsersOf(d)}>
+                      Users
+                    </Button>
                     <Button
                       size="sm"
                       variant="soft"
@@ -372,6 +376,8 @@ export function DealerMaster({ oem, onImported }: { oem: { id: string; name: str
           </ul>
         </Dialog>
       )}
+
+      {usersOf && <DealerUsers oem={oem} dealer={usersOf} onClose={() => setUsersOf(null)} />}
 
       {edit && (
         <EditDealer
@@ -475,6 +481,75 @@ function EditDealer({ oem, dealer, onClose, onSaved }: { oem: { id: string; name
           <input type="checkbox" checked={d.active} onChange={(e) => setD({ ...d, active: e.target.checked })} /> Active (shown on New Booking)
         </label>
       )}
+    </SlideOver>
+  );
+}
+
+type DealerUser = { id: string; email: string; name: string; active: boolean; lastLoginAt: string | null };
+
+/** OEM settings → Dealers → [dealer] → Users: dealer-portal logins for this dealer (BrightBlu Admin only). */
+function DealerUsers({ oem, dealer, onClose }: { oem: { id: string; name: string }; dealer: Dealer; onClose: () => void }) {
+  const base = `/oems/${oem.id}/dealers/${dealer.id}/users`;
+  const [items, setItems] = useState<DealerUser[] | null>(null);
+  const [f, setF] = useState({ email: '', name: '' });
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => {
+    api<{ items: DealerUser[] }>(base)
+      .then((r) => setItems(r.items))
+      .catch((e: Error) => setMsg({ ok: false, text: e.message }));
+  }, [base]);
+  useEffect(load, [load]);
+  const run = async (fn: () => Promise<unknown>, ok: string) => {
+    setBusy(true);
+    try {
+      await fn();
+      setMsg({ ok: true, text: ok });
+      load();
+      return true;
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Failed' });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <SlideOver title={`${dealer.name} users`} badge={dealer.dealerCode} subtitle="Dealer-portal logins: they see only this dealer's bookings, payments and invoices." onClose={onClose} footer={<Button variant="ghost" onClick={onClose}>Close</Button>}>
+      {msg && <p role="status" className={cx('font-body-sm text-body-sm', msg.ok ? 'text-bb-status-available' : 'text-error')}>{msg.text}</p>}
+      {items?.length === 0 && <p className="font-body-sm text-body-sm text-outline">No users yet.</p>}
+      <ul className="flex flex-col gap-space-sm">
+        {(items ?? []).map((u) => (
+          <li key={u.id} className="flex items-center justify-between gap-space-sm bg-surface-container rounded-lg px-space-md py-2">
+            <div className="flex flex-col min-w-0">
+              <span className="font-label-ui text-label-ui text-on-surface truncate">{u.name}</span>
+              <span className="font-data-mono text-data-mono text-on-surface-variant truncate">{u.email}</span>
+              <span className="font-data-mono text-data-mono text-outline">Last sign-in: {u.lastLoginAt ? formatDateTime(u.lastLoginAt) : '—'}</span>
+            </div>
+            <div className="flex items-center gap-1">
+              <StatusChip tone={u.active ? 'success' : 'muted'}>{u.active ? 'Active' : 'Inactive'}</StatusChip>
+              <Button size="sm" variant="soft" disabled={busy} onClick={() => run(() => api(`${base}/${u.id}`, { method: 'PATCH', body: JSON.stringify({ active: !u.active }) }), `${u.name} is now ${u.active ? 'inactive' : 'active'}.`)}>
+                {u.active ? 'Deactivate' : 'Activate'}
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="flex flex-col gap-space-sm pt-space-md">
+        <span className="font-label-caps text-label-caps text-on-surface-variant">INVITE A USER</span>
+        <input aria-label="Email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} placeholder="accounts@dealer.example" className="bg-surface-container text-on-surface px-3 py-2 rounded-lg outline-none focus:shadow-focus-ring" />
+        <input aria-label="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Name" className="bg-surface-container text-on-surface px-3 py-2 rounded-lg outline-none focus:shadow-focus-ring" />
+        <Button
+          variant="primary"
+          icon="person_add"
+          disabled={busy || !f.email.trim() || !f.name.trim()}
+          onClick={async () => {
+            if (await run(() => api(base, { method: 'POST', body: JSON.stringify({ email: f.email.trim(), name: f.name.trim() }) }), `${f.name.trim()} invited. In test mode they sign in with the test password.`)) setF({ email: '', name: '' });
+          }}
+        >
+          Invite
+        </Button>
+      </div>
     </SlideOver>
   );
 }

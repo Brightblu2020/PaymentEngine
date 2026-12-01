@@ -19,6 +19,8 @@ export const NAV_ITEMS: NavItem[] = [
   { path: '/reports', label: 'Reports', icon: 'insights', roles: ALL },
   { path: '/audit-log', label: 'Audit Log', icon: 'verified_user', roles: ['ADMIN', 'MANAGER'] },
   { path: '/settings', label: 'Settings', icon: 'settings', roles: ['ADMIN'] },
+  // Dealer portal (Step 5i): its screens arrive in phase D.
+  { path: '/dealer', label: 'Dealer portal', icon: 'storefront', roles: ['DEALER_USER'] },
 ];
 
 export const navFor = (role: Role) => NAV_ITEMS.filter((i) => i.roles.includes(role));

@@ -24,7 +24,20 @@ const BRIGHTBLU_USERS: { email: string; name: string; role: Role }[] = [
   { email: 'accountant@brightblu.com', name: 'Test Accountant', role: 'ACCOUNTANT' },
 ];
 
-type DealerSeed = { dealerCode: string; name: string; emails: string[]; gstin: string; billingAddress: string; city: string; state: string; pincode: string };
+type DealerSeed = {
+  dealerCode: string;
+  name: string;
+  emails: string[];
+  gstin: string;
+  billingAddress: string;
+  city: string;
+  state: string;
+  pincode: string;
+  /** A dealer-portal login for this dealer (Step 5i). */
+  user?: { email: string; name: string };
+  /** Extra bookings with a sent, unpaid Survey request (for the bulk-payment demo). */
+  pendingSurveys?: number;
+};
 type OemSeed = {
   code: string;
   name: string;
@@ -52,7 +65,19 @@ const OEMS: OemSeed[] = [
     support: 'honda.support@brightblu.com',
     cars: ['Honda Elevate EV', 'Honda e:Ny1'],
     dealers: [
-      { dealerCode: 'HND-BLR-01', name: 'Dakshin Honda Bangalore', emails: ['accounts@dakshinhonda.example'], gstin: '29AABCD1234E1Z5', billingAddress: 'Whitefield Main Road', city: 'Bengaluru', state: 'Karnataka', pincode: '560066' },
+      {
+        dealerCode: 'HND-PUN-01',
+        name: 'Aarya Honda',
+        emails: ['accounts@aaryahonda.example'],
+        gstin: '27AAACA1111K1Z4',
+        billingAddress: 'Baner Road',
+        city: 'Pune',
+        state: 'Maharashtra',
+        pincode: '411045',
+        user: { email: 'dealer.aaryahonda@brightblu.com', name: 'Aarya Honda Accounts' },
+        pendingSurveys: 19,
+      },
+      { dealerCode: 'HND-BLR-01', name: 'Dakshin Honda Bangalore', emails: ['accounts@dakshinhonda.example'], gstin: '29AABCD1234E1Z5', billingAddress: 'Whitefield Main Road', city: 'Bengaluru', state: 'Karnataka', pincode: '560066', user: { email: 'dealer.dakshinhonda@brightblu.com', name: 'Dakshin Honda Accounts' } },
       { dealerCode: 'HND-DEL-01', name: 'Ring Road Honda Delhi', emails: ['finance@ringroadhonda.example'], gstin: '07AABCR5678F1Z2', billingAddress: 'Ring Road, Lajpat Nagar', city: 'New Delhi', state: 'Delhi', pincode: '110024' },
       { dealerCode: 'HND-MUM-01', name: 'Arya Motors Mumbai', emails: ['accounts@aryamotors.example'], gstin: '27AABCA9012G1Z8', billingAddress: 'Prabhadevi', city: 'Mumbai', state: 'Maharashtra', pincode: '400025' },
     ],
@@ -69,8 +94,8 @@ const OEMS: OemSeed[] = [
     support: 'hyundai.support@brightblu.com',
     cars: ['Hyundai Creta Electric', 'Hyundai Ioniq 5'],
     dealers: [
-      { dealerCode: 'HYN-PUN-01', name: 'Pune Hyundai Motors', emails: ['accounts@punehyundai.example'], gstin: '27AABCP4321H1Z3', billingAddress: 'FC Road', city: 'Pune', state: 'Maharashtra', pincode: '411004' },
-      { dealerCode: 'HYN-CHN-01', name: 'Chennai Hyundai Plaza', emails: ['finance@chennaihyundai.example'], gstin: '33AABCC2468J1Z1', billingAddress: 'Anna Salai', city: 'Chennai', state: 'Tamil Nadu', pincode: '600002' },
+      { dealerCode: 'HYN-PUN-01', name: 'Pune Hyundai Motors', emails: ['accounts@punehyundai.example'], gstin: '27AABCP4321H1Z3', billingAddress: 'FC Road', city: 'Pune', state: 'Maharashtra', pincode: '411004', user: { email: 'dealer.punehyundai@brightblu.com', name: 'Pune Hyundai Accounts' } },
+      { dealerCode: 'HYN-CHN-01', name: 'Chennai Hyundai Plaza', emails: ['finance@chennaihyundai.example'], gstin: '33AABCC2468J1Z1', billingAddress: 'Anna Salai', city: 'Chennai', state: 'Tamil Nadu', pincode: '600002', user: { email: 'dealer.chennaihyundai@brightblu.com', name: 'Chennai Hyundai Accounts' } },
       // Same company and GSTIN as a Honda dealer: a separate row under Hyundai (dealers are OEM-owned).
       { dealerCode: 'HYN-MUM-01', name: 'Arya Motors Mumbai', emails: ['hyundai@aryamotors.example'], gstin: '27AABCA9012G1Z8', billingAddress: 'Prabhadevi', city: 'Mumbai', state: 'Maharashtra', pincode: '400025' },
     ],
@@ -136,13 +161,25 @@ async function main() {
     }
     for (const s of skus) await prisma.oemChargerSku.create({ data: { oemId: oem.id, chargerSkuId: s.id } });
     const dealerIds: string[] = [];
-    for (const d of o.dealers) dealerIds.push((await prisma.dealer.create({ data: { ...d, oemId: oem.id } })).id);
+    for (const { user, pendingSurveys: _p, ...d } of o.dealers) {
+      const dealer = await prisma.dealer.create({ data: { ...d, oemId: oem.id } });
+      dealerIds.push(dealer.id);
+      if (user) await upsertUser({ ...user, role: 'DEALER_USER', orgType: 'DEALER', oemId: oem.id, dealerId: dealer.id, passwordHash });
+    }
     await upsertUser({ email: `oemuser.${o.code.toLowerCase()}@brightblu.com`, name: `${o.name} OEM User`, role: 'OEM_USER', orgType: 'OEM', oemId: oem.id, passwordHash });
 
     const now = Date.now();
     for (const [i, s] of SCENARIOS.entries()) {
       await seedBooking({ oemId: oem.id, oemBookingId: `${o.prefix}-SEED-${1001 + i}`, i, s, now, dealerId: dealerIds[i % dealerIds.length]!, skuId: skus[i % skus.length]!.id, car: o.cars[i % o.cars.length]!, o, createdById: users.OPERATIONS! });
       bookings++;
+    }
+    // Bulk-payment demo: a dealer with many sent, unpaid Survey requests.
+    for (const [di, d] of o.dealers.entries()) {
+      for (let k = 0; k < (d.pendingSurveys ?? 0); k++) {
+        const code = d.name.split(' ')[0]!.toUpperCase();
+        await seedBooking({ oemId: oem.id, oemBookingId: `${o.prefix}-${code}-${2001 + k}`, i: k % NAMES.length, s: { kind: 'survey_sent', days: (k * 2) % 40 }, now, dealerId: dealerIds[di]!, skuId: skus[k % skus.length]!.id, car: o.cars[k % o.cars.length]!, o, createdById: users.OPERATIONS! });
+        bookings++;
+      }
     }
     // A couple of dealer follow-ups per OEM.
     const first = await prisma.booking.findFirstOrThrow({ where: { oemId: oem.id, oemBookingId: `${o.prefix}-SEED-1001` } });
@@ -155,11 +192,11 @@ async function main() {
     });
   }
 
-  console.log(`Seeded ${BRIGHTBLU_USERS.length} BrightBlu users, ${OEMS.length} OEMs (each with dealers, SKUs, pricing, invoice pattern, templates and an OEM user), ${bookings} bookings. SKUs: +${imported.add.length} imported.`);
+  console.log(`Seeded ${BRIGHTBLU_USERS.length} BrightBlu users, ${OEMS.length} OEMs (each with dealers, dealer users, SKUs, pricing, invoice pattern, templates and an OEM user), ${bookings} bookings. SKUs: +${imported.add.length} imported.`);
 }
 
-async function upsertUser(u: { email: string; name: string; role: Role; orgType: 'BRIGHTBLU' | 'OEM'; oemId?: string; passwordHash: string }) {
-  const data = { name: u.name, role: u.role, orgType: u.orgType, oemId: u.oemId ?? null, passwordHash: u.passwordHash, active: true };
+async function upsertUser(u: { email: string; name: string; role: Role; orgType: 'BRIGHTBLU' | 'OEM' | 'DEALER'; oemId?: string; dealerId?: string; passwordHash: string }) {
+  const data = { name: u.name, role: u.role, orgType: u.orgType, oemId: u.oemId ?? null, dealerId: u.dealerId ?? null, passwordHash: u.passwordHash, active: true };
   return (await prisma.user.upsert({ where: { email: u.email }, update: data, create: { email: u.email, ...data } })).id;
 }
 

@@ -9,23 +9,32 @@ import { HttpError } from './errors.js';
  * Code outside a request (jobs, webhooks, poller, mobile app, seed, scripts, tests) has no store and runs
  * unrestricted, like the system it is. Raw SQL is not covered: it must use oemScope.scopeSql().
  */
-export type ScopeStore = { oemIds: string[] | null };
+export type ScopeStore = {
+  oemIds: string[] | null;
+  /** Dealer users (Step 5i): every row must belong to this dealer as well. */
+  dealerId?: string | null;
+};
 export const scopeStore = new AsyncLocalStorage<ScopeStore>();
 
-type Filter = (ids: string[]) => Record<string, unknown>;
-const viaBooking = (ids: string[]) => ({ booking: { oemId: { in: ids } } });
-/** OEM filter per model (Prisma model names). */
+type Scope = { ids: string[]; dealerId: string | null };
+type Filter = (s: Scope) => Record<string, unknown>;
+/** Booking-level condition: OEM, plus the dealer for dealer users. */
+const bookingCond = (s: Scope) => ({ oemId: { in: s.ids }, ...(s.dealerId ? { dealerId: s.dealerId } : {}) });
+const viaBooking = (s: Scope) => ({ booking: bookingCond(s) });
+/** Matches no row (dealer users never see these tables). */
+const NONE = { id: { in: [] as string[] } };
+/** OEM (and dealer) filter per model (Prisma model names). */
 const SCOPED: Record<string, Filter> = {
-  Booking: (ids) => ({ oemId: { in: ids } }),
-  Dealer: (ids) => ({ oemId: { in: ids } }),
-  Invoice: (ids) => ({ oemId: { in: ids } }),
+  Booking: bookingCond,
+  Dealer: (s) => ({ oemId: { in: s.ids }, ...(s.dealerId ? { id: s.dealerId } : {}) }),
+  Invoice: (s) => ({ oemId: { in: s.ids }, ...(s.dealerId ? { dealerId: s.dealerId } : {}) }),
   BookingStage: viaBooking,
-  PaymentRequest: (ids) => ({ bookingStage: viaBooking(ids) }),
-  Payment: (ids) => ({ bookingStage: viaBooking(ids) }),
-  Refund: (ids) => ({ payment: { bookingStage: viaBooking(ids) } }),
-  FollowUp: (ids) => ({ dealer: { oemId: { in: ids } } }),
+  PaymentRequest: (s) => ({ bookingStage: viaBooking(s) }),
+  Payment: (s) => ({ bookingStage: viaBooking(s) }),
+  Refund: (s) => ({ payment: { bookingStage: viaBooking(s) } }),
+  FollowUp: (s) => (s.dealerId ? NONE : { dealer: { oemId: { in: s.ids } } }),
   Commissioning: viaBooking,
-  DealerImport: (ids) => ({ oemId: { in: ids } }),
+  DealerImport: (s) => (s.dealerId ? NONE : { oemId: { in: s.ids } }),
 };
 /** Models created with an oem_id: a create outside the scope is refused. */
 const CREATE_CHECK = new Set(['Booking', 'Dealer', 'Invoice', 'DealerImport']);
@@ -47,15 +56,19 @@ export const prisma = base.$extends({
   query: {
     $allModels: {
       async $allOperations({ model, operation, args, query }) {
-        const ids = scopeStore.getStore()?.oemIds;
+        const store = scopeStore.getStore();
+        const dealerId = store?.dealerId ?? null;
+        // A dealer user is always limited to its own OEM; the dealer filter needs the OEM list too.
+        const ids = store?.oemIds ?? (dealerId ? [] : null);
         const filter = ids ? SCOPED[model] : undefined;
         if (!ids || !filter) return query(args);
         const a = (args ?? {}) as { where?: Record<string, unknown>; data?: unknown };
-        if (WHERE_OPS.has(operation)) a.where = andWhere(a.where, filter(ids));
+        if (WHERE_OPS.has(operation)) a.where = andWhere(a.where, filter({ ids, dealerId }));
         if ((operation === 'create' || operation === 'createMany' || operation === 'upsert') && CREATE_CHECK.has(model)) {
           const rows = operation === 'upsert' ? [(a as { create?: unknown }).create] : Array.isArray(a.data) ? a.data : [a.data];
           for (const r of rows as ({ oemId?: string } | undefined)[]) {
             if (r?.oemId && !ids.includes(r.oemId)) throw new HttpError(403, 'OEM_FORBIDDEN', 'You do not have access to this OEM');
+            if (dealerId) throw new HttpError(403, 'FORBIDDEN', 'Dealer users cannot create these records');
           }
         }
         return query(a as typeof args);
