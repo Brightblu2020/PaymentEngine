@@ -10,7 +10,7 @@ import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/db.js';
 import { gstBreakdown } from '../src/services/gst.js';
 import { canRequestPayment } from '../src/services/interlock.js';
-import { resetDb, bid, createDealer } from './helpers.js';
+import { resetDb, bid, createDealer, seedPricing } from './helpers.js';
 
 const app = createApp();
 const cookies: Record<string, string> = {};
@@ -41,14 +41,7 @@ beforeAll(async () => {
   }
   dealerId = (await createDealer({ name: 'Test Honda', emails: [] }, 'T-01')).id;
   inactiveDealerId = (await createDealer({ name: 'Closed Honda', emails: [], active: false }, 'T-02')).id;
-  await prisma.setting.createMany({
-    data: [
-      { key: 'survey_amount_paise', value: 177000 },
-      { key: 'kit_amount_paise', value: 5723000 },
-      { key: 'gst_rate', value: 18 },
-      { key: 'gst_mode', value: 'INCLUSIVE' },
-    ],
-  });
+  await seedPricing(); // global GST rate + Honda's own prices (177000 / 5723000, INCLUSIVE)
 });
 
 afterAll(async () => {
@@ -56,7 +49,7 @@ afterAll(async () => {
 });
 
 describe('POST /api/v1/bookings', () => {
-  it('creates both stages: SURVEY = PAUSE and KIT = LOCKED, with amounts from settings, and audits it', async () => {
+  it('creates both stages: SURVEY = PAUSE and KIT = LOCKED, with the OEM amounts, and audits it', async () => {
     const res = await request(app).post('/api/v1/bookings').set('Cookie', cookies.OPERATIONS!).send(validBooking('hnd-t-1001'));
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({ oemBookingId: 'HND-T-1001', publicId: expect.stringMatching(/^BK-\d{2}-\d{6}$/) });

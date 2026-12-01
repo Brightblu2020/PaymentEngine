@@ -25,6 +25,7 @@ export type DuesRow = {
   dealerId: string;
   dealerName: string;
   dealerCode: string;
+  oemName: string;
   city: string | null;
   active: boolean;
   openRequests: number;
@@ -61,12 +62,12 @@ export async function dealerDues(f: DuesFilters, opts: { limit?: number; offset?
   const offset = opts.offset ?? (f.page - 1) * limit;
   const stageCond = f.stage ? Prisma.sql`AND bs.stage = ${f.stage}::"StageType"` : Prisma.empty;
   const where: Prisma.Sql[] = [Prisma.sql`(d.active OR coalesce(a.total, 0) > 0)`];
-  if (f.q) where.push(Prisma.sql`(d.name ILIKE ${`%${f.q}%`} OR EXISTS (SELECT 1 FROM oem_dealers od WHERE od.dealer_id = d.id AND od.oem_dealer_code ILIKE ${`%${f.q}%`}) OR d.city ILIKE ${`%${f.q}%`})`);
+  if (f.q) where.push(Prisma.sql`(d.name ILIKE ${`%${f.q}%`} OR d.dealer_code ILIKE ${`%${f.q}%`} OR d.city ILIKE ${`%${f.q}%`})`);
   if (f.hasPending === 'true') where.push(Prisma.sql`coalesce(a.total, 0) > 0`);
   if (f.hasPending === 'false') where.push(Prisma.sql`coalesce(a.total, 0) = 0`);
   if (f.ageing) where.push(Prisma.sql`coalesce(${Prisma.raw(`a.${AGE_COLUMN[f.ageing]}`)}, 0) > 0`);
   if (f.dealerId) where.push(Prisma.sql`d.id = ${f.dealerId}::uuid`);
-  if (oemIds) where.push(Prisma.sql`EXISTS (SELECT 1 FROM oem_dealers od WHERE od.dealer_id = d.id AND od.oem_id = ANY(${oemIds}::uuid[]))`);
+  if (oemIds) where.push(Prisma.sql`d.oem_id = ANY(${oemIds}::uuid[])`);
 
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>(Prisma.sql`
     WITH t AS (
@@ -119,7 +120,7 @@ export async function dealerDues(f: DuesFilters, opts: { limit?: number; offset?
       WHERE p.status <> 'FAILED' AND p.captured_at >= t.m0 AND p.captured_at <= t.t1 AND ${bScope}
       GROUP BY b.dealer_id
     )
-    SELECT d.id, d.name, (SELECT string_agg(od.oem_dealer_code, ', ' ORDER BY od.created_at) FROM oem_dealers od WHERE od.dealer_id = d.id AND ${scopeSql(oemIds, 'od.oem_id')}) AS dealer_code, d.city, d.active,
+    SELECT d.id, d.name, d.dealer_code, (SELECT o.name FROM oems o WHERE o.id = d.oem_id) AS oem_name, d.city, d.active,
       coalesce(a.open_n, 0) AS open_n, coalesce(a.survey, 0) AS survey, coalesce(a.kit, 0) AS kit, coalesce(a.total, 0) AS total,
       a.oldest, coalesce(a.b0_7, 0) AS b0_7, coalesce(a.b8_15, 0) AS b8_15, coalesce(a.b16_30, 0) AS b16_30, coalesce(a.b30p, 0) AS b30p,
       coalesce(ku.n, 0) AS ku_n, coalesce(fu.n, 0) AS fu_n, fu.last_at AS fu_last_at, fu.last_type AS fu_last_type,
@@ -143,6 +144,7 @@ export async function dealerDues(f: DuesFilters, opts: { limit?: number; offset?
     dealerId: String(r.id),
     dealerName: String(r.name),
     dealerCode: String(r.dealer_code ?? ''),
+    oemName: String(r.oem_name ?? ''),
     city: (r.city as string | null) ?? null,
     active: Boolean(r.active),
     openRequests: n(r.open_n as Num),
@@ -185,7 +187,7 @@ export async function dealerDues(f: DuesFilters, opts: { limit?: number; offset?
 
 /** Drill-down for one dealer. */
 export async function dealerDuesDetail(dealerId: string, oemIds: string[] | null = null) {
-  const dealer = await prisma.dealer.findUnique({ where: { id: dealerId }, include: { oemLinks: { include: { oem: { select: { name: true } } }, orderBy: { createdAt: 'asc' } } } });
+  const dealer = await prisma.dealer.findUnique({ where: { id: dealerId }, include: { oem: { select: { name: true } } } });
   if (!dealer) throw new HttpError(404, 'NOT_FOUND', 'Dealer not found');
   const [summary, pending, followUps, payments] = await Promise.all([
     dealerDues({ dealerId, page: 1 }, { limit: 1, oemIds }),
@@ -204,7 +206,7 @@ export async function dealerDuesDetail(dealerId: string, oemIds: string[] | null
   ]);
   const DAY = 86_400_000;
   return {
-    dealer: { id: dealer.id, name: dealer.name, dealerCode: dealer.oemLinks.map((l) => l.oemDealerCode).join(', '), oems: dealer.oemLinks.map((l) => ({ oemName: l.oem.name, dealerCode: l.oemDealerCode, active: l.active })), gstin: dealer.gstin, emails: dealer.emails, phone: dealer.phone, city: dealer.city, state: dealer.state, active: dealer.active },
+    dealer: { id: dealer.id, name: dealer.name, dealerCode: dealer.dealerCode, oemName: dealer.oem.name, gstin: dealer.gstin, emails: dealer.emails, phone: dealer.phone, city: dealer.city, state: dealer.state, active: dealer.active },
     summary: summary.items[0] ?? null,
     pending: pending.map((r) => ({
       requestId: r.id,

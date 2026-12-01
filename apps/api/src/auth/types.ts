@@ -1,14 +1,20 @@
-import type { Role } from '@prisma/client';
+import type { OrgType, Role } from '@prisma/client';
 
 export type AuthUser = {
   id: string;
   email: string;
   name: string;
   role: Role;
+  orgType: OrgType;
+  /** The OEM an OEM (or dealer) user belongs to; null for BrightBlu users. */
+  oemId: string | null;
 };
 
+/** Roles that exist in the schema but cannot log in yet (OEM_ADMIN on hold, dealer view not built). */
+export const DISABLED_ROLES: Role[] = ['OEM_ADMIN', 'DEALER_USER'];
+
 export class AuthError extends Error {
-  constructor(public code: 'INVALID_CREDENTIALS' | 'USER_INACTIVE' | 'UNAUTHENTICATED') {
+  constructor(public code: 'INVALID_CREDENTIALS' | 'USER_INACTIVE' | 'UNAUTHENTICATED' | 'ROLE_NOT_ENABLED') {
     super(code);
   }
 }

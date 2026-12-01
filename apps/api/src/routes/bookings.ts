@@ -122,10 +122,10 @@ const istDayStart = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - IST_O
 
 const BOOKING_FIELDS = ['customerName', 'phone', 'email', 'address', 'city', 'state', 'pincode', 'carModel', 'dealerId', 'remarks'] as const;
 
-/** The dealer must be active and actively linked to the booking's OEM. */
+/** The dealer must be active and belong to the booking's OEM (dealers are OEM-owned). */
 async function assertActiveDealer(db: Prisma.TransactionClient | typeof prisma, dealerId: string, oemId: string) {
-  const link = await db.oemDealer.findUnique({ where: { oemId_dealerId: { oemId, dealerId } }, select: { active: true, dealer: { select: { active: true } } } });
-  if (!link || !link.active || !link.dealer.active) {
+  const dealer = await db.dealer.findFirst({ where: { id: dealerId, oemId }, select: { active: true } });
+  if (!dealer || !dealer.active) {
     throw new HttpError(422, 'INVALID_DEALER', 'Selected dealer does not exist, is inactive, or does not work with this OEM');
   }
 }
@@ -157,9 +157,10 @@ function stageView(s: { id: string; stage: string; status: StageStatus; amountPa
 export const bookingRouter = Router();
 
 /** Pricing preview for the New Booking form. */
-const PricingQuery = z.object({ oemId: z.string().uuid().optional() }).strict();
+const PricingQuery = z.object({ oemId: z.string().uuid() }).strict();
 bookingRouter.get('/pricing', validate({ query: PricingQuery }), async (req, res) => {
   const { oemId } = PricingQuery.parse(req.query);
+  assertOemAllowed(await getOemScope(req), oemId);
   const p = await getPricing(undefined, oemId);
   res.json({
     survey: gstBreakdown(p.surveyAmountPaise, p.gstRate, p.gstMode),
@@ -212,9 +213,8 @@ bookingRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
       skip: (f.page - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
       include: {
-        dealer: { select: { id: true, name: true } },
+        dealer: { select: { id: true, name: true, dealerCode: true } },
         oem: { select: { id: true, name: true, code: true } },
-        oemDealer: { select: { oemDealerCode: true } },
         chargerSku: { select: { id: true, skuCode: true, modelName: true } },
         stages: { select: { stage: true, status: true, amountPaise: true, paidAt: true } },
       },
@@ -249,7 +249,7 @@ bookingRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
         carModel: b.carModel,
         chargerSku: { id: b.chargerSku.id, modelCode: b.chargerSku.skuCode, modelName: b.chargerSku.modelName },
         city: b.city,
-        dealer: { ...b.dealer, dealerCode: b.oemDealer.oemDealerCode },
+        dealer: b.dealer,
         oem: b.oem,
         surveyStatus: survey?.status ?? null,
         surveyAmountPaise: toPaise(survey?.amountPaise),
@@ -336,7 +336,6 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
       oem: { select: { id: true, publicId: true, name: true, code: true, status: true } },
       dealer: true,
       chargerSku: true,
-      oemDealer: { select: { oemDealerCode: true } },
       createdBy: { select: { name: true, role: true } },
       stages: {
         include: {
@@ -495,7 +494,7 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
       createdBy: b.createdBy?.name ?? null,
     },
     oem: b.oem,
-    dealer: { id: b.dealer.id, name: b.dealer.name, dealerCode: b.oemDealer.oemDealerCode, state: b.dealer.state, gstin: b.dealer.gstin, active: b.dealer.active },
+    dealer: { id: b.dealer.id, name: b.dealer.name, dealerCode: b.dealer.dealerCode, state: b.dealer.state, gstin: b.dealer.gstin, active: b.dealer.active },
     stages,
     timeline: events,
   });

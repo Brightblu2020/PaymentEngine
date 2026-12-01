@@ -81,22 +81,23 @@ describe('reconciliation', () => {
   it('Accountant gets 403 on reconciliation and on settings writes', async () => {
     expect((await request(app).post('/api/v1/reconciliation/run').set('Cookie', accountant.cookie).send({})).status).toBe(403);
     expect((await request(app).get('/api/v1/reconciliation/runs').set('Cookie', accountant.cookie)).status).toBe(403);
-    expect((await request(app).put('/api/v1/settings/pricing').set('Cookie', accountant.cookie).send({ surveyAmountPaise: 100000, kitAmountPaise: 100000, gstRate: 18, gstMode: 'INCLUSIVE' })).status).toBe(403);
-    expect((await request(app).put('/api/v1/settings/pricing').set('Cookie', manager.cookie).send({ surveyAmountPaise: 100000, kitAmountPaise: 100000, gstRate: 18, gstMode: 'INCLUSIVE' })).status).toBe(403);
+    const price = { surveyAmountPaise: 100000, kitAmountPaise: 100000, gstMode: 'INCLUSIVE' };
+    expect((await request(app).put(`/api/v1/oems/${HONDA_OEM_ID}/pricing`).set('Cookie', accountant.cookie).send(price)).status).toBe(403);
+    expect((await request(app).put(`/api/v1/oems/${HONDA_OEM_ID}/pricing`).set('Cookie', manager.cookie).send(price)).status).toBe(403);
   });
 });
 
 describe('settings', () => {
   it('a change writes history and an audit entry, and bumps the version', async () => {
-    const res = await request(app).put('/api/v1/settings/pricing').set('Cookie', admin.cookie).send({ surveyAmountPaise: 118000, kitAmountPaise: 5723000, gstRate: 18, gstMode: 'INCLUSIVE' });
+    // Prices are per OEM (Step 5h): OEM settings -> Pricing.
+    const res = await request(app).put(`/api/v1/oems/${HONDA_OEM_ID}/pricing`).set('Cookie', admin.cookie).send({ surveyAmountPaise: 118000, kitAmountPaise: 5723000, gstMode: 'INCLUSIVE' });
     expect(res.status).toBe(200);
-    expect(res.body.changed).toEqual(['survey_amount_paise']);
-    const h = await prisma.settingsHistory.findFirstOrThrow({ where: { key: 'survey_amount_paise' } });
-    expect(h).toMatchObject({ oldValue: 177000, newValue: 118000, changedById: admin.id });
-    expect((await prisma.setting.findUniqueOrThrow({ where: { key: 'survey_amount_paise' } })).version).toBe(2);
-    const a = await prisma.auditLog.findFirstOrThrow({ where: { action: 'SETTINGS_UPDATED', entityId: 'pricing' } });
-    expect(a.before).toEqual({ survey_amount_paise: 177000 });
-    expect(a.after).toEqual({ survey_amount_paise: 118000 });
+    const h = await prisma.settingsHistory.findFirstOrThrow({ where: { key: `oem:${HONDA_OEM_ID}:pricing` } });
+    expect(h).toMatchObject({ oldValue: { surveyAmountPaise: 177000 }, newValue: { surveyAmountPaise: 118000 }, changedById: admin.id });
+    expect((await prisma.oemPricing.findUniqueOrThrow({ where: { oemId: HONDA_OEM_ID } })).version).toBe(2);
+    const a = await prisma.auditLog.findFirstOrThrow({ where: { action: 'OEM_PRICING_UPDATED', entityId: HONDA_OEM_ID } });
+    expect(a.before).toMatchObject({ surveyAmountPaise: 177000 });
+    expect(a.after).toMatchObject({ surveyAmountPaise: 118000 });
   });
 
   it('validates the invoice number format (length, {SEQ}, {FY})', () => {

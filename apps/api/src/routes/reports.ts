@@ -20,7 +20,7 @@ reportRouter.get('/:type', validate({ params: TypeParams, query: ReportFilters }
 /** Dealer list for the report filter (Accountant cannot call /dealers). */
 reportRouter.get('/meta/dealers', validate({ query: z.object({}).strict() }), async (req, res) => {
   const { ids } = await getOemScope(req);
-  res.json({ items: await prisma.dealer.findMany({ where: ids ? { oemLinks: { some: { oemId: { in: ids } } } } : {}, orderBy: { name: 'asc' }, select: { id: true, name: true } }) });
+  res.json({ items: await prisma.dealer.findMany({ where: ids ? { oemId: { in: ids } } : {}, orderBy: { name: 'asc' }, select: { id: true, name: true } }) });
 });
 
 reportRouter.get('/:type/export.:format', validate({ params: ExportParams, query: ReportFilters }), async (req, res) => {

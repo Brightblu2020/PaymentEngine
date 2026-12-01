@@ -17,13 +17,14 @@ registerAllJobHandlers();
 const U: Record<string, { id: string; cookie: string }> = {};
 let hondaDealerId = '';
 let hy = ''; // Hyundai OEM id
+let hyDealerId = '';
 
 const as = (role: string) => U[role]!.cookie;
 const webhook = (body: object) => {
   const raw = JSON.stringify(body);
   return request(app).post('/api/v1/webhooks/razorpay').set('Content-Type', 'application/json').set('X-Razorpay-Signature', signWebhook(raw, 'test_webhook_secret')).set('X-Razorpay-Event-Id', `evt_${Math.random().toString(36).slice(2)}`).send(raw);
 };
-const book = (bookingId: string, oemId: string, dealerId = hondaDealerId) =>
+const book = (bookingId: string, oemId: string, dealerId = oemId === hy ? hyDealerId : hondaDealerId) =>
   request(app).post('/api/v1/bookings').set('Cookie', as('OPERATIONS')).send({ bookingId, oemId, dealerId, chargerSku: 'JOLT-LITE' });
 
 beforeAll(async () => {
@@ -42,7 +43,7 @@ describe('OEM setup and unlock', () => {
     hy = r.body.id;
     expect((await request(app).post('/api/v1/oems').set('Cookie', as('ADMIN')).send({ name: 'Other', code: 'OTHER', invoiceClientCode: 'HD' })).status).toBe(409); // HD is Honda's
     // A DRAFT OEM takes no bookings.
-    const b = await book('HY-0', hy);
+    const b = await book('HY-0', hy, hondaDealerId);
     expect(b.status).toBe(422);
   });
 
@@ -52,20 +53,25 @@ describe('OEM setup and unlock', () => {
     expect(blocked.body.error.code).toBe('CHECKLIST_INCOMPLETE');
     expect(blocked.body.error.details.checklist.filter((i: { ok: boolean }) => !i.ok).map((i: { key: string }) => i.key)).toEqual(['pricing', 'dealer', 'sku']);
 
-    await request(app).put(`/api/v1/oems/${hy}/pricing`).set('Cookie', as('ADMIN')).send({ surveyAmountPaise: 200000, kitAmountPaise: 6000000, gstMode: null }).expect(200);
-    // Adding an existing dealer to a second OEM reuses the same dealer row.
+    await request(app).put(`/api/v1/oems/${hy}/pricing`).set('Cookie', as('ADMIN')).send({ surveyAmountPaise: 200000, kitAmountPaise: 6000000, gstMode: 'INCLUSIVE' }).expect(200);
+    // Dealers are OEM-owned: the same company (same GSTIN) gets its own Hyundai dealer row.
+    const dealer = { name: 'Shared Motors Pune', gstin: '27AABCS1234F1Z5', emails: ['acc@shared.example'], billingAddress: '1 Road', state: 'Maharashtra', pincode: '411001' };
     const dealersBefore = await prisma.dealer.count();
-    const add = await request(app).post(`/api/v1/oems/${hy}/dealers`).set('Cookie', as('ADMIN')).send({ items: [{ dealerId: hondaDealerId, oemDealerCode: 'hy-pun-1' }] });
+    const add = await request(app).post('/api/v1/dealer-master').set('Cookie', as('ADMIN')).send({ ...dealer, oemId: hy, dealerCode: 'hy-pun-1' });
     expect(add.status).toBe(201);
-    expect(await prisma.dealer.count()).toBe(dealersBefore);
-    expect((await request(app).post(`/api/v1/oems/${hy}/dealers`).set('Cookie', as('ADMIN')).send({ items: [{ dealerId: hondaDealerId, oemDealerCode: 'HY-PUN-2' }] })).status).toBe(409);
+    hyDealerId = add.body.id;
+    expect(hyDealerId).not.toBe(hondaDealerId);
+    expect(await prisma.dealer.count()).toBe(dealersBefore + 1);
+    const dup = await request(app).post('/api/v1/dealer-master').set('Cookie', as('ADMIN')).send({ ...dealer, oemId: hy, dealerCode: 'HY-PUN-1' });
+    expect(dup.status).toBe(409);
+    expect(dup.body.error.code).toBe('DUPLICATE_DEALER_CODE');
     await request(app).post(`/api/v1/oems/${hy}/charger-skus`).set('Cookie', as('ADMIN')).send({ chargerSkuIds: [EXAMPLE_SKU_ID] }).expect(201);
 
     const ok = await request(app).post(`/api/v1/oems/${hy}/unlock`).set('Cookie', as('ADMIN'));
     expect(ok.status).toBe(200);
     expect(ok.body.status).toBe('ACTIVE');
-    const actions = (await prisma.auditLog.findMany({ where: { entityType: { in: ['oem', 'oem_dealer', 'oem_charger_sku'] } }, select: { action: true } })).map((a) => a.action);
-    expect(actions).toEqual(expect.arrayContaining(['OEM_CREATED', 'OEM_PRICING_UPDATED', 'OEM_DEALER_LINKED', 'OEM_SKU_LINKED', 'OEM_UNLOCKED']));
+    const actions = (await prisma.auditLog.findMany({ where: { entityType: { in: ['oem', 'dealer', 'oem_charger_sku'] } }, select: { action: true } })).map((a) => a.action);
+    expect(actions).toEqual(expect.arrayContaining(['OEM_CREATED', 'OEM_PRICING_UPDATED', 'DEALER_CREATED', 'OEM_SKU_LINKED', 'OEM_UNLOCKED']));
   });
 
   it('the dealer dropdown is filtered by OEM and shows that OEM\'s code', async () => {
@@ -116,9 +122,11 @@ describe('bookings, prices and invoices per OEM', () => {
     expect(del.status).toBe(409);
     expect(del.body.error.code).toBe('OEM_IN_USE');
     const empty = await request(app).post('/api/v1/oems').set('Cookie', as('ADMIN')).send({ name: 'Temp', code: 'TEMP', invoiceClientCode: 'TMP' });
-    await request(app).post(`/api/v1/oems/${empty.body.id}/dealers`).set('Cookie', as('ADMIN')).send({ items: [{ dealerId: hondaDealerId, oemDealerCode: 'T-1' }] }).expect(201);
+    const t = await request(app).post('/api/v1/dealer-master').set('Cookie', as('ADMIN')).send({ oemId: empty.body.id, dealerCode: 'T-1', name: 'Temp Dealer', gstin: '27AABCS1234F1Z5', emails: ['t@temp.example'], billingAddress: '1 Road', state: 'Maharashtra' });
+    expect(t.status).toBe(201);
     await request(app).delete(`/api/v1/oems/${empty.body.id}`).set('Cookie', as('ADMIN')).expect(200);
-    expect(await prisma.dealer.count({ where: { id: hondaDealerId } })).toBe(1); // the dealer stays
+    expect(await prisma.dealer.count({ where: { id: t.body.id } })).toBe(0); // its own dealers go with it
+    expect(await prisma.dealer.count({ where: { id: hondaDealerId } })).toBe(1); // other OEMs' dealers stay
   });
 });
 
@@ -128,17 +136,19 @@ describe('dealer upload per OEM', () => {
   const upload = (oemId: string, path: 'preview' | 'commit') =>
     request(app).post(`/api/v1/dealer-master/import/${path}`).set('Cookie', as('ADMIN')).send({ oemId, fileName: 'kia.csv', contentBase64: Buffer.from(csv).toString('base64'), deactivateMissing: false });
 
-  it('links an existing dealership (GSTIN + pincode) and adds new ones, only for that OEM', async () => {
+  it('adds every row as that OEM\'s own dealer, even when another OEM has the same GSTIN', async () => {
     const kia = (await request(app).post('/api/v1/oems').set('Cookie', as('ADMIN')).send({ name: 'Kia', code: 'KIA', invoiceClientCode: 'KI' })).body.id as string;
     const p = await upload(kia, 'preview');
-    expect(p.body.summary).toMatchObject({ link: 1, add: 1, rejected: 0 });
+    expect(p.body.summary).toMatchObject({ add: 2, rejected: 0 });
     const before = await prisma.dealer.count();
     const c = await upload(kia, 'commit');
-    expect(c.body).toMatchObject({ linked: 1, added: 1 });
-    expect(await prisma.dealer.count()).toBe(before + 1);
-    const shared = await prisma.dealer.findUniqueOrThrow({ where: { id: hondaDealerId }, include: { oemLinks: true } });
-    expect(shared.oemLinks.map((l) => l.oemDealerCode).sort()).toEqual(['HND-PUN-1', 'HY-PUN-1', 'KIA-PUN-1']);
+    expect(c.body).toMatchObject({ added: 2 });
+    expect(await prisma.dealer.count()).toBe(before + 2);
+    const sameGstin = await prisma.dealer.findMany({ where: { gstin: '27AABCS1234F1Z5' }, select: { dealerCode: true } });
+    expect(sameGstin.map((d) => d.dealerCode).sort()).toEqual(['HND-PUN-1', 'HY-PUN-1', 'KIA-PUN-1']);
+    const again = await upload(kia, 'preview');
+    expect(again.body.summary).toMatchObject({ add: 0, unchanged: 2 });
     const imp = await prisma.dealerImport.findFirstOrThrow({ where: { oemId: kia } });
-    expect(imp).toMatchObject({ added: 1, linked: 1 });
+    expect(imp).toMatchObject({ added: 2 });
   });
 });

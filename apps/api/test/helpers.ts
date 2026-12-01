@@ -10,6 +10,7 @@ export async function resetDb() {
   await prisma.$executeRawUnsafe(`TRUNCATE TABLE ${tables.map((t) => `"${t.tablename}"`).join(', ')} RESTART IDENTITY CASCADE`);
   // Reference data that the migrations insert: Honda is the default OEM for dealers and bookings.
   await prisma.oem.create({ data: { id: HONDA_OEM_ID, name: 'Honda', code: 'HONDA', invoiceClientCode: 'HD', status: 'ACTIVE' } });
+  await prisma.oemInvoiceSettings.create({ data: { oemId: HONDA_OEM_ID, pattern: 'BB/{CLIENT}/{FY}/{SEQ:4}' } });
   // The example charger SKU that migration 20261130120000 seeds.
   await prisma.chargerSku.create({ data: { id: EXAMPLE_SKU_ID, skuCode: 'JOLT-LITE', modelName: 'BrightBlu Jolt Lite', chargerType: 'JOLTHOME', warrantyPeriodDays: 365, connectors: [{ standard: 'Type 2', type: 'Socket' }] } });
   await prisma.oemChargerSku.create({ data: { oemId: HONDA_OEM_ID, chargerSkuId: EXAMPLE_SKU_ID } });
@@ -24,25 +25,22 @@ export async function userWithCookie(role: Role, email = `${role.toLowerCase()}@
   return { id: u.id, cookie: `bb_session=${jwt.sign({ role }, process.env.JWT_SECRET!, { subject: u.id, expiresIn: 600 })}` };
 }
 
+/** Global GST rate + company state, and Honda's pricing (prices are per OEM since Step 5h). */
 export async function seedPricing() {
   await prisma.setting.createMany({
     data: [
-      { key: 'survey_amount_paise', value: 177000 },
-      { key: 'kit_amount_paise', value: 5723000 },
       { key: 'gst_rate', value: 18 },
-      { key: 'gst_mode', value: 'INCLUSIVE' },
       // Same as the migration default (Option A): company state 27 = Maharashtra.
       { key: 'company', value: { stateCode: '27', stateName: 'Maharashtra', gstin: '' } },
     ],
   });
+  await prisma.oemPricing.create({ data: { oemId: HONDA_OEM_ID, surveyAmountPaise: 177000n, kitAmountPaise: 5723000n, gstMode: 'INCLUSIVE' } });
 }
 
 /** Booking uuid for an OEM booking ID (tests create bookings by their OEM ID). */
 export const bid = async (oemBookingId: string) => (await prisma.booking.findFirstOrThrow({ where: { oemBookingId: oemBookingId.toUpperCase() }, select: { id: true } })).id;
 
-/** Creates a dealer linked to Honda with the given dealer code (codes live per OEM in oem_dealers). */
-export async function createDealer(data: Omit<Prisma.DealerUncheckedCreateInput, 'id'>, code: string, oemId = HONDA_OEM_ID) {
-  const dealer = await prisma.dealer.create({ data });
-  await prisma.oemDealer.create({ data: { oemId, dealerId: dealer.id, oemDealerCode: code } });
-  return dealer;
+/** Creates a dealer owned by an OEM (Honda by default) with the given dealer code. */
+export async function createDealer(data: Omit<Prisma.DealerUncheckedCreateInput, 'id' | 'oemId' | 'dealerCode'>, code: string, oemId = HONDA_OEM_ID) {
+  return prisma.dealer.create({ data: { ...data, oemId, dealerCode: code } });
 }

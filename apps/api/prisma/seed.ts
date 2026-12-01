@@ -1,265 +1,244 @@
 /**
- * Local dev seed. Safe to re-run: users and dealers are upserted, and the seeded
- * bookings (IDs starting with HND-SEED-) are recreated. Other data is not touched.
+ * Dev seed for a FRESH database (run through `npm run db:reset -w apps/api`).
+ * Two OEMs, each with its own dealers, selected charger SKUs, pricing, invoice pattern, email templates
+ * and users, plus 15 bookings per OEM in mixed states. Charger SKUs come from prisma/seed-data
+ * (Firestore charger_master_data format). Paid stages get real payment rows and a CREATE_INVOICE job,
+ * so the running dev worker builds their invoices and PDFs (no receipt emails are queued).
  */
-import { PrismaClient, type PaymentChannel, type Prisma, type Role } from '@prisma/client';
+import { readFile } from 'node:fs/promises';
+import { PrismaClient, type GstMode, type Role } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { importChargerSkus, parseExport } from '../src/services/chargerSkuImport.js';
+import { DEFAULT_TEMPLATES } from '../src/services/email.js';
 
 const prisma = new PrismaClient();
-
 const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
-const SURVEY_PAISE = 177_000n; // ₹1,770 incl. 18% GST
-const KIT_PAISE = 5_723_000n; // ₹57,230 incl. 18% GST
+export const HONDA_ID = '00000000-0000-4000-8000-000000000001';
+const DEFAULT_PATTERN = 'BB/{CLIENT}/{FY}/{SEQ:4}';
 
-const USERS: { email: string; name: string; role: Role }[] = [
+const BRIGHTBLU_USERS: { email: string; name: string; role: Role }[] = [
   { email: 'admin@brightblu.com', name: 'Test Admin', role: 'ADMIN' },
   { email: 'manager@brightblu.com', name: 'Test Manager', role: 'MANAGER' },
   { email: 'operations@brightblu.com', name: 'Test Operations', role: 'OPERATIONS' },
   { email: 'accountant@brightblu.com', name: 'Test Accountant', role: 'ACCOUNTANT' },
 ];
 
-const DEALERS = [
+type DealerSeed = { dealerCode: string; name: string; emails: string[]; gstin: string; billingAddress: string; city: string; state: string; pincode: string };
+type OemSeed = {
+  code: string;
+  name: string;
+  client: string;
+  prefix: string;
+  survey: bigint;
+  kit: bigint;
+  gstMode: GstMode;
+  sender: string;
+  support: string;
+  cars: string[];
+  dealers: DealerSeed[];
+};
+
+const OEMS: OemSeed[] = [
   {
-    dealerCode: 'HND-BLR-01',
-    name: 'Dakshin Honda Bangalore',
-    emails: ['accounts@dakshinhonda.example', 'ev@dakshinhonda.example'],
-    gstin: '29AABCD1234E1Z5',
-    billingAddress: 'Whitefield Main Road, Bengaluru 560066',
-    state: 'Karnataka',
+    code: 'HONDA',
+    name: 'Honda',
+    client: 'HD',
+    prefix: 'HND',
+    survey: 177_000n, // ₹1,770 incl. 18% GST
+    kit: 5_723_000n, // ₹57,230 incl. 18% GST
+    gstMode: 'INCLUSIVE',
+    sender: 'Honda Home Charging – BrightBlu',
+    support: 'honda.support@brightblu.com',
+    cars: ['Honda Elevate EV', 'Honda e:Ny1'],
+    dealers: [
+      { dealerCode: 'HND-BLR-01', name: 'Dakshin Honda Bangalore', emails: ['accounts@dakshinhonda.example'], gstin: '29AABCD1234E1Z5', billingAddress: 'Whitefield Main Road', city: 'Bengaluru', state: 'Karnataka', pincode: '560066' },
+      { dealerCode: 'HND-DEL-01', name: 'Ring Road Honda Delhi', emails: ['finance@ringroadhonda.example'], gstin: '07AABCR5678F1Z2', billingAddress: 'Ring Road, Lajpat Nagar', city: 'New Delhi', state: 'Delhi', pincode: '110024' },
+      { dealerCode: 'HND-MUM-01', name: 'Arya Motors Mumbai', emails: ['accounts@aryamotors.example'], gstin: '27AABCA9012G1Z8', billingAddress: 'Prabhadevi', city: 'Mumbai', state: 'Maharashtra', pincode: '400025' },
+    ],
   },
   {
-    dealerCode: 'HND-DEL-01',
-    name: 'Ring Road Honda Delhi',
-    emails: ['finance@ringroadhonda.example'],
-    gstin: '07AABCR5678F1Z2',
-    billingAddress: 'Ring Road, Lajpat Nagar, New Delhi 110024',
-    state: 'Delhi',
-  },
-  {
-    dealerCode: 'HND-MUM-01',
-    name: 'Arya Honda Mumbai',
-    emails: ['accounts@aryahonda.example', 'ops@aryahonda.example'],
-    gstin: '27AABCA9012G1Z8',
-    billingAddress: 'Prabhadevi, Mumbai 400025',
-    state: 'Maharashtra',
+    code: 'HYUNDAI',
+    name: 'Hyundai',
+    client: 'HY',
+    prefix: 'HYN',
+    survey: 236_000n, // ₹2,360
+    kit: 6_490_000n, // ₹64,900
+    gstMode: 'INCLUSIVE',
+    sender: 'Hyundai Home Charging – BrightBlu',
+    support: 'hyundai.support@brightblu.com',
+    cars: ['Hyundai Creta Electric', 'Hyundai Ioniq 5'],
+    dealers: [
+      { dealerCode: 'HYN-PUN-01', name: 'Pune Hyundai Motors', emails: ['accounts@punehyundai.example'], gstin: '27AABCP4321H1Z3', billingAddress: 'FC Road', city: 'Pune', state: 'Maharashtra', pincode: '411004' },
+      { dealerCode: 'HYN-CHN-01', name: 'Chennai Hyundai Plaza', emails: ['finance@chennaihyundai.example'], gstin: '33AABCC2468J1Z1', billingAddress: 'Anna Salai', city: 'Chennai', state: 'Tamil Nadu', pincode: '600002' },
+      // Same company and GSTIN as a Honda dealer: a separate row under Hyundai (dealers are OEM-owned).
+      { dealerCode: 'HYN-MUM-01', name: 'Arya Motors Mumbai', emails: ['hyundai@aryamotors.example'], gstin: '27AABCA9012G1Z8', billingAddress: 'Prabhadevi', city: 'Mumbai', state: 'Maharashtra', pincode: '400025' },
+    ],
   },
 ];
 
-/**
- * Scenario per booking:
- * - survey_created:  survey request created, not sent yet. Kit LOCKED.
- * - survey_sent:     survey link sent `sentDaysAgo` days ago, unpaid. Kit LOCKED.
- * - kit_sent:        survey paid `paidDaysAgo` ago, kit unlocked, kit link sent `sentDaysAgo` ago.
- * - kit_paid:        both stages paid.
- */
-type Scenario =
-  | { kind: 'survey_created' }
-  | { kind: 'survey_sent'; sentDaysAgo: number }
-  | { kind: 'kit_sent'; paidDaysAgo: number; sentDaysAgo: number }
-  | { kind: 'kit_paid'; surveyPaidDaysAgo: number; kitPaidHoursAgo: number };
-
-const BOOKINGS: { name: string; phone: string; city: string; state: string; pincode: string; car: string; dealer: number; s: Scenario }[] = [
-  { name: 'Rameshwar Rao', phone: '9845012345', city: 'Bengaluru', state: 'Karnataka', pincode: '560066', car: 'Honda Elevate EV', dealer: 0, s: { kind: 'survey_sent', sentDaysAgo: 16 } },
-  { name: 'Vikramjit Singh Kohli', phone: '9810023456', city: 'New Delhi', state: 'Delhi', pincode: '110024', car: 'Honda e:Ny1', dealer: 1, s: { kind: 'kit_sent', paidDaysAgo: 14, sentDaysAgo: 12 } },
-  { name: 'Meenakshi Sundaram', phone: '9840034567', city: 'Bengaluru', state: 'Karnataka', pincode: '560034', car: 'Honda Elevate EV', dealer: 0, s: { kind: 'survey_sent', sentDaysAgo: 9 } },
-  { name: 'Kavita Deshmukh', phone: '9820045678', city: 'Mumbai', state: 'Maharashtra', pincode: '400025', car: 'Honda Elevate EV', dealer: 2, s: { kind: 'kit_sent', paidDaysAgo: 10, sentDaysAgo: 8 } },
-  { name: 'Arjun Narayanan', phone: '9845056789', city: 'Bengaluru', state: 'Karnataka', pincode: '560001', car: 'Honda e:Ny1', dealer: 0, s: { kind: 'kit_paid', surveyPaidDaysAgo: 6, kitPaidHoursAgo: 1 } },
-  { name: 'Shilpa Hegde', phone: '9845067890', city: 'Bengaluru', state: 'Karnataka', pincode: '560038', car: 'Honda Elevate EV', dealer: 0, s: { kind: 'kit_sent', paidDaysAgo: 0, sentDaysAgo: 0 } },
-  { name: 'Rajiv Oberoi', phone: '9810078901', city: 'Gurugram', state: 'Haryana', pincode: '122002', car: 'Honda Elevate EV', dealer: 1, s: { kind: 'kit_paid', surveyPaidDaysAgo: 12, kitPaidHoursAgo: 30 } },
-  { name: 'Tariq Mansoor', phone: '9820089012', city: 'Mumbai', state: 'Maharashtra', pincode: '400050', car: 'Honda e:Ny1', dealer: 2, s: { kind: 'survey_sent', sentDaysAgo: 2 } },
-  { name: 'Tanvi Deshmukh', phone: '9820090123', city: 'Thane', state: 'Maharashtra', pincode: '400601', car: 'Honda Elevate EV', dealer: 2, s: { kind: 'kit_sent', paidDaysAgo: 3, sentDaysAgo: 3 } },
-  { name: 'Priya Malhotra', phone: '9810001234', city: 'Noida', state: 'Uttar Pradesh', pincode: '201301', car: 'Honda Elevate EV', dealer: 1, s: { kind: 'survey_created' } },
-  { name: 'Suresh Iyer', phone: '9845011122', city: 'Bengaluru', state: 'Karnataka', pincode: '560076', car: 'Honda e:Ny1', dealer: 0, s: { kind: 'survey_sent', sentDaysAgo: 1 } },
-  { name: 'Neha Kulkarni', phone: '9820022233', city: 'Pune', state: 'Maharashtra', pincode: '411001', car: 'Honda Elevate EV', dealer: 2, s: { kind: 'kit_paid', surveyPaidDaysAgo: 20, kitPaidHoursAgo: 4 } },
-  { name: 'Amandeep Gill', phone: '9810033344', city: 'New Delhi', state: 'Delhi', pincode: '110017', car: 'Honda Elevate EV', dealer: 1, s: { kind: 'survey_sent', sentDaysAgo: 11 } },
-  { name: 'Lakshmi Prasad', phone: '9845044455', city: 'Mysuru', state: 'Karnataka', pincode: '570001', car: 'Honda e:Ny1', dealer: 0, s: { kind: 'kit_sent', paidDaysAgo: 40, sentDaysAgo: 35 } },
-  { name: 'Farhan Qureshi', phone: '9820055566', city: 'Mumbai', state: 'Maharashtra', pincode: '400053', car: 'Honda Elevate EV', dealer: 2, s: { kind: 'survey_created' } },
+/** Mixed states for 15 bookings: unsent, sent (various ages), kit pending, fully paid. */
+type Scenario = { kind: 'created' } | { kind: 'survey_sent'; days: number } | { kind: 'kit_sent'; paidDays: number; sentDays: number } | { kind: 'kit_paid'; surveyDays: number; kitHours: number };
+const SCENARIOS: Scenario[] = [
+  { kind: 'survey_sent', days: 16 },
+  { kind: 'kit_sent', paidDays: 14, sentDays: 12 },
+  { kind: 'survey_sent', days: 9 },
+  { kind: 'kit_sent', paidDays: 10, sentDays: 8 },
+  { kind: 'kit_paid', surveyDays: 6, kitHours: 1 },
+  { kind: 'kit_sent', paidDays: 0, sentDays: 0 },
+  { kind: 'kit_paid', surveyDays: 12, kitHours: 30 },
+  { kind: 'survey_sent', days: 2 },
+  { kind: 'kit_sent', paidDays: 3, sentDays: 3 },
+  { kind: 'created' },
+  { kind: 'survey_sent', days: 1 },
+  { kind: 'kit_paid', surveyDays: 20, kitHours: 4 },
+  { kind: 'survey_sent', days: 11 },
+  { kind: 'kit_sent', paidDays: 40, sentDays: 35 },
+  { kind: 'created' },
 ];
+const NAMES = ['Rameshwar Rao', 'Vikramjit Kohli', 'Meenakshi Sundaram', 'Kavita Deshmukh', 'Arjun Narayanan', 'Shilpa Hegde', 'Rajiv Oberoi', 'Tariq Mansoor', 'Tanvi Kulkarni', 'Priya Malhotra', 'Suresh Iyer', 'Neha Joshi', 'Amandeep Gill', 'Lakshmi Prasad', 'Farhan Qureshi'];
 
 async function main() {
+  const [{ db }] = await prisma.$queryRaw<{ db: string }[]>`SELECT current_database() AS db`;
+  if (process.env.NODE_ENV === 'production') throw new Error(`Refusing to seed ${db} in production`);
+  if ((await prisma.booking.count()) > 0) throw new Error('The seed expects a fresh database: run npm run db:reset -w apps/api');
   const password = process.env.TEST_USER_PASSWORD;
-  if (!password || password.length < 8) {
-    throw new Error('TEST_USER_PASSWORD must be set in .env (min 8 characters).');
-  }
+  if (!password || password.length < 8) throw new Error('TEST_USER_PASSWORD must be set in .env (min 8 characters).');
   const passwordHash = await bcrypt.hash(password, 12);
 
-  const users: Record<Role, string> = {} as Record<Role, string>;
-  for (const u of USERS) {
-    const row = await prisma.user.upsert({
-      where: { email: u.email },
-      update: { name: u.name, role: u.role, passwordHash, active: true },
-      create: { ...u, passwordHash },
+  // Global settings: only the GST rate is global for prices.
+  await prisma.setting.upsert({ where: { key: 'gst_rate' }, update: {}, create: { key: 'gst_rate', value: 18 } });
+
+  const admin = await upsertUser({ ...BRIGHTBLU_USERS[0]!, passwordHash, orgType: 'BRIGHTBLU' });
+  const users: Record<string, string> = { ADMIN: admin };
+  for (const u of BRIGHTBLU_USERS.slice(1)) users[u.role] = await upsertUser({ ...u, passwordHash, orgType: 'BRIGHTBLU' });
+
+  // Charger SKU master: re-imported from the Firestore-format export (JOLT-LITE placeholder is removed).
+  const docs = parseExport(JSON.parse(await readFile(new URL('./seed-data/charger_master_data.json', import.meta.url), 'utf8')));
+  const imported = await importChargerSkus(docs, { apply: true });
+  const skus = await prisma.chargerSku.findMany({ where: { active: true } });
+  if (skus.length === 0) throw new Error('No charger SKUs after import: check prisma/seed-data/charger_master_data.json');
+
+  let bookings = 0;
+  for (const o of OEMS) {
+    const oem =
+      o.code === 'HONDA'
+        ? await prisma.oem.update({ where: { id: HONDA_ID }, data: { status: 'ACTIVE', emailSenderName: o.sender, supportContact: o.support } })
+        : await prisma.oem.create({ data: { name: o.name, code: o.code, invoiceClientCode: o.client, status: 'ACTIVE', emailSenderName: o.sender, supportContact: o.support, createdById: admin } });
+    await prisma.oemPricing.upsert({
+      where: { oemId: oem.id },
+      update: {},
+      create: { oemId: oem.id, surveyAmountPaise: o.survey, kitAmountPaise: o.kit, gstMode: o.gstMode, updatedById: admin },
     });
-    users[u.role] = row.id;
-  }
-
-  // Honda is seed data (also inserted by the migrations; kept here so a fresh DB always has it).
-  await prisma.oem.upsert({
-    where: { id: '00000000-0000-4000-8000-000000000001' },
-    update: {},
-    create: { id: '00000000-0000-4000-8000-000000000001', publicId: 'oem_honda', name: 'Honda', code: 'HONDA', invoiceClientCode: 'HD', status: 'ACTIVE' },
-  });
-
-  const dealerIds: string[] = [];
-  const HONDA = '00000000-0000-4000-8000-000000000001';
-  for (const { dealerCode, ...d } of DEALERS) {
-    // Dealer codes live per OEM (oem_dealers); the seed dealers are Honda's.
-    const link = await prisma.oemDealer.findUnique({ where: { oemId_oemDealerCode: { oemId: HONDA, oemDealerCode: dealerCode } } });
-    const row = link ? await prisma.dealer.update({ where: { id: link.dealerId }, data: d }) : await prisma.dealer.create({ data: d });
-    if (!link) await prisma.oemDealer.create({ data: { oemId: HONDA, dealerId: row.id, oemDealerCode: dealerCode } });
-    dealerIds.push(row.id);
-  }
-
-  // Pricing settings. Existing values are kept, so an Admin's later change is not overwritten.
-  const defaults: Record<string, Prisma.InputJsonValue> = {
-    survey_amount_paise: Number(SURVEY_PAISE),
-    kit_amount_paise: Number(KIT_PAISE),
-    gst_rate: 18,
-    gst_mode: 'INCLUSIVE',
-  };
-  for (const [key, value] of Object.entries(defaults)) {
-    await prisma.setting.upsert({ where: { key }, update: {}, create: { key, value, updatedById: users.ADMIN } });
-  }
-
-  // Recreate seeded bookings (stages and requests cascade).
-  // Money tables use RESTRICT foreign keys, so clear them first (dev seed only).
-  const seeded = { bookingStage: { booking: { oemBookingId: { startsWith: 'HND-SEED-' } } } };
-  await prisma.refund.deleteMany({ where: { payment: seeded } });
-  await prisma.invoice.deleteMany({ where: seeded });
-  await prisma.payment.deleteMany({ where: seeded });
-  await prisma.booking.deleteMany({ where: { oemBookingId: { startsWith: 'HND-SEED-' } } });
-
-  const now = Date.now();
-  const ops = users.OPERATIONS;
-  const channels: PaymentChannel[] = ['RAZORPAY_LINK'];
-  // EXAMPLE SKU (placeholder, also created by migration 20261130120000): replace with the real list in Settings → Charger SKUs.
-  const exampleSku = await prisma.chargerSku.upsert({
-    where: { skuCode: 'JOLT-LITE' },
-    update: {},
-    create: { skuCode: 'JOLT-LITE', modelName: 'BrightBlu Jolt Lite', chargerType: 'JOLTHOME', warrantyPeriodDays: 365, connectors: [{ standard: 'Type 2', type: 'Socket' }] },
-  });
-  await prisma.oemChargerSku.upsert({ where: { oemId_chargerSkuId: { oemId: HONDA, chargerSkuId: exampleSku.id } }, update: {}, create: { oemId: HONDA, chargerSkuId: exampleSku.id } });
-
-  for (const [i, b] of BOOKINGS.entries()) {
-    const bookingId = `HND-SEED-${String(1001 + i)}`;
-    const s = b.s;
-    const channel = channels[i % channels.length];
-    const createdAt = new Date(now - 30 * DAY + i * HOUR);
-
-    let survey: { status: 'PAUSE' | 'INITIATE_SURVEY'; paidAt?: Date; req?: { status: 'CREATED' | 'SENT' | 'PAID'; sentAt?: Date } };
-    let kit: { status: 'LOCKED' | 'KIT_PAYMENT_PENDING' | 'INITIATE_INSTALLATION'; unlockedAt?: Date; paidAt?: Date; req?: { status: 'SENT' | 'PAID'; sentAt: Date } };
-
-    switch (s.kind) {
-      case 'survey_created':
-        survey = { status: 'PAUSE', req: { status: 'CREATED' } };
-        kit = { status: 'LOCKED' };
-        break;
-      case 'survey_sent':
-        survey = { status: 'PAUSE', req: { status: 'SENT', sentAt: new Date(now - s.sentDaysAgo * DAY - 2 * HOUR) } };
-        kit = { status: 'LOCKED' };
-        break;
-      case 'kit_sent': {
-        const paidAt = new Date(now - s.paidDaysAgo * DAY - 3 * HOUR);
-        survey = { status: 'INITIATE_SURVEY', paidAt, req: { status: 'PAID', sentAt: new Date(paidAt.getTime() - 2 * DAY) } };
-        kit = { status: 'KIT_PAYMENT_PENDING', unlockedAt: paidAt, req: { status: 'SENT', sentAt: new Date(now - s.sentDaysAgo * DAY - HOUR) } };
-        break;
-      }
-      case 'kit_paid': {
-        const surveyPaidAt = new Date(now - s.surveyPaidDaysAgo * DAY);
-        const kitPaidAt = new Date(now - s.kitPaidHoursAgo * HOUR);
-        survey = { status: 'INITIATE_SURVEY', paidAt: surveyPaidAt, req: { status: 'PAID', sentAt: new Date(surveyPaidAt.getTime() - DAY) } };
-        kit = {
-          status: 'INITIATE_INSTALLATION',
-          unlockedAt: surveyPaidAt,
-          paidAt: kitPaidAt,
-          req: { status: 'PAID', sentAt: new Date(kitPaidAt.getTime() - 2 * HOUR) },
-        };
-        break;
-      }
+    await prisma.oemInvoiceSettings.upsert({ where: { oemId: oem.id }, update: {}, create: { oemId: oem.id, pattern: DEFAULT_PATTERN, updatedById: admin } });
+    for (const [templateKey, t] of Object.entries(DEFAULT_TEMPLATES)) {
+      await prisma.oemEmailTemplate.create({ data: { oemId: oem.id, templateKey, subject: t.subject, body: t.body, keepInThread: t.keepInThread, updatedById: admin } });
     }
+    for (const s of skus) await prisma.oemChargerSku.create({ data: { oemId: oem.id, chargerSkuId: s.id } });
+    const dealerIds: string[] = [];
+    for (const d of o.dealers) dealerIds.push((await prisma.dealer.create({ data: { ...d, oemId: oem.id } })).id);
+    await upsertUser({ email: `oemuser.${o.code.toLowerCase()}@brightblu.com`, name: `${o.name} OEM User`, role: 'OEM_USER', orgType: 'OEM', oemId: oem.id, passwordHash });
 
-    await prisma.booking.create({
+    const now = Date.now();
+    for (const [i, s] of SCENARIOS.entries()) {
+      await seedBooking({ oemId: oem.id, oemBookingId: `${o.prefix}-SEED-${1001 + i}`, i, s, now, dealerId: dealerIds[i % dealerIds.length]!, skuId: skus[i % skus.length]!.id, car: o.cars[i % o.cars.length]!, o, createdById: users.OPERATIONS! });
+      bookings++;
+    }
+    // A couple of dealer follow-ups per OEM.
+    const first = await prisma.booking.findFirstOrThrow({ where: { oemId: oem.id, oemBookingId: `${o.prefix}-SEED-1001` } });
+    const istToday = new Date(now + 5.5 * HOUR).toISOString().slice(0, 10);
+    await prisma.followUp.createMany({
+      data: [
+        { dealerId: first.dealerId, bookingId: first.id, type: 'CALL', note: '[seed] Spoke to accounts; payment promised by Friday', nextFollowUpDate: new Date(`${istToday}T00:00:00Z`), createdById: users.OPERATIONS!, createdAt: new Date(now - 3 * DAY) },
+        { dealerId: dealerIds[1]!, type: 'EMAIL', note: '[seed] Sent a reminder to the dealer accounts team', createdById: users.OPERATIONS!, createdAt: new Date(now - 2 * DAY) },
+      ],
+    });
+  }
+
+  console.log(`Seeded ${BRIGHTBLU_USERS.length} BrightBlu users, ${OEMS.length} OEMs (each with dealers, SKUs, pricing, invoice pattern, templates and an OEM user), ${bookings} bookings. SKUs: +${imported.add.length} imported.`);
+}
+
+async function upsertUser(u: { email: string; name: string; role: Role; orgType: 'BRIGHTBLU' | 'OEM'; oemId?: string; passwordHash: string }) {
+  const data = { name: u.name, role: u.role, orgType: u.orgType, oemId: u.oemId ?? null, passwordHash: u.passwordHash, active: true };
+  return (await prisma.user.upsert({ where: { email: u.email }, update: data, create: { email: u.email, ...data } })).id;
+}
+
+async function seedBooking(a: { oemId: string; oemBookingId: string; i: number; s: Scenario; now: number; dealerId: string; skuId: string; car: string; o: OemSeed; createdById: string }) {
+  const { s, now, o, i } = a;
+  const createdAt = new Date(now - 45 * DAY + i * HOUR);
+  type Req = { status: 'CREATED' | 'SENT' | 'PAID'; sentAt?: Date; paidAt?: Date };
+  let survey: { status: 'PAUSE' | 'INITIATE_SURVEY'; paidAt?: Date; req?: Req };
+  let kit: { status: 'LOCKED' | 'KIT_PAYMENT_PENDING' | 'INITIATE_INSTALLATION'; unlockedAt?: Date; paidAt?: Date; req?: Req };
+  switch (s.kind) {
+    case 'created':
+      survey = { status: 'PAUSE', req: { status: 'CREATED' } };
+      kit = { status: 'LOCKED' };
+      break;
+    case 'survey_sent':
+      survey = { status: 'PAUSE', req: { status: 'SENT', sentAt: new Date(now - s.days * DAY - 2 * HOUR) } };
+      kit = { status: 'LOCKED' };
+      break;
+    case 'kit_sent': {
+      const paidAt = new Date(now - s.paidDays * DAY - 3 * HOUR);
+      survey = { status: 'INITIATE_SURVEY', paidAt, req: { status: 'PAID', sentAt: new Date(paidAt.getTime() - 2 * DAY), paidAt } };
+      kit = { status: 'KIT_PAYMENT_PENDING', unlockedAt: paidAt, req: { status: 'SENT', sentAt: new Date(now - s.sentDays * DAY - HOUR) } };
+      break;
+    }
+    case 'kit_paid': {
+      const sp = new Date(now - s.surveyDays * DAY);
+      const kp = new Date(now - s.kitHours * HOUR);
+      survey = { status: 'INITIATE_SURVEY', paidAt: sp, req: { status: 'PAID', sentAt: new Date(sp.getTime() - DAY), paidAt: sp } };
+      kit = { status: 'INITIATE_INSTALLATION', unlockedAt: sp, paidAt: kp, req: { status: 'PAID', sentAt: new Date(kp.getTime() - 2 * HOUR), paidAt: kp } };
+      break;
+    }
+  }
+  const name = NAMES[i]!;
+  const b = await prisma.booking.create({
+    data: {
+      oemId: a.oemId,
+      oemBookingId: a.oemBookingId,
+      dealerId: a.dealerId,
+      chargerSkuId: a.skuId,
+      customerName: name,
+      phone: `98${String(20000000 + i * 1111).padStart(8, '0')}`,
+      email: `${name.split(' ')[0]!.toLowerCase()}@example.com`,
+      address: `${10 + i}, Main Road`,
+      city: 'Pune',
+      state: 'Maharashtra',
+      pincode: '411001',
+      carModel: a.car,
+      source: i % 4 === 0 ? 'API' : 'MANUAL',
+      createdById: a.createdById,
+      createdAt,
+    },
+  });
+  for (const [stage, st, amount] of [['SURVEY', survey, o.survey], ['INSTALLATION_KIT', kit, o.kit]] as const) {
+    const created = await prisma.bookingStage.create({
+      data: { bookingId: b.id, stage, status: st.status, amountPaise: amount, gstRate: 18, gstMode: o.gstMode, unlockedAt: 'unlockedAt' in st ? (st.unlockedAt ?? null) : createdAt, paidAt: st.paidAt ?? null },
+    });
+    if (!st.req) continue;
+    const req = await prisma.paymentRequest.create({
       data: {
-        oemBookingId: bookingId,
-        oemId: '00000000-0000-4000-8000-000000000001',
-        customerName: b.name,
-        phone: b.phone,
-        email: `${b.name.split(' ')[0].toLowerCase()}@example.com`,
-        address: `${10 + i}, Main Road`,
-        city: b.city,
-        state: b.state,
-        pincode: b.pincode,
-        carModel: b.car,
-        dealerId: dealerIds[b.dealer],
-        chargerSkuId: exampleSku.id,
-        source: i % 4 === 0 ? 'API' : 'MANUAL',
-        remarks: i % 3 === 0 ? 'Customer prefers a survey visit after 4 PM.' : null,
-        createdById: ops,
-        createdAt,
-        stages: {
-          create: [
-            {
-              stage: 'SURVEY',
-              status: survey.status,
-              amountPaise: SURVEY_PAISE,
-              unlockedAt: createdAt,
-              paidAt: survey.paidAt,
-              paymentRequests: survey.req
-                ? {
-                    create: {
-                      channel,
-                      status: survey.req.status,
-                      amountPaise: SURVEY_PAISE,
-                      createdById: ops,
-                      createdAt: survey.req.sentAt ?? new Date(now - HOUR),
-                      lastSentAt: survey.req.sentAt,
-                    },
-                  }
-                : undefined,
-            },
-            {
-              stage: 'INSTALLATION_KIT',
-              status: kit.status,
-              amountPaise: KIT_PAISE,
-              unlockedAt: kit.unlockedAt,
-              paidAt: kit.paidAt,
-              paymentRequests: kit.req
-                ? {
-                    create: {
-                      channel,
-                      status: kit.req.status,
-                      amountPaise: KIT_PAISE,
-                      createdById: ops,
-                      createdAt: kit.req.sentAt,
-                      lastSentAt: kit.req.sentAt,
-                    },
-                  }
-                : undefined,
-            },
-          ],
-        },
+        bookingStageId: created.id,
+        channel: 'RAZORPAY_LINK',
+        status: st.req.status,
+        amountPaise: amount,
+        gstRate: 18,
+        gstMode: o.gstMode,
+        referenceId: `${b.publicId}-${stage === 'SURVEY' ? 'SURVEY' : 'KIT'}-1`,
+        sendCount: st.req.sentAt ? 1 : 0,
+        createdById: a.createdById,
+        createdAt: st.req.sentAt ?? new Date(now - HOUR),
+        lastSentAt: st.req.sentAt ?? null,
       },
     });
+    if (st.req.status === 'PAID' && st.req.paidAt) {
+      const pay = await prisma.payment.create({
+        data: { paymentRequestId: req.id, bookingStageId: created.id, channel: 'RAZORPAY_LINK', status: 'CAPTURED', amountPaise: amount, razorpayPaymentId: `pay_seed_${o.prefix.toLowerCase()}_${i}_${stage === 'SURVEY' ? 's' : 'k'}`, method: 'upi', capturedAt: st.req.paidAt },
+      });
+      await prisma.job.create({ data: { type: 'CREATE_INVOICE', refId: pay.id } });
+    }
   }
-
-  // Dealer follow-ups (re-created on every seed run; identified by the [seed] prefix).
-  await prisma.followUp.deleteMany({ where: { note: { startsWith: '[seed]' } } });
-  const istToday = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
-  const daysFromToday = (d: number) => new Date(Date.parse(`${istToday}T00:00:00Z`) + d * DAY);
-  const ops2 = users.OPERATIONS;
-  const seedIds = new Map((await prisma.booking.findMany({ where: { oemBookingId: { startsWith: 'HND-SEED-' } }, select: { id: true, oemBookingId: true } })).map((b) => [b.oemBookingId, b.id]));
-  const sid = (ref: string) => seedIds.get(ref)!;
-  await prisma.followUp.createMany({
-    data: [
-      { dealerId: dealerIds[0]!, bookingId: sid('HND-SEED-1001'), type: 'CALL', note: '[seed] Spoke to accounts; payment promised by Friday', nextFollowUpDate: daysFromToday(0), createdById: ops2, createdAt: new Date(now - 3 * DAY) },
-      { dealerId: dealerIds[1]!, bookingId: sid('HND-SEED-1002'), type: 'WHATSAPP', note: '[seed] Shared the kit payment link again on WhatsApp', nextFollowUpDate: daysFromToday(-2), createdById: ops2, createdAt: new Date(now - 6 * DAY) },
-      { dealerId: dealerIds[0]!, bookingId: sid('HND-SEED-1014'), type: 'VISIT', note: '[seed] Visited showroom; GM to approve the kit payment', nextFollowUpDate: daysFromToday(3), createdById: ops2, createdAt: new Date(now - 1 * DAY) },
-      { dealerId: dealerIds[2]!, bookingId: sid('HND-SEED-1004'), type: 'EMAIL', note: '[seed] Sent a reminder to the dealer accounts team', createdById: ops2, createdAt: new Date(now - 2 * DAY) },
-    ],
-  });
-
-  console.log(`Seeded ${USERS.length} users, ${DEALERS.length} dealers, ${BOOKINGS.length} bookings.`);
 }
 
 main()

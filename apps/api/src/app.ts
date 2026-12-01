@@ -52,8 +52,10 @@ export function createApp() {
   app.use('/api/v1/audit-logs', requireAuth, auditLogRouter);
   // Bookings and dealers: everyone except ACCOUNTANT.
   const bookingRoles = requireRole('ADMIN', 'MANAGER', 'OPERATIONS');
+  // OEM users can read their OEM's bookings (requireAuth makes them read-only and OEM-scoped).
+  const bookingReadRoles = requireRole('ADMIN', 'MANAGER', 'OPERATIONS', 'OEM_USER');
   app.use('/api/v1/bookings/:id/stages/:stage/requests', requireAuth, bookingRoles, stageRequestRouter);
-  app.use('/api/v1/bookings', requireAuth, bookingRoles, bookingRouter);
+  app.use('/api/v1/bookings', requireAuth, bookingReadRoles, bookingRouter);
   app.use('/api/v1/payment-requests', requireAuth, paymentRequestRouter);
   app.use('/api/v1/payments', requireAuth, paymentRefundRouter);
   app.use('/api/v1/refunds', requireAuth, refundRouter);
@@ -66,11 +68,11 @@ export function createApp() {
   app.use('/api/v1/follow-ups', requireAuth, followUpRouter);
   app.use('/api/v1/settings', requireAuth, settingsRouter);
   if (env.devToolsEnabled) app.use('/api/v1/dev', requireAuth, devRouter);
-  app.use('/api/v1/dealers', requireAuth, bookingRoles, dealerRouter);
+  app.use('/api/v1/dealers', requireAuth, bookingReadRoles, dealerRouter);
   app.use('/api/v1/charger-skus', requireAuth, chargerSkuRouter);
   app.use('/api/v1/me', requireAuth, meRouter);
   app.use('/api/v1/users', requireAuth, userRouter);
-  app.use('/api/v1/commissionings', requireAuth, bookingRoles, commissioningRouter);
+  app.use('/api/v1/commissionings', requireAuth, bookingReadRoles, commissioningRouter);
   // Commissioning mobile app: no user session. mobileAppAuth (app key + device headers) runs inside.
   app.use('/api/v1/mobile/commissioning', createMobileCommissioningRouter());
 

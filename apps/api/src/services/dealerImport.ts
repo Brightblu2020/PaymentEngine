@@ -10,11 +10,8 @@ type Col = (typeof DEALER_COLUMNS)[number];
 export type RawRow = Record<Col, string>;
 
 export type CleanDealer = { dealerCode: string; name: string; gstin: string; emails: string[]; phone: string | null; billingAddress: string; city: string | null; state: string; pincode: string | null };
-/**
- * ADD = new dealer + link; LINK = existing dealer (same GSTIN + billing pincode) linked to this OEM;
- * UPDATE / UNCHANGED = the OEM already has this dealer code.
- */
-export type PreviewRow = { rowNumber: number; values: RawRow; action: 'ADD' | 'LINK' | 'UPDATE' | 'UNCHANGED' | 'REJECT'; errors: string[]; dealer?: CleanDealer; dealerId?: string; linkId?: string };
+/** ADD = new dealer for this OEM; UPDATE / UNCHANGED = the OEM already has this dealer code. Dealers are OEM-owned. */
+export type PreviewRow = { rowNumber: number; values: RawRow; action: 'ADD' | 'UPDATE' | 'UNCHANGED' | 'REJECT'; errors: string[]; dealer?: CleanDealer; dealerId?: string };
 
 const EXAMPLE: RawRow = {
   dealer_code: 'BLR-02',
@@ -47,7 +44,7 @@ export async function templateXlsx(): Promise<Buffer> {
     ['emails: one or more addresses separated by ;'],
     ['gstin: 15 characters; the first 2 digits must match the state code (e.g. 29 = Karnataka)'],
     ['dealer_code is the code this OEM uses for the dealer. The upload links every row to the OEM it is made for.'],
-    ['A row with an existing dealer_code updates that dealer; a new code matching an existing dealer by GSTIN + billing pincode links it; otherwise a new dealer is added.'],
+    ['A row with an existing dealer_code updates that dealer of this OEM; a new code adds a dealer to this OEM. The same GSTIN may exist under another OEM.'],
   ]);
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
@@ -163,38 +160,28 @@ export function validateRow(v: RawRow): { errors: string[]; dealer?: CleanDealer
 const same = (d: CleanDealer, e: { name: string; gstin: string | null; emails: string[]; phone: string | null; billingAddress: string | null; city: string | null; state: string | null; pincode: string | null; active: boolean }) =>
   e.active && d.name === e.name && d.gstin === e.gstin && d.emails.join(';') === e.emails.join(';') && d.phone === e.phone && d.billingAddress === e.billingAddress && d.city === e.city && d.state === e.state && d.pincode === e.pincode;
 
-/** Validates every row for one OEM and decides ADD / LINK / UPDATE / UNCHANGED / REJECT. Nothing is written. */
+/** Validates every row for one OEM and decides ADD / UPDATE / UNCHANGED / REJECT. Nothing is written. */
 export async function previewImport(rows: RawRow[], deactivateMissing: boolean, oemId: string) {
   const codes = rows.map((r) => r.dealer_code.toUpperCase()).filter(Boolean);
   const dupes = new Set(codes.filter((c, i) => codes.indexOf(c) !== i));
-  const links = await prisma.oemDealer.findMany({ where: { oemId, oemDealerCode: { in: codes } }, include: { dealer: true } });
-  const gstins = rows.map((r) => r.gstin.toUpperCase().replace(/\s/g, '')).filter(Boolean);
-  const byGstin = await prisma.dealer.findMany({ where: { gstin: { in: gstins } }, include: { oemLinks: { where: { oemId } } } });
+  const existing = await prisma.dealer.findMany({ where: { oemId, dealerCode: { in: codes } } });
   const out: PreviewRow[] = rows.map((values, i) => {
     const { errors, dealer } = validateRow(values);
     if (values.dealer_code && dupes.has(values.dealer_code.toUpperCase())) errors.push('dealer_code appears more than once in this file');
     if (errors.length) return { rowNumber: i + 2, values, action: 'REJECT', errors };
-    const d = dealer!;
-    const link = links.find((l) => l.oemDealerCode === d.dealerCode);
-    if (link) return { rowNumber: i + 2, values, action: link.active && same(d, link.dealer) ? 'UNCHANGED' : 'UPDATE', errors: [], dealer: d, dealerId: link.dealerId, linkId: link.id };
-    // Same company + outlet already exists (maybe for another OEM): reuse that dealer row.
-    const match = byGstin.find((x) => x.gstin === d.gstin && (x.pincode ?? '') === (d.pincode ?? ''));
-    if (match?.oemLinks.length) {
-      return { rowNumber: i + 2, values, action: 'REJECT', errors: [`This dealer (GSTIN ${d.gstin}) is already linked to this OEM with code ${match.oemLinks[0]!.oemDealerCode}`] };
-    }
-    if (match) return { rowNumber: i + 2, values, action: 'LINK', errors: [], dealer: d, dealerId: match.id };
-    return { rowNumber: i + 2, values, action: 'ADD', errors: [], dealer: d };
+    const e = existing.find((x) => x.dealerCode === dealer!.dealerCode);
+    return { rowNumber: i + 2, values, action: !e ? 'ADD' : same(dealer!, e) ? 'UNCHANGED' : 'UPDATE', errors: [], dealer, dealerId: e?.id };
   });
   const toDeactivate = deactivateMissing
-    ? (await prisma.oemDealer.findMany({ where: { oemId, active: true, oemDealerCode: { notIn: codes.length ? codes : ['__none__'] } }, include: { dealer: { select: { name: true } } } })).map((l) => ({ id: l.id, dealerCode: l.oemDealerCode, name: l.dealer.name }))
+    ? await prisma.dealer.findMany({ where: { oemId, active: true, dealerCode: { notIn: codes.length ? codes : ['__none__'] } }, select: { id: true, dealerCode: true, name: true } })
     : [];
   const count = (a: PreviewRow['action']) => out.filter((r) => r.action === a).length;
-  return { rows: out, summary: { total: out.length, add: count('ADD'), link: count('LINK'), update: count('UPDATE'), unchanged: count('UNCHANGED'), rejected: count('REJECT'), deactivate: toDeactivate.length }, toDeactivate };
+  return { rows: out, summary: { total: out.length, add: count('ADD'), update: count('UPDATE'), unchanged: count('UNCHANGED'), rejected: count('REJECT'), deactivate: toDeactivate.length }, toDeactivate };
 }
 
 /**
- * Applies a validated file for one OEM: valid rows create/update dealers and their links to the OEM;
- * optionally deactivates this OEM's links missing from the file. Dealers are never deleted.
+ * Applies a validated file for one OEM: valid rows add or update that OEM's dealers (by dealer_code);
+ * optionally deactivates its dealers missing from the file. Dealers are never deleted.
  * One audit entry + one history row.
  */
 export async function commitImport(fileName: string, rows: RawRow[], deactivateMissing: boolean, oemId: string, actor: { id: string; role: Role }, ip?: string | null) {
@@ -202,33 +189,26 @@ export async function commitImport(fileName: string, rows: RawRow[], deactivateM
   return prisma.$transaction(
     async (tx) => {
       let added = 0;
-      let linked = 0;
       let updated = 0;
       for (const r of preview.rows) {
         if (!r.dealer || r.action === 'UNCHANGED' || r.action === 'REJECT') continue;
         const d = r.dealer;
         const data = { name: d.name, gstin: d.gstin, emails: d.emails, phone: d.phone, billingAddress: d.billingAddress, city: d.city, state: d.state, pincode: d.pincode, active: true };
         if (r.action === 'ADD') {
-          const created = await tx.dealer.create({ data });
-          await tx.oemDealer.create({ data: { oemId, dealerId: created.id, oemDealerCode: d.dealerCode } });
+          await tx.dealer.create({ data: { ...data, oemId, dealerCode: d.dealerCode } });
           added++;
-        } else if (r.action === 'LINK') {
-          await tx.dealer.update({ where: { id: r.dealerId! }, data });
-          await tx.oemDealer.create({ data: { oemId, dealerId: r.dealerId!, oemDealerCode: d.dealerCode } });
-          linked++;
         } else {
           await tx.dealer.update({ where: { id: r.dealerId! }, data });
-          await tx.oemDealer.update({ where: { id: r.linkId! }, data: { active: true } });
           updated++;
         }
       }
       let deactivated = 0;
       if (deactivateMissing && preview.toDeactivate.length) {
-        deactivated = (await tx.oemDealer.updateMany({ where: { id: { in: preview.toDeactivate.map((d) => d.id) } }, data: { active: false } })).count;
+        deactivated = (await tx.dealer.updateMany({ where: { id: { in: preview.toDeactivate.map((d) => d.id) } }, data: { active: false } })).count;
       }
       const rejectedRows = preview.rows.filter((r) => r.action === 'REJECT').map((r) => ({ rowNumber: r.rowNumber, values: r.values, errors: r.errors }));
       const imp = await tx.dealerImport.create({
-        data: { oemId, fileName, added, linked, updated, deactivated, rejected: rejectedRows.length, deactivateMissing, rejectedRows: rejectedRows as unknown as Prisma.InputJsonValue, uploadedById: actor.id },
+        data: { oemId, fileName, added, updated, deactivated, rejected: rejectedRows.length, deactivateMissing, rejectedRows: rejectedRows as unknown as Prisma.InputJsonValue, uploadedById: actor.id },
       });
       await tx.auditLog.create({
         data: {
@@ -237,11 +217,11 @@ export async function commitImport(fileName: string, rows: RawRow[], deactivateM
           action: 'DEALER_IMPORT',
           entityType: 'dealer_import',
           entityId: imp.id,
-          after: { oemId, fileName, added, linked, updated, unchanged: preview.summary.unchanged, deactivated, rejected: rejectedRows.length, deactivateMissing, deactivatedCodes: preview.toDeactivate.map((d) => d.dealerCode) },
+          after: { oemId, fileName, added, updated, unchanged: preview.summary.unchanged, deactivated, rejected: rejectedRows.length, deactivateMissing, deactivatedCodes: preview.toDeactivate.map((d) => d.dealerCode) },
           ip: ip ?? null,
         },
       });
-      return { importId: imp.id, added, linked, updated, unchanged: preview.summary.unchanged, deactivated, rejected: rejectedRows.length };
+      return { importId: imp.id, added, updated, unchanged: preview.summary.unchanged, deactivated, rejected: rejectedRows.length };
     },
     { timeout: 60_000 },
   );

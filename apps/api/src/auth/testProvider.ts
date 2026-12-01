@@ -2,18 +2,20 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { env } from '../env.js';
 import { prisma } from '../lib/db.js';
-import { AuthError, type AuthProvider, type AuthUser } from './types.js';
+import { AuthError, DISABLED_ROLES, type AuthProvider, type AuthUser } from './types.js';
 
 export const SESSION_TTL_SECONDS = 8 * 60 * 60;
 
 // Used to keep timing similar when the email does not exist.
 const DUMMY_HASH = bcrypt.hashSync('timing-equalizer', 10);
 
-const toAuthUser = (u: { id: string; email: string; name: string; role: AuthUser['role'] }): AuthUser => ({
+const toAuthUser = (u: { id: string; email: string; name: string; role: AuthUser['role']; orgType: AuthUser['orgType']; oemId: string | null }): AuthUser => ({
   id: u.id,
   email: u.email,
   name: u.name,
   role: u.role,
+  orgType: u.orgType,
+  oemId: u.oemId,
 });
 
 export const testAuthProvider: AuthProvider = {
@@ -24,6 +26,7 @@ export const testAuthProvider: AuthProvider = {
     const ok = await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH);
     if (!user || !user.passwordHash || !ok) throw new AuthError('INVALID_CREDENTIALS');
     if (!user.active) throw new AuthError('USER_INACTIVE');
+    if (DISABLED_ROLES.includes(user.role)) throw new AuthError('ROLE_NOT_ENABLED');
 
     await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
     const token = jwt.sign({ role: user.role }, env.JWT_SECRET, {
@@ -48,6 +51,6 @@ export const testAuthProvider: AuthProvider = {
 
   async getUser(id) {
     const user = await prisma.user.findUnique({ where: { id } });
-    return user && user.active ? toAuthUser(user) : null;
+    return user && user.active && !DISABLED_ROLES.includes(user.role) ? toAuthUser(user) : null;
   },
 };

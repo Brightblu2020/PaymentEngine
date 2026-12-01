@@ -24,7 +24,7 @@ const requestInclude = {
       status: true,
       paidAt: true,
       booking: {
-        select: { publicId: true, oemBookingId: true, oem: { select: { name: true, code: true } }, customerName: true, carModel: true, city: true, dealer: { select: { name: true } }, oemDealer: { select: { oemDealerCode: true } } },
+        select: { publicId: true, oemBookingId: true, oem: { select: { name: true, code: true } }, customerName: true, carModel: true, city: true, dealer: { select: { name: true, dealerCode: true } } },
       },
     },
   },
@@ -110,7 +110,7 @@ export async function followUpsDue(now = new Date(), oemIds: string[] | null = n
     WHERE f.next_follow_up_date <= (${now}::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
       AND NOT EXISTS (SELECT 1 FROM follow_ups g WHERE g.dealer_id = f.dealer_id AND g.created_at > f.created_at)
       -- In an OEM scope: follow-ups on that OEM's bookings, or dealer-level ones for dealers linked to it.
-      AND (${oemIds ? Prisma.sql`(b.oem_id = ANY(${oemIds}::uuid[]) OR (f.booking_id IS NULL AND EXISTS (SELECT 1 FROM oem_dealers od WHERE od.dealer_id = f.dealer_id AND od.oem_id = ANY(${oemIds}::uuid[]))))` : Prisma.sql`TRUE`})
+      AND (${oemIds ? Prisma.sql`(b.oem_id = ANY(${oemIds}::uuid[]) OR (f.booking_id IS NULL AND d.oem_id = ANY(${oemIds}::uuid[])))` : Prisma.sql`TRUE`})
     ORDER BY f.next_follow_up_date ASC
     LIMIT 10`);
   return rows.map((r) => ({ id: r.id, dealerId: r.dealer_id, dealerName: r.dealer_name, bookingId: r.booking_id, publicId: r.public_id, type: r.type, note: r.note, dueDate: r.next_follow_up_date.toISOString().slice(0, 10), createdBy: r.created_by }));
@@ -150,7 +150,7 @@ export async function getDashboard(now = new Date(), oemIds: string[] | null = n
     customerName: r.bookingStage.booking.customerName,
     carModel: r.bookingStage.booking.carModel,
     dealerName: r.bookingStage.booking.dealer.name,
-    dealerCode: r.bookingStage.booking.oemDealer.oemDealerCode,
+    dealerCode: r.bookingStage.booking.dealer.dealerCode,
     city: r.bookingStage.booking.city,
     stage: r.bookingStage.stage,
     stageStatus: r.bookingStage.status,

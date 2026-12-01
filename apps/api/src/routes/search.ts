@@ -30,7 +30,7 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
       { customerName: c },
       ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : []),
       { dealer: { name: c } },
-      { oemDealer: { oemDealerCode: c } },
+      { dealer: { dealerCode: c } },
       { chargerSku: { OR: [{ skuCode: c }, { modelName: c }] } },
       { stages: { some: { paymentRequests: { some: { OR: [{ razorpayLinkId: c }, { referenceId: c }] } } } } },
       { stages: { some: { payments: { some: { razorpayPaymentId: c } } } } },
@@ -38,11 +38,11 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
   };
   const invoiceWhere: Prisma.InvoiceWhereInput = {
     ...scopeWhere.invoice(ids),
-    OR: [{ invoiceNumber: c }, { bookingStage: { booking: { OR: [{ oemBookingId: c }, { publicId: c }] } } }, { payment: { razorpayPaymentId: c } }, { dealer: { OR: [{ name: c }, { oemLinks: { some: { oemDealerCode: c } } }] } }],
+    OR: [{ invoiceNumber: c }, { bookingStage: { booking: { OR: [{ oemBookingId: c }, { publicId: c }] } } }, { payment: { razorpayPaymentId: c } }, { dealer: { OR: [{ name: c }, { dealerCode: c }] } }],
   };
   const dealerWhere: Prisma.DealerWhereInput = {
-    ...(ids ? { oemLinks: { some: { oemId: { in: ids } } } } : {}),
-    OR: [{ name: c }, { gstin: c }, { oemLinks: { some: { oemDealerCode: c, ...(ids ? { oemId: { in: ids } } : {}) } } }],
+    ...(ids ? { oemId: { in: ids } } : {}),
+    OR: [{ name: c }, { gstin: c }, { dealerCode: c }],
   };
 
   const [bookings, bookingCount, invoices, invoiceCount, dealers, dealerCount] = await Promise.all([
@@ -50,7 +50,7 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
     accountantOnly ? 0 : prisma.booking.count({ where: bookingWhere }),
     prisma.invoice.findMany({ where: invoiceWhere, take: limit, orderBy: { createdAt: 'desc' }, include: { dealer: { select: { name: true } }, bookingStage: { select: { stage: true, booking: { select: { oemBookingId: true, publicId: true } } } } } }),
     prisma.invoice.count({ where: invoiceWhere }),
-    accountantOnly ? [] : prisma.dealer.findMany({ where: dealerWhere, take: limit, orderBy: { name: 'asc' }, include: { oemLinks: { select: { oemDealerCode: true } } } }),
+    accountantOnly ? [] : prisma.dealer.findMany({ where: dealerWhere, take: limit, orderBy: { name: 'asc' }, include: { oem: { select: { name: true } } } }),
     accountantOnly ? 0 : prisma.dealer.count({ where: dealerWhere }),
   ]);
 
@@ -85,7 +85,7 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
               key: 'dealers',
               label: 'Dealers',
               total: dealerCount,
-              items: dealers.map((d) => ({ id: d.id, title: d.name, subtitle: `${d.oemLinks.map((l) => l.oemDealerCode).join(', ')}${d.city ? ` • ${d.city}` : ''}${d.active ? '' : ' • inactive'}`, href: `/bookings?dealerId=${d.id}` })),
+              items: dealers.map((d) => ({ id: d.id, title: d.name, subtitle: `${d.oem.name} • ${d.dealerCode}${d.city ? ` • ${d.city}` : ''}${d.active ? '' : ' • inactive'}`, href: `/bookings?dealerId=${d.id}` })),
             },
           ]),
     ],

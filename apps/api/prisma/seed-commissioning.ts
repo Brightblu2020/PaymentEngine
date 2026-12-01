@@ -6,6 +6,7 @@
 import { PrismaClient } from '@prisma/client';
 
 const prisma = new PrismaClient();
+const HONDA = '00000000-0000-4000-8000-000000000001';
 const BOOKING_ID = 'HND-2026-0001';
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -18,7 +19,7 @@ async function main() {
     return;
   }
   const dealer =
-    (await prisma.oemDealer.findFirst({ where: { oemDealerCode: 'HND-BLR-01' }, include: { dealer: true } }))?.dealer ?? (await prisma.dealer.findFirst({ where: { active: true }, orderBy: { name: 'asc' } }));
+    (await prisma.dealer.findFirst({ where: { oemId: HONDA, dealerCode: 'HND-BLR-01' } })) ?? (await prisma.dealer.findFirst({ where: { oemId: HONDA, active: true }, orderBy: { name: 'asc' } }));
   if (!dealer) throw new Error('No active dealer. Run npm run db:seed first.');
 
   const rows = await prisma.setting.findMany({ where: { key: { in: ['survey_amount_paise', 'kit_amount_paise'] } } });
@@ -33,7 +34,7 @@ async function main() {
     const created = await tx.booking.create({
       data: {
         oemBookingId: BOOKING_ID,
-        oemId: '00000000-0000-4000-8000-000000000001',
+        oemId: HONDA,
         customerName: 'Commissioning Test Customer',
         address: '12, MG Road',
         city: 'Bengaluru',
@@ -41,7 +42,7 @@ async function main() {
         pincode: '560001',
         carModel: 'Honda Elevate EV',
         dealerId: dealer.id,
-        chargerSkuId: (await tx.chargerSku.findUniqueOrThrow({ where: { skuCode: 'JOLT-LITE' } })).id,
+        chargerSkuId: (await tx.oemChargerSku.findFirstOrThrow({ where: { oemId: HONDA, active: true } })).chargerSkuId,
         remarks: '[seed] Mobile commissioning test booking',
         stages: {
           create: [

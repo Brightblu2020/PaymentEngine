@@ -13,7 +13,7 @@ export async function oemChecklist(oemId: string, db: Db = prisma): Promise<{ ok
   const oem = await db.oem.findUniqueOrThrow({ where: { id: oemId }, include: { pricing: true } });
   const [clash, dealers, skus] = await Promise.all([
     db.oem.count({ where: { invoiceClientCode: oem.invoiceClientCode, id: { not: oemId } } }),
-    db.oemDealer.count({ where: { oemId, active: true, dealer: { active: true } } }),
+    db.dealer.count({ where: { oemId, active: true } }),
     db.oemChargerSku.count({ where: { oemId, active: true, chargerSku: { active: true } } }),
   ]);
   const p = oem.pricing;

@@ -12,6 +12,7 @@
     "db:test:prepare": "dotenv -e ../../.env -- node scripts/prepare-test-db.mjs",
     "db:migrate": "dotenv -e ../../.env -- node scripts/with-owner-db.mjs prisma migrate dev",
     "db:deploy": "dotenv -e ../../.env -- node scripts/with-owner-db.mjs prisma migrate deploy",
+    "db:reset": "dotenv -e ../../.env -- node scripts/db-reset.mjs",
     "db:seed": "dotenv -e ../../.env -- node scripts/with-owner-db.mjs tsx prisma/seed.ts",
     "db:verify-multi-oem": "dotenv -e ../../.env -- node scripts/with-owner-db.mjs tsx scripts/verify-multi-oem.ts",
     "skus:import-firestore": "dotenv -e ../../.env -- tsx scripts/import-charger-skus.ts",

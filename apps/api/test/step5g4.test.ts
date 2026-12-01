@@ -1,6 +1,6 @@
 /**
  * Step 5g end to end (mock Razorpay, JSON email): the Admin sets up and unlocks Hyundai through the API,
- * assigns an existing Honda dealer and an SKU, sets prices, and a Hyundai booking goes through survey and
+ * adds its own dealer (same company as a Honda dealer) and an SKU, sets prices, and a Hyundai booking goes through survey and
  * kit payments, invoices in the BB/HY series, receipts and a refund. Honda keeps working beside it.
  */
 import request from 'supertest';
@@ -16,7 +16,8 @@ import { createDealer, EXAMPLE_SKU_ID, HONDA_OEM_ID, resetDb, seedPricing, userW
 const app = createApp();
 registerAllJobHandlers();
 const U: Record<string, { id: string; cookie: string }> = {};
-let dealerId = '';
+let dealerId = ''; // Honda dealer
+let hyDealerId = '';
 let hy = '';
 let booking = { id: '', publicId: '' };
 const FY = financialYear(new Date());
@@ -53,16 +54,18 @@ describe('Hyundai, end to end', () => {
     const created = await request(app).post('/api/v1/oems').set('Cookie', as('ADMIN')).send({ name: 'Hyundai', code: 'HYUNDAI', invoiceClientCode: 'HY', supportContact: 'hyundai@brightblu.test' });
     expect(created.status).toBe(201);
     hy = created.body.id;
-    await request(app).post(`/api/v1/oems/${hy}/dealers`).set('Cookie', as('ADMIN')).send({ items: [{ dealerId, oemDealerCode: 'HYN-PUN-1' }] }).expect(201);
+    const d = await request(app).post('/api/v1/dealer-master').set('Cookie', as('ADMIN')).send({ oemId: hy, dealerCode: 'HYN-PUN-1', name: 'Pune Auto World', emails: ['accounts@puneauto.example'], state: 'Maharashtra', gstin: '27AABCP1234F1Z5', pincode: '411001', billingAddress: '1 FC Road' });
+    expect(d.status).toBe(201);
+    hyDealerId = d.body.id;
     await request(app).post(`/api/v1/oems/${hy}/charger-skus`).set('Cookie', as('ADMIN')).send({ chargerSkuIds: [EXAMPLE_SKU_ID] }).expect(201);
     await request(app).put(`/api/v1/oems/${hy}/pricing`).set('Cookie', as('ADMIN')).send({ surveyAmountPaise: 236000, kitAmountPaise: 6490000, gstMode: 'INCLUSIVE' }).expect(200);
     const unlocked = await request(app).post(`/api/v1/oems/${hy}/unlock`).set('Cookie', as('ADMIN'));
     expect(unlocked.body.status).toBe('ACTIVE');
-    expect(await prisma.dealer.count()).toBe(1); // the dealer row was reused
+    expect(await prisma.dealer.count()).toBe(2); // one dealer row per OEM, same GSTIN
   });
 
   it('a Hyundai booking uses Hyundai\'s dealer code and prices', async () => {
-    const r = await request(app).post('/api/v1/bookings').set('Cookie', as('OPS')).send({ bookingId: 'HY-2026-0001', oemId: hy, dealerId, chargerSku: 'JOLT-LITE', customerName: 'Asha Patil' });
+    const r = await request(app).post('/api/v1/bookings').set('Cookie', as('OPS')).send({ bookingId: 'HY-2026-0001', oemId: hy, dealerId: hyDealerId, chargerSku: 'JOLT-LITE', customerName: 'Asha Patil' });
     expect(r.status).toBe(201);
     booking = { id: r.body.id, publicId: r.body.publicId };
     const d = await request(app).get(`/api/v1/bookings/${booking.publicId}`).set('Cookie', as('OPS'));
@@ -107,7 +110,7 @@ describe('Hyundai, end to end', () => {
     expect(r.status).toBe(201); // same OEM booking ID, different OEM
     const hd = await payStage(r.body.publicId, 'SURVEY', 'pay_hd_survey');
     expect(hd.payment.invoice?.invoiceNumber).toBe(`BB/HD/${FY}/0001`);
-    expect(Number(hd.req.amountPaise)).toBe(177000); // global price
+    expect(Number(hd.req.amountPaise)).toBe(177000); // Honda's price
     const counters = await prisma.invoiceCounter.findMany({ where: { fy: FY }, orderBy: { lastSeq: 'asc' } });
     expect(counters.map((c) => [c.oemId === hy ? 'HY' : 'HD', c.lastSeq])).toEqual([
       ['HD', 1],

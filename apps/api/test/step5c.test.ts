@@ -129,9 +129,9 @@ describe('GST & company settings', () => {
     expect(await prisma.settingsHistory.count({ where: { key: 'company' } })).toBe(1);
     expect(await prisma.auditLog.count({ where: { action: 'SETTINGS_UPDATED', entityId: 'company' } })).toBe(1);
 
-    const gstBad = await request(app).put('/api/v1/settings/gst').set('Cookie', admin.cookie).send({ gstRate: 18, gstMode: 'INCLUSIVE', sac: { SURVEY: 'abc', INSTALLATION_KIT: '998719' }, lineDescription: { SURVEY: 'Site survey', INSTALLATION_KIT: 'Install kit' }, einvoicingApplicable: false });
+    const gstBad = await request(app).put('/api/v1/settings/gst').set('Cookie', admin.cookie).send({ gstRate: 18, sac: { SURVEY: 'abc', INSTALLATION_KIT: '998719' }, lineDescription: { SURVEY: 'Site survey', INSTALLATION_KIT: 'Install kit' }, einvoicingApplicable: false });
     expect(gstBad.status).toBe(400);
-    const gstOk = await request(app).put('/api/v1/settings/gst').set('Cookie', admin.cookie).send({ gstRate: 18, gstMode: 'INCLUSIVE', sac: { SURVEY: '998719', INSTALLATION_KIT: '998719' }, lineDescription: { SURVEY: 'Site survey', INSTALLATION_KIT: 'Install kit' }, einvoicingApplicable: true });
+    const gstOk = await request(app).put('/api/v1/settings/gst').set('Cookie', admin.cookie).send({ gstRate: 18, sac: { SURVEY: '998719', INSTALLATION_KIT: '998719' }, lineDescription: { SURVEY: 'Site survey', INSTALLATION_KIT: 'Install kit' }, einvoicingApplicable: true });
     expect(gstOk.status).toBe(200);
     expect((await request(app).put('/api/v1/settings/gst').set('Cookie', ops.cookie).send({})).status).toBe(403);
   });

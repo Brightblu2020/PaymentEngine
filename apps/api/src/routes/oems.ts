@@ -50,13 +50,10 @@ const UpdateBody = z
   .refine((o) => Object.keys(o).length > 0, 'Nothing to update');
 const SuspendBody = z.object({ confirm: z.literal(true, { errorMap: () => ({ message: 'Confirm the suspension' }) }) }).strict();
 const LogoBody = z.object({ fileName: z.string().trim().min(1).max(200), contentBase64: z.string().min(1).max(450_000) }).strict();
-const Paise = z.number().int().positive().max(10_000_000_000).nullable();
-const PricingBody = z.object({ surveyAmountPaise: Paise, kitAmountPaise: Paise, gstMode: z.enum(['INCLUSIVE', 'EXCLUSIVE']).nullable() }).strict();
-const AddDealersBody = z
-  .object({ items: z.array(z.object({ dealerId: z.string().uuid(), oemDealerCode: DealerCode }).strict()).min(1).max(100) })
-  .strict();
+const Paise = z.number({ required_error: 'Required' }).int().positive().max(10_000_000_000);
+const PricingBody = z.object({ surveyAmountPaise: Paise, kitAmountPaise: Paise, gstMode: z.enum(['INCLUSIVE', 'EXCLUSIVE']).default('INCLUSIVE') }).strict();
 const DealerLinkBody = z
-  .object({ active: z.boolean(), oemDealerCode: DealerCode })
+  .object({ active: z.boolean(), dealerCode: DealerCode })
   .partial()
   .strict()
   .refine((o) => Object.keys(o).length > 0, 'Nothing to update');
@@ -193,13 +190,13 @@ oemRouter.post('/:id/suspend', ADMIN, validate({ params: IdParams, body: Suspend
   res.json(oemView(o));
 });
 
-/** Only an OEM without bookings can be deleted (with its links, pricing and upload history). */
+/** Only an OEM without bookings can be deleted (with its dealers, SKU links, settings and upload history). */
 oemRouter.delete('/:id', ADMIN, validate({ params: IdParams, query: none }), async (req, res) => {
   await prisma.$transaction(async (tx) => {
     const current = await loadOem(String(req.params.id), tx);
     const bookings = await tx.booking.count({ where: { oemId: current.id } });
     if (bookings > 0) throw new HttpError(409, 'OEM_IN_USE', `${current.name} has ${bookings} booking(s) and cannot be deleted. Suspend it instead.`);
-    await tx.oemDealer.deleteMany({ where: { oemId: current.id } });
+    await tx.dealer.deleteMany({ where: { oemId: current.id } }); // no bookings, so its dealers can go
     await tx.oemChargerSku.deleteMany({ where: { oemId: current.id } });
     await tx.dealerImport.deleteMany({ where: { oemId: current.id } });
     await tx.invoiceCounter.deleteMany({ where: { oemId: current.id } });
@@ -227,95 +224,60 @@ oemRouter.post('/:id/logo', ADMIN, validate({ params: IdParams, body: LogoBody, 
   res.json(oemView(o));
 });
 
-/** Per-OEM prices. A null field falls back to the global setting (the unlock checklist needs both amounts). */
+/** The OEM's Survey/Kit prices and GST mode (required to unlock; no global amounts). Versioned with history. */
 oemRouter.put('/:id/pricing', ADMIN, validate({ params: IdParams, body: PricingBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof PricingBody>;
   const oemId = String(req.params.id);
   await loadOem(oemId);
-  const data = { surveyAmountPaise: b.surveyAmountPaise == null ? null : BigInt(b.surveyAmountPaise), kitAmountPaise: b.kitAmountPaise == null ? null : BigInt(b.kitAmountPaise), gstMode: b.gstMode };
+  const data = { surveyAmountPaise: BigInt(b.surveyAmountPaise), kitAmountPaise: BigInt(b.kitAmountPaise), gstMode: b.gstMode };
+  const view = (p: { surveyAmountPaise: bigint; kitAmountPaise: bigint; gstMode: string } | null) =>
+    p ? { surveyAmountPaise: Number(p.surveyAmountPaise), kitAmountPaise: Number(p.kitAmountPaise), gstMode: p.gstMode } : null;
   await prisma.$transaction(async (tx) => {
     const before = await tx.oemPricing.findUnique({ where: { oemId } });
     await tx.oemPricing.upsert({ where: { oemId }, create: { oemId, ...data, updatedById: req.user!.id }, update: { ...data, updatedById: req.user!.id, version: { increment: 1 } } });
-    const view = (p: { surveyAmountPaise: bigint | null; kitAmountPaise: bigint | null; gstMode: string | null } | null) => ({
-      surveyAmountPaise: p?.surveyAmountPaise != null ? Number(p.surveyAmountPaise) : null,
-      kitAmountPaise: p?.kitAmountPaise != null ? Number(p.kitAmountPaise) : null,
-      gstMode: p?.gstMode ?? null,
-    });
+    await tx.settingsHistory.create({ data: { key: `oem:${oemId}:pricing`, oldValue: (view(before) ?? undefined) as Prisma.InputJsonObject | undefined, newValue: view(data) as Prisma.InputJsonObject, changedById: req.user!.id } });
     await audit(tx, req, 'OEM_PRICING_UPDATED', 'oem', oemId, view(before), view(data));
   });
   res.json({ ok: true });
 });
 
-/* ---------- dealers of an OEM ---------- */
+/* ---------- dealers of an OEM (OEM-owned; add one via POST /dealer-master or upload) ---------- */
 
 oemRouter.get('/:id/dealers', ADMIN, validate({ params: IdParams, query: DealerListQuery }), async (req, res) => {
   const q = DealerListQuery.parse(req.query);
   const oemId = String(req.params.id);
   const c = q.q ? { contains: q.q, mode: 'insensitive' as const } : undefined;
-  const links = await prisma.oemDealer.findMany({
+  const dealers = await prisma.dealer.findMany({
     where: {
       oemId,
       ...(q.status === 'active' ? { active: true } : q.status === 'inactive' ? { active: false } : {}),
-      ...(c ? { OR: [{ oemDealerCode: c }, { dealer: { OR: [{ name: c }, { gstin: c }, { city: c }] } }] } : {}),
+      ...(c ? { OR: [{ dealerCode: c }, { name: c }, { gstin: c }, { city: c }] } : {}),
     },
-    orderBy: [{ active: 'desc' }, { dealer: { name: 'asc' } }],
+    orderBy: [{ active: 'desc' }, { name: 'asc' }],
     take: 500,
-    include: { dealer: true },
+    include: { _count: { select: { bookings: true } } },
   });
-  res.json({
-    items: links.map((l) => ({
-      linkId: l.id,
-      oemDealerCode: l.oemDealerCode,
-      active: l.active,
-      dealer: { id: l.dealer.id, publicId: l.dealer.publicId, name: l.dealer.name, gstin: l.dealer.gstin, city: l.dealer.city, state: l.dealer.state, pincode: l.dealer.pincode, active: l.dealer.active },
-    })),
-  });
+  res.json({ items: dealers.map(({ _count, ...d }) => ({ ...d, bookings: _count.bookings })) });
 });
 
-/** "Add existing dealers": link dealers that already exist (e.g. for another OEM) with this OEM's code. */
-oemRouter.post('/:id/dealers', ADMIN, validate({ params: IdParams, body: AddDealersBody, query: none }), async (req, res) => {
-  const b = req.body as z.infer<typeof AddDealersBody>;
-  const oemId = String(req.params.id);
-  await loadOem(oemId);
-  const codes = b.items.map((i) => i.oemDealerCode);
-  if (new Set(codes).size !== codes.length) throw new HttpError(422, 'DUPLICATE_CODE', 'Each dealer needs its own code');
-  try {
-    const created = await prisma.$transaction(async (tx) => {
-      const out = [];
-      for (const it of b.items) {
-        const dealer = await tx.dealer.findUnique({ where: { id: it.dealerId }, select: { id: true, name: true } });
-        if (!dealer) throw new HttpError(422, 'INVALID_DEALER', 'Dealer not found');
-        const link = await tx.oemDealer.create({ data: { oemId, dealerId: it.dealerId, oemDealerCode: it.oemDealerCode } });
-        await audit(tx, req, 'OEM_DEALER_LINKED', 'oem_dealer', link.id, null, { oemId, dealerId: it.dealerId, dealerName: dealer.name, oemDealerCode: it.oemDealerCode });
-        out.push(link.id);
-      }
-      return out;
-    });
-    res.status(201).json({ linked: created.length });
-  } catch (e) {
-    if (isUnique(e)) throw new HttpError(409, 'DEALER_ALREADY_LINKED', 'A dealer is already linked to this OEM, or the code is already used');
-    throw e;
-  }
-});
-
-/** Activate/deactivate a dealer for this OEM only, or change its code for this OEM. */
+/** Activate/deactivate one of the OEM's dealers or change its code. */
 oemRouter.patch('/:id/dealers/:linkId', ADMIN, validate({ params: LinkParams, body: DealerLinkBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof DealerLinkBody>;
   try {
-    const link = await prisma.$transaction(async (tx) => {
-      const current = await tx.oemDealer.findFirst({ where: { id: String(req.params.linkId), oemId: String(req.params.id) } });
-      if (!current) throw new HttpError(404, 'NOT_FOUND', 'Dealer link not found');
-      const updated = await tx.oemDealer.update({ where: { id: current.id }, data: b });
-      const keys = (['active', 'oemDealerCode'] as const).filter((k) => current[k] !== updated[k]);
+    const dealer = await prisma.$transaction(async (tx) => {
+      const current = await tx.dealer.findFirst({ where: { id: String(req.params.linkId), oemId: String(req.params.id) } });
+      if (!current) throw new HttpError(404, 'NOT_FOUND', 'Dealer not found for this OEM');
+      const updated = await tx.dealer.update({ where: { id: current.id }, data: { ...(b.active !== undefined ? { active: b.active } : {}), ...(b.dealerCode ? { dealerCode: b.dealerCode } : {}), version: { increment: 1 } } });
+      const keys = (['active', 'dealerCode'] as const).filter((k) => current[k] !== updated[k]);
       if (keys.length) {
-        const action = keys.length === 1 && keys[0] === 'active' ? (updated.active ? 'OEM_DEALER_ACTIVATED' : 'OEM_DEALER_DEACTIVATED') : 'OEM_DEALER_UPDATED';
-        await audit(tx, req, action, 'oem_dealer', current.id, Object.fromEntries(keys.map((k) => [k, current[k]])), Object.fromEntries(keys.map((k) => [k, updated[k]])));
+        const action = keys.length === 1 && keys[0] === 'active' ? (updated.active ? 'DEALER_ACTIVATED' : 'DEALER_DEACTIVATED') : 'DEALER_UPDATED';
+        await audit(tx, req, action, 'dealer', current.id, Object.fromEntries(keys.map((k) => [k, current[k]])), Object.fromEntries(keys.map((k) => [k, updated[k]])));
       }
       return updated;
     });
-    res.json({ linkId: link.id, active: link.active, oemDealerCode: link.oemDealerCode });
+    res.json({ id: dealer.id, active: dealer.active, dealerCode: dealer.dealerCode });
   } catch (e) {
-    if (isUnique(e)) throw new HttpError(409, 'DUPLICATE_CODE', 'This code is already used for another dealer of this OEM');
+    if (isUnique(e)) throw new HttpError(409, 'DUPLICATE_DEALER_CODE', 'This OEM already uses this dealer code');
     throw e;
   }
 });

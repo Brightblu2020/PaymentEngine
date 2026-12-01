@@ -84,7 +84,7 @@ describe('dealer master import', () => {
     expect(byRow[4].errors.join()).toMatch(/GSTIN/);
     expect(byRow[5].errors.join()).toMatch(/starts with 29 but Maharashtra is 27/);
     expect(byRow[2].errors.join()).toMatch(/more than once/);
-    expect(await prisma.oemDealer.count({ where: { oemDealerCode: 'HND-B-1' } })).toBe(0); // preview writes nothing
+    expect(await prisma.dealer.count({ where: { dealerCode: 'HND-B-1' } })).toBe(0); // preview writes nothing
   });
 
   it('imports for the OEM (upsert by its dealer_code), keeps history and audit, and serves rejected rows', async () => {
@@ -93,24 +93,23 @@ describe('dealer master import', () => {
     expect(first.body).toMatchObject({ added: 2, updated: 0, rejected: 0 });
     const second = await upload('commit', good.replace('Alpha Honda', 'Alpha Honda Prabhadevi') + '\nBAD-1,Bad,XX,bad,,x,,Nowhere,');
     expect(second.body).toMatchObject({ added: 0, updated: 1, unchanged: 1, rejected: 1 });
-    expect((await prisma.oemDealer.findFirstOrThrow({ where: { oemDealerCode: 'HND-A-1' }, include: { dealer: true } })).dealer.name).toBe('Alpha Honda Prabhadevi');
+    expect((await prisma.dealer.findFirstOrThrow({ where: { oemId: HONDA_OEM_ID, dealerCode: 'HND-A-1' } })).name).toBe('Alpha Honda Prabhadevi');
     expect(await prisma.auditLog.count({ where: { action: 'DEALER_IMPORT' } })).toBe(2);
     const csv = await request(app).get(`/api/v1/dealer-master/imports/${second.body.importId}/rejected.csv`).set('Cookie', admin.cookie);
     expect(csv.text).toMatch(/BAD-1/);
   });
 
   it('can deactivate the OEM\'s dealers missing from the file, never deletes them', async () => {
-    await prisma.booking.create({ data: { chargerSkuId: EXAMPLE_SKU_ID, oemId: HONDA_OEM_ID, oemBookingId: 'HND-USES-B', dealerId: (await prisma.oemDealer.findFirstOrThrow({ where: { oemDealerCode: 'HND-B-1' } })).dealerId } });
+    await prisma.booking.create({ data: { chargerSkuId: EXAMPLE_SKU_ID, oemId: HONDA_OEM_ID, oemBookingId: 'HND-USES-B', dealerId: (await prisma.dealer.findFirstOrThrow({ where: { dealerCode: 'HND-B-1' } })).id } });
     const onlyA = `${HEADER}\nHND-A-1,Alpha Honda Prabhadevi,27AABCA9012G1Z8,a@alpha.in; b@alpha.in,9820000001,1 Road,Mumbai,Maharashtra,400001`;
     const res = await upload('commit', onlyA, true);
     expect(res.body.deactivated).toBeGreaterThanOrEqual(2); // HND-B-1 and BASE-1
-    const b = await prisma.oemDealer.findFirstOrThrow({ where: { oemDealerCode: 'HND-B-1' }, include: { dealer: true } });
-    expect(b.active).toBe(false); // inactive for this OEM
-    expect(b.dealer.active).toBe(true); // the dealership itself stays (other OEMs may use it)
+    const b = await prisma.dealer.findFirstOrThrow({ where: { dealerCode: 'HND-B-1' } });
+    expect(b.active).toBe(false); // deactivated, never deleted (its booking stays)
     const dropdown = await request(app).get('/api/v1/dealers').set('Cookie', ops.cookie);
     expect(dropdown.body.items.map((d: { dealerCode: string }) => d.dealerCode)).toEqual(['HND-A-1']);
     // Reactivate the base dealer for the next tests.
-    await prisma.oemDealer.updateMany({ where: { dealerId }, data: { active: true } });
+    await prisma.dealer.update({ where: { id: dealerId }, data: { active: true } });
   });
 
   it('is Admin only', async () => {

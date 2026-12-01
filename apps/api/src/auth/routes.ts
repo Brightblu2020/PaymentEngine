@@ -47,6 +47,7 @@ authRouter.post('/login', loginLimiter, validate({ body: LoginBody, query: none 
     if (e instanceof AuthError) {
       await audit({ action: 'LOGIN_FAILED', entityType: 'user', after: { email, reason: e.code }, ip: req.ip });
       if (e.code === 'USER_INACTIVE') throw new HttpError(403, 'USER_INACTIVE', 'This account is inactive. Contact an admin');
+      if (e.code === 'ROLE_NOT_ENABLED') throw new HttpError(403, 'ROLE_NOT_ENABLED', 'This role is not enabled yet');
       throw new HttpError(401, 'INVALID_CREDENTIALS', 'Wrong email or password');
     }
     throw e;

@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/db.js';
@@ -7,7 +7,12 @@ import { none, validate } from '../lib/validate.js';
 import { commitImport, previewImport, readDealerFile, rejectedCsv, templateCsv, templateXlsx, validateRow, type RawRow } from '../services/dealerImport.js';
 
 const ListQuery = z
-  .object({ q: z.string().trim().max(100).optional(), status: z.enum(['all', 'active', 'inactive']).default('all'), page: z.coerce.number().int().min(1).max(10_000).default(1) })
+  .object({
+    q: z.string().trim().max(100).optional(),
+    oemId: z.string().uuid().optional(),
+    status: z.enum(['all', 'active', 'inactive']).default('all'),
+    page: z.coerce.number().int().min(1).max(10_000).default(1),
+  })
   .strict();
 const IdParams = z.object({ id: z.string().uuid() });
 const ImportsQuery = z.object({ oemId: z.string().uuid().optional() }).strict();
@@ -34,33 +39,56 @@ const EditBody = z
   })
   .strict();
 
-/** Global dealers (one row per dealership) and the per-OEM upload. Mounted with requireRole('ADMIN'). */
+/**
+ * Dealers (Admin). Dealers are OEM-owned: the list filters by ?oemId (OEM settings → Dealers),
+ * create/edit work on one OEM's dealer, and the upload is per OEM. Mounted with requireRole('ADMIN').
+ */
 export const dealerMasterRouter = Router();
 
 dealerMasterRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
   const q = ListQuery.parse(req.query);
   const contains = q.q ? { contains: q.q, mode: 'insensitive' as const } : undefined;
   const where: Prisma.DealerWhereInput = {
+    ...(q.oemId ? { oemId: q.oemId } : {}),
     ...(q.status === 'active' ? { active: true } : q.status === 'inactive' ? { active: false } : {}),
-    ...(contains ? { OR: [{ name: contains }, { gstin: contains }, { city: contains }, { oemLinks: { some: { oemDealerCode: contains } } }] } : {}),
+    ...(contains ? { OR: [{ name: contains }, { gstin: contains }, { city: contains }, { dealerCode: contains }] } : {}),
   };
+  const oemOnly = q.oemId ? { oemId: q.oemId } : {};
   const [total, items, active, inactive] = await Promise.all([
     prisma.dealer.count({ where }),
-    prisma.dealer.findMany({ where, orderBy: [{ active: 'desc' }, { name: 'asc' }], skip: (q.page - 1) * 20, take: 20, include: { _count: { select: { bookings: true } }, oemLinks: { include: { oem: { select: { id: true, name: true, code: true } } }, orderBy: { createdAt: 'asc' } } } }),
-    prisma.dealer.count({ where: { active: true } }),
-    prisma.dealer.count({ where: { active: false } }),
+    prisma.dealer.findMany({ where, orderBy: [{ active: 'desc' }, { name: 'asc' }], skip: (q.page - 1) * 20, take: 20, include: { _count: { select: { bookings: true } }, oem: { select: { id: true, name: true, code: true } } } }),
+    prisma.dealer.count({ where: { ...oemOnly, active: true } }),
+    prisma.dealer.count({ where: { ...oemOnly, active: false } }),
   ]);
   res.json({
     page: q.page,
     total,
     totalPages: Math.max(1, Math.ceil(total / 20)),
     summary: { active, inactive },
-    items: items.map(({ _count, oemLinks, ...d }) => ({
-      ...d,
-      bookings: _count.bookings,
-      oems: oemLinks.map((l) => ({ linkId: l.id, oemId: l.oem.id, oemName: l.oem.name, oemCode: l.oem.code, dealerCode: l.oemDealerCode, active: l.active })),
-    })),
+    items: items.map(({ _count, ...d }) => ({ ...d, bookings: _count.bookings })),
   });
+});
+
+const CreateBody = EditBody.extend({ oemId: z.string().uuid(), dealerCode: z.string().trim().min(1).max(40) }).omit({ active: true }).strict();
+
+/** Add one dealer to an OEM (OEM settings → Dealers). Same rules as the upload; code unique per OEM. */
+dealerMasterRouter.post('/', validate({ body: CreateBody, query: none }), async (req, res) => {
+  const b = req.body as z.infer<typeof CreateBody>;
+  await assertOem(b.oemId);
+  const raw: RawRow = { dealer_code: b.dealerCode, dealer_name: b.name, gstin: b.gstin, emails: b.emails.join(';'), phone: b.phone ?? '', billing_address: b.billingAddress, city: b.city ?? '', state: b.state, pincode: b.pincode ?? '' };
+  const { errors, dealer } = validateRow(raw);
+  if (errors.length || !dealer) throw new HttpError(422, 'INVALID_DEALER', errors.join('; '), { errors });
+  try {
+    const created = await prisma.$transaction(async (tx) => {
+      const d = await tx.dealer.create({ data: { oemId: b.oemId, dealerCode: dealer.dealerCode, name: dealer.name, gstin: dealer.gstin, emails: dealer.emails, phone: dealer.phone, billingAddress: dealer.billingAddress, city: dealer.city, state: dealer.state, pincode: dealer.pincode } });
+      await tx.auditLog.create({ data: { actorId: req.user!.id, actorRole: req.user!.role, action: 'DEALER_CREATED', entityType: 'dealer', entityId: d.id, after: { oemId: b.oemId, dealerCode: d.dealerCode, name: d.name, gstin: d.gstin }, ip: req.ip } });
+      return d;
+    });
+    res.status(201).json({ id: created.id, dealerCode: created.dealerCode });
+  } catch (e) {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new HttpError(409, 'DUPLICATE_DEALER_CODE', `This OEM already has dealer code ${dealer.dealerCode}`);
+    throw e;
+  }
 });
 
 dealerMasterRouter.patch('/:id', validate({ params: IdParams, body: EditBody, query: none }), async (req, res) => {
@@ -70,7 +98,7 @@ dealerMasterRouter.patch('/:id', validate({ params: IdParams, body: EditBody, qu
   if (!current) throw new HttpError(404, 'NOT_FOUND', 'Dealer not found');
   // Same rules as the upload (GSTIN format and state code, emails, phone, pincode).
   const raw: RawRow = {
-    dealer_code: 'EDIT', // codes live per OEM (oem_dealers); the dealer row itself has none
+    dealer_code: current.dealerCode,
     dealer_name: b.name,
     gstin: b.gstin,
     emails: b.emails.join(';'),

@@ -7,11 +7,23 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+/// BRIGHTBLU: ADMIN, MANAGER, OPERATIONS, ACCOUNTANT. OEM: OEM_USER (read-only); OEM_ADMIN is on hold
+/// (enum only, login refused). DEALER: DEALER_USER reserved for the future dealer view (login refused).
 enum Role {
   ADMIN
   MANAGER
   OPERATIONS
   ACCOUNTANT
+  OEM_USER
+  OEM_ADMIN
+  DEALER_USER
+}
+
+/// Which organisation a user belongs to.
+enum OrgType {
+  BRIGHTBLU
+  OEM
+  DEALER
 }
 
 enum BookingSource {
@@ -154,13 +166,23 @@ enum SerialSource {
 
 model User {
   id           String    @id @default(uuid()) @db.Uuid
+  publicId     String @unique @default(dbgenerated("gen_public_id('usr'::text)")) @map("public_id")
   email        String    @unique
   name         String
+  orgType      OrgType   @default(BRIGHTBLU) @map("org_type")
+  /// Required for OEM and DEALER users: the OEM they belong to.
+  oemId        String?   @map("oem_id") @db.Uuid
+  /// Required for DEALER users.
+  dealerId     String?   @map("dealer_id") @db.Uuid
   role         Role
   passwordHash String?   @map("password_hash")
   active       Boolean   @default(true)
   lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz(6)
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  oem    Oem?    @relation("OemUsers", fields: [oemId], references: [id], onDelete: Restrict)
+  dealer Dealer? @relation("DealerUsers", fields: [dealerId], references: [id], onDelete: Restrict)
 
   bookingsCreated    Booking[]
   requestsCreated    PaymentRequest[]     @relation("RequestCreatedBy")
@@ -185,9 +207,13 @@ model User {
   @@map("users")
 }
 
+/// A dealership as one OEM knows it. Each dealer belongs to exactly one OEM; the same GSTIN may exist
+/// under several OEMs as separate rows. Code unique per OEM.
 model Dealer {
   id             String   @id @default(uuid()) @db.Uuid
   publicId       String @unique @default(dbgenerated("gen_public_id('dlr'::text)")) @map("public_id")
+  oemId          String   @map("oem_id") @db.Uuid
+  dealerCode     String   @map("dealer_code")
   name           String
   emails         String[]
   gstin          String?
@@ -201,12 +227,17 @@ model Dealer {
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   version        Int      @default(1)
 
-  oemLinks  OemDealer[]
+  oem       Oem        @relation(fields: [oemId], references: [id], onDelete: Restrict)
   bookings  Booking[]
   invoices  Invoice[]
   followUps FollowUp[]
+  users     User[]     @relation("DealerUsers")
 
+  @@unique([oemId, dealerCode])
+  /// Lets bookings point at (dealer_id, oem_id): a booking's dealer always belongs to its OEM.
+  @@unique([id, oemId])
   @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "dealers_name_trgm")
+  @@index([dealerCode(ops: raw("gin_trgm_ops"))], type: Gin, map: "dealers_code_trgm")
   @@map("dealers")
 }
 
@@ -243,10 +274,9 @@ model Booking {
   updatedAt                DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
   version                  Int           @default(1)
 
-  dealer         Dealer          @relation(fields: [dealerId], references: [id])
+  /// The dealer belongs to the booking's OEM (composite FK on dealer_id + oem_id).
+  dealer         Dealer          @relation(fields: [dealerId, oemId], references: [id, oemId], onUpdate: Restrict)
   oem            Oem             @relation(fields: [oemId], references: [id])
-  /// The dealer must be linked to the booking's OEM (gives the OEM's dealer code).
-  oemDealer      OemDealer       @relation(fields: [oemId, dealerId], references: [oemId, dealerId], onUpdate: Restrict)
   chargerSku     ChargerSku      @relation(fields: [chargerSkuId], references: [id])
   createdBy      User?           @relation(fields: [createdById], references: [id])
   apiClient      ApiClient?      @relation(fields: [apiClientId], references: [id])
@@ -616,6 +646,10 @@ model Oem {
   logoPath          String?   @map("logo_path")
   /// Overrides the global support contact in this OEM's emails.
   supportContact    String?   @map("support_contact")
+  /// Sender display name on this OEM's emails (the no-reply address stays global).
+  emailSenderName   String?   @map("email_sender_name")
+  /// Show the OEM logo in the email header.
+  emailShowLogo     Boolean   @default(false) @map("email_show_logo")
   createdById       String?   @map("created_by") @db.Uuid
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -623,7 +657,10 @@ model Oem {
 
   createdBy       User?           @relation("OemCreatedBy", fields: [createdById], references: [id])
   dealerImports   DealerImport[]
-  dealerLinks     OemDealer[]
+  dealers         Dealer[]
+  users           User[]          @relation("OemUsers")
+  invoiceSettings OemInvoiceSettings?
+  emailTemplates  OemEmailTemplate[]
   chargerSkuLinks OemChargerSku[]
   pricing         OemPricing?
   bookings        Booking[]
@@ -633,27 +670,6 @@ model Oem {
   preferredBy     User[]          @relation("UserPreferredOem")
 
   @@map("oems")
-}
-
-/// A dealer working with an OEM, with the code that OEM uses for it.
-model OemDealer {
-  id            String   @id @default(uuid()) @db.Uuid
-  oemId         String   @map("oem_id") @db.Uuid
-  dealerId      String   @map("dealer_id") @db.Uuid
-  oemDealerCode String   @map("oem_dealer_code")
-  active        Boolean  @default(true)
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-
-  oem      Oem       @relation(fields: [oemId], references: [id], onDelete: Restrict)
-  dealer   Dealer    @relation(fields: [dealerId], references: [id], onDelete: Restrict)
-  bookings Booking[]
-
-  @@unique([oemId, oemDealerCode])
-  @@unique([oemId, dealerId])
-  @@index([dealerId])
-  @@index([oemDealerCode(ops: raw("gin_trgm_ops"))], type: Gin, map: "oem_dealers_code_trgm")
-  @@map("oem_dealers")
 }
 
 /// Charger SKUs (global master) enabled for an OEM.
@@ -673,12 +689,13 @@ model OemChargerSku {
   @@map("oem_charger_skus")
 }
 
-/// Per-OEM prices; a null field falls back to the global setting. GST rate and company stay global.
+/// Survey and Kit prices of an OEM (required before unlocking; there are no global amounts).
+/// The GST rate stays global (Company & GST). History in settings_history (key oem:<id>:pricing).
 model OemPricing {
   oemId             String   @id @map("oem_id") @db.Uuid
-  surveyAmountPaise BigInt?  @map("survey_amount_paise")
-  kitAmountPaise    BigInt?  @map("kit_amount_paise")
-  gstMode           GstMode? @map("gst_mode")
+  surveyAmountPaise BigInt   @map("survey_amount_paise")
+  kitAmountPaise    BigInt   @map("kit_amount_paise")
+  gstMode           GstMode  @default(INCLUSIVE) @map("gst_mode")
   updatedById       String?  @map("updated_by") @db.Uuid
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   version           Int      @default(1)
@@ -686,6 +703,39 @@ model OemPricing {
   oem Oem @relation(fields: [oemId], references: [id], onDelete: Cascade)
 
   @@map("oem_pricing")
+}
+
+/// Invoice number pattern of an OEM: tokens {BRAND} {CLIENT} {FY} {SEQ:n} and fixed text.
+/// Counter per (oem_id, fy) in invoice_counters. History in settings_history (key oem:<id>:invoice).
+model OemInvoiceSettings {
+  oemId       String   @id @map("oem_id") @db.Uuid
+  pattern     String
+  version     Int      @default(1)
+  updatedById String?  @map("updated_by") @db.Uuid
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  oem Oem @relation(fields: [oemId], references: [id], onDelete: Cascade)
+
+  @@map("oem_invoice_settings")
+}
+
+/// Email templates of an OEM (copied from the defaults when the OEM is created). Sending always uses these.
+/// History in settings_history (key oem:<id>:email:<TEMPLATE>).
+model OemEmailTemplate {
+  id           String   @id @default(uuid()) @db.Uuid
+  oemId        String   @map("oem_id") @db.Uuid
+  templateKey  String   @map("template_key")
+  subject      String
+  body         String
+  keepInThread Boolean  @default(true) @map("keep_in_thread")
+  version      Int      @default(1)
+  updatedById  String?  @map("updated_by") @db.Uuid
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  oem Oem @relation(fields: [oemId], references: [id], onDelete: Cascade)
+
+  @@unique([oemId, templateKey])
+  @@map("oem_email_templates")
 }
 
 /// Restricts a user to some OEMs. No rows for a user = access to all OEMs.

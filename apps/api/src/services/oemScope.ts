@@ -18,7 +18,13 @@ type WithCache = Request & { [CACHE]?: Promise<OemScope> };
 export function getOemScope(req: Request): Promise<OemScope> {
   const r = req as WithCache;
   r[CACHE] ??= (async () => {
-    const userId = req.user!.id;
+    const user0 = req.user!;
+    // OEM (and dealer) users see exactly their own OEM; there is no switcher for them.
+    if (user0.orgType !== 'BRIGHTBLU') {
+      const own = user0.oemId ? [user0.oemId] : [];
+      return { allowed: own, selected: user0.oemId, ids: own };
+    }
+    const userId = user0.id;
     const [access, user] = await Promise.all([
       prisma.userOemAccess.findMany({ where: { userId }, select: { oemId: true } }),
       prisma.user.findUnique({ where: { id: userId }, select: { preferredOemId: true } }),

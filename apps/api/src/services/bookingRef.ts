@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import type { Request } from 'express';
-import { prisma } from '../lib/db.js';
+import { prisma, unscoped } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { assertOemAllowed, getOemScope } from './oemScope.js';
 
@@ -46,25 +46,28 @@ export async function defaultOemId(db: Db = prisma, allowed: string[] | null = n
 /** resolveBooking for a staff request: only among the user's allowed OEMs, and 403 outside them. */
 export async function resolveBookingFor(req: Request, ref: string, db: Db = prisma) {
   const scope = await getOemScope(req);
-  const b = await resolveBooking(ref, db, { oemIds: scope.allowed });
+  // Looked up without the OEM scope so a booking of another OEM gives 403 OEM_FORBIDDEN, not 404.
+  const b = await unscoped(() => resolveBooking(ref, db, { oemIds: scope.allowed }));
   assertOemAllowed(scope, b.oemId);
   return b;
 }
 
 /** 403 unless the record's booking belongs to an OEM the user may access. */
 export async function assertBookingAccess(req: Request, bookingId: string, db: Db = prisma) {
-  const b = await db.booking.findUnique({ where: { id: bookingId }, select: { oemId: true } });
+  const b = await unscoped(() => db.booking.findUnique({ where: { id: bookingId }, select: { oemId: true } }));
   if (b) assertOemAllowed(await getOemScope(req), b.oemId);
 }
 
 /** 403 unless the record (by id) belongs to an OEM the user may access. Missing records pass (the route 404s). */
 export async function assertAccessTo(req: Request, kind: 'request' | 'payment' | 'refund' | 'invoice' | 'commissioning', id: string) {
   const viaStage = { select: { booking: { select: { oemId: true } } } } as const;
-  let oemId: string | undefined;
-  if (kind === 'request') oemId = (await prisma.paymentRequest.findUnique({ where: { id }, select: { bookingStage: viaStage } }))?.bookingStage.booking.oemId;
-  else if (kind === 'payment') oemId = (await prisma.payment.findUnique({ where: { id }, select: { bookingStage: viaStage } }))?.bookingStage.booking.oemId;
-  else if (kind === 'refund') oemId = (await prisma.refund.findUnique({ where: { id }, select: { payment: { select: { bookingStage: viaStage } } } }))?.payment.bookingStage.booking.oemId;
-  else if (kind === 'invoice') oemId = (await prisma.invoice.findUnique({ where: { id }, select: { oemId: true } }))?.oemId;
-  else oemId = (await prisma.commissioning.findUnique({ where: { id }, select: { booking: { select: { oemId: true } } } }))?.booking.oemId;
+  // Unscoped lookup: the point is to tell "another OEM" (403) from "missing" (404).
+  const oemId = await unscoped(async (): Promise<string | undefined> => {
+    if (kind === 'request') return (await prisma.paymentRequest.findUnique({ where: { id }, select: { bookingStage: viaStage } }))?.bookingStage.booking.oemId;
+    if (kind === 'payment') return (await prisma.payment.findUnique({ where: { id }, select: { bookingStage: viaStage } }))?.bookingStage.booking.oemId;
+    if (kind === 'refund') return (await prisma.refund.findUnique({ where: { id }, select: { payment: { select: { bookingStage: viaStage } } } }))?.payment.bookingStage.booking.oemId;
+    if (kind === 'invoice') return (await prisma.invoice.findUnique({ where: { id }, select: { oemId: true } }))?.oemId;
+    return (await prisma.commissioning.findUnique({ where: { id }, select: { booking: { select: { oemId: true } } } }))?.booking.oemId;
+  });
   if (oemId) assertOemAllowed(await getOemScope(req), oemId);
 }

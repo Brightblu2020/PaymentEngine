@@ -1,0 +1,21 @@
+[
+  {
+    "id": "JH07SBB-W-E",
+    "modelName": "J07SBB-W",
+    "modelCode": "JH07SBB-W-E",
+    "chargerType": "7.4 KW",
+    "warrantyPeriodInDays": 1095,
+    "connectorStandard1": "Type 2",
+    "connectorType1": "Socket",
+    "warrantyDetails": {
+      "inclusions": [
+        "No cost on visits if product is under warranty.",
+        "Free of cost spare part replacement under warranty."
+      ],
+      "exclusions": [
+        "The product is being used for any other purpose other than to charge electric vehicle with a Type 2 Plug",
+        "Improper site maintenance or normal wear and tear"
+      ]
+    }
+  }
+]

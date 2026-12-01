@@ -10,27 +10,17 @@ import { istDate, resolveSubject, SUBJECT_WARNING } from '../services/emailThrea
 import { gstBreakdown } from '../services/gst.js';
 import { financialYear, validateInvoiceFormat } from '../services/invoiceNumber.js';
 import { deriveFromGstin, getCompany, getGstRules } from '../services/company.js';
-import { getPricing } from '../services/settings.js';
+import { getGstRate } from '../services/settings.js';
 import { COMMISSIONING_CONFIG_KEY, CommissioningConfigSchema, getCommissioningConfig } from '../services/commissioning.js';
 import { DEFAULTS, getSettings, saveSettings } from '../services/settingsStore.js';
 
 const ADMIN = requireRole('ADMIN');
 const TEMPLATE_KEYS = Object.keys(DEFAULT_TEMPLATES) as [TemplateKey, ...TemplateKey[]];
 
-const PricingBody = z
-  .object({
-    surveyAmountPaise: z.number().int().min(100).max(100_000_000),
-    kitAmountPaise: z.number().int().min(100).max(100_000_000),
-    // GST rate/mode moved to PUT /settings/gst; still accepted here for older clients.
-    gstRate: z.number().min(0).max(28).optional(),
-    gstMode: z.enum(['INCLUSIVE', 'EXCLUSIVE']).optional(),
-  })
-  .strict();
 const Sac = z.string().trim().regex(/^\d{4,8}$/, 'SAC/HSN must be 4-8 digits');
 const GstBody = z
   .object({
     gstRate: z.number().min(0).max(28),
-    gstMode: z.enum(['INCLUSIVE', 'EXCLUSIVE']),
     sac: z.object({ SURVEY: Sac, INSTALLATION_KIT: Sac }).strict(),
     lineDescription: z.object({ SURVEY: z.string().trim().min(3).max(200), INSTALLATION_KIT: z.string().trim().min(3).max(200) }).strict(),
     einvoicingApplicable: z.boolean(),
@@ -74,8 +64,8 @@ export const settingsRouter = Router();
 settingsRouter.use(ADMIN); // the whole Settings area is Admin-only
 
 settingsRouter.get('/', validate({ query: none }), async (_req, res) => {
-  const [pricing, other, history, templates, company, gstRules, commissioning] = await Promise.all([
-    getPricing(),
+  const [gstRate, other, history, templates, company, gstRules, commissioning] = await Promise.all([
+    getGstRate(),
     getSettings(Object.keys(DEFAULTS)),
     prisma.settingsHistory.findMany({ orderBy: { changedAt: 'desc' }, take: 50, include: { changedBy: { select: { name: true } } } }),
     loadTemplates(),
@@ -85,8 +75,8 @@ settingsRouter.get('/', validate({ query: none }), async (_req, res) => {
   ]);
   const format = String(other.invoice_number_format);
   res.json({
-    pricing,
-    preview: { survey: gstBreakdown(pricing.surveyAmountPaise, pricing.gstRate, pricing.gstMode), kit: gstBreakdown(pricing.kitAmountPaise, pricing.gstRate, pricing.gstMode) },
+    // Survey/Kit amounts and GST mode are per OEM (OEM settings → Pricing); only the GST rate is global.
+    pricing: { gstRate },
     invoiceFormat: {
       format,
       brand: other.invoice_brand,
@@ -115,28 +105,13 @@ settingsRouter.get('/', validate({ query: none }), async (_req, res) => {
   });
 });
 
-/** Changes apply to new payment requests and new bookings only; existing ones keep their snapshot. */
-settingsRouter.put('/pricing', validate({ body: PricingBody, query: none }), async (req, res) => {
-  const b = req.body as z.infer<typeof PricingBody>;
-  const changed = await prisma.$transaction((tx) =>
-    saveSettings(
-      tx,
-      { survey_amount_paise: b.surveyAmountPaise, kit_amount_paise: b.kitAmountPaise, ...(b.gstRate != null ? { gst_rate: b.gstRate } : {}), ...(b.gstMode ? { gst_mode: b.gstMode } : {}) },
-      req.user!,
-      req.ip,
-      'pricing',
-    ),
-  );
-  res.json({ changed });
-});
-
 /** GST rules. Apply to new requests and new invoices only. */
 settingsRouter.put('/gst', validate({ body: GstBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof GstBody>;
   const changed = await prisma.$transaction((tx) =>
     saveSettings(
       tx,
-      { gst_rate: b.gstRate, gst_mode: b.gstMode, gst_sac: b.sac, gst_line_description: b.lineDescription, einvoicing_applicable: b.einvoicingApplicable },
+      { gst_rate: b.gstRate, gst_sac: b.sac, gst_line_description: b.lineDescription, einvoicing_applicable: b.einvoicingApplicable },
       req.user!,
       req.ip,
       'gst',
@@ -219,8 +194,7 @@ const SAMPLE_BLOCK = { bookingId: 'HND-TEST-0001', customerName: 'Test Customer'
 settingsRouter.post('/email/test', validate({ body: TestEmailBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof TestEmailBody>;
   const t = await loadTemplates();
-  const p = await getPricing();
-  const g = gstBreakdown(p.surveyAmountPaise, p.gstRate, p.gstMode);
+  const g = gstBreakdown(177000, await getGstRate(), 'INCLUSIVE'); // sample amount for the test email
   const to = b.to ?? req.user!.email;
   const vars: Vars = {
     booking_id: SAMPLE_BLOCK.bookingId,

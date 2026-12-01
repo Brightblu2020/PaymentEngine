@@ -46,7 +46,7 @@ const awaitingFor = (me: { id: string; role: string }): Prisma.RefundWhereInput 
 /** Mounted under /api/v1/refunds */
 export const refundRouter = Router();
 
-refundRouter.get('/', REQUESTERS, validate({ query: ListQuery }), async (req, res) => {
+refundRouter.get('/', requireRole('ADMIN', 'MANAGER', 'OPERATIONS', 'OEM_USER'), validate({ query: ListQuery }), async (req, res) => {
   const q = ListQuery.parse(req.query);
   const me = req.user!;
   const scope = await getOemScope(req);

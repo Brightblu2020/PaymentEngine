@@ -29,6 +29,7 @@ afterAll(() => setEmailSender(original));
 const U: Record<string, { id: string; cookie: string }> = {};
 let hy = '';
 let dealerId = '';
+let hyDealerId = '';
 const ref: Record<string, { id: string; publicId: string }> = {};
 
 const get = (who: string, path: string) => request(app).get(`/api/v1${path}`).set('Cookie', U[who]!.cookie);
@@ -39,7 +40,7 @@ const webhook = (body: object) => {
 
 /** Creates a booking and pays its survey link, so it has a payment and an invoice. */
 async function paidBooking(bookingId: string, oemId: string, payId: string) {
-  const b = await request(app).post('/api/v1/bookings').set('Cookie', U.OPS!.cookie).send({ bookingId, oemId, dealerId, chargerSku: 'JOLT-LITE' });
+  const b = await request(app).post('/api/v1/bookings').set('Cookie', U.OPS!.cookie).send({ bookingId, oemId, dealerId: oemId === hy ? hyDealerId : dealerId, chargerSku: 'JOLT-LITE' });
   expect(b.status).toBe(201);
   ref[bookingId] = { id: b.body.id, publicId: b.body.publicId };
   const r = await request(app).post(`/api/v1/bookings/${b.body.publicId}/stages/SURVEY/requests`).set('Cookie', U.OPS!.cookie).send({});
@@ -59,7 +60,8 @@ beforeAll(async () => {
   U.HY_ACC = await userWithCookie('ACCOUNTANT', 'hy-acc@test.local');
   hy = (await prisma.oem.create({ data: { name: 'Hyundai', code: 'HYUNDAI', invoiceClientCode: 'HY', status: 'ACTIVE', supportContact: 'hyundai-help@brightblu.test' } })).id;
   dealerId = (await createDealer({ name: 'Multi Motors', emails: ['acc@multi.example'], state: 'Maharashtra', gstin: '27AABCM1234F1Z5' }, 'HND-M-1')).id;
-  await prisma.oemDealer.create({ data: { oemId: hy, dealerId, oemDealerCode: 'HY-M-1' } });
+  hyDealerId = (await createDealer({ name: 'Multi Motors', emails: ['hy@multi.example'], state: 'Maharashtra', gstin: '27AABCM1234F1Z5' }, 'HY-M-1', hy)).id;
+  await prisma.oemPricing.create({ data: { oemId: hy, surveyAmountPaise: 177000n, kitAmountPaise: 5723000n } });
   await prisma.oemChargerSku.create({ data: { oemId: hy, chargerSkuId: EXAMPLE_SKU_ID } });
   await paidBooking('HD-1', HONDA_OEM_ID, 'pay_hd_1');
   await paidBooking('HY-1', hy, 'pay_hy_1');
