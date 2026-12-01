@@ -1,0 +1,225 @@
+openapi: 3.1.0
+info:
+  title: BrightBlu Payment Engine – Partner API (DRAFT)
+  version: 0.1.0-draft
+  description: |
+    DRAFT for the future partner integration (e.g. Tata Power CRM). These routes do NOT exist yet;
+    the database groundwork (api_clients, api_keys, idempotency_keys, outbound_webhooks) does.
+
+    Conventions
+    - Resources are identified by public IDs only (bookings: `BK-26-000123`; OEMs: `oem_…`;
+      dealers: `dlr_…`; SKUs by their modelCode). Internal uuids and sequences are never exposed.
+    - Dates are ISO 8601 with offset (UTC `Z` or `+05:30`). Amounts are integer paise (₹1 = 100).
+    - Every POST needs an `Idempotency-Key` header (unique per client). Re-sending the same key with the
+      same body returns the first response; the same key with a different body returns 422.
+    - Errors: `{ "error": { "code": "...", "message": "...", "details": { ... } } }`.
+    - A client sees only the OEMs in its `allowed_oem_ids` and acts only within its `scopes`.
+servers:
+  - url: https://payments.brightblu.example/api
+    description: Placeholder; final host to be agreed.
+security:
+  - ApiKey: []
+paths:
+  /v1/bookings:
+    post:
+      summary: Create a booking
+      description: |
+        Creates a booking for an ACTIVE OEM the client may use, with both payment stages
+        (Survey PAUSE, Installation Kit LOCKED). Duplicate `oem_booking_id` within the OEM → 409.
+        Needs scope `bookings:write`.
+      operationId: createBooking
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BookingCreate' }
+            example:
+              oem: HONDA
+              oem_booking_id: HND-2026-0042
+              dealer_code: HND-PUN-7
+              charger_sku: J07SBB-W
+              customer: { name: Neha Kulkarni, phone: '9820022233', email: neha@example.com }
+              site: { address: 1 FC Road, city: Pune, state: Maharashtra, pincode: '411004' }
+              car_model: Honda Elevate EV
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409':
+          description: DUPLICATE_BOOKING (same oem_booking_id for this OEM) or IDEMPOTENCY_KEY_IN_USE
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: UNKNOWN_SKU, INACTIVE_SKU, SKU_NOT_FOR_OEM, INVALID_DEALER, OEM_NOT_ACTIVE, IDEMPOTENCY_KEY_REUSED
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    get:
+      summary: List bookings (changes feed)
+      description: Bookings of the client's OEMs, newest change first. Needs scope `bookings:read`.
+      operationId: listBookings
+      parameters:
+        - name: oem
+          in: query
+          description: OEM code (e.g. HONDA). Defaults to every OEM the client may use.
+          schema: { type: string }
+        - name: updated_since
+          in: query
+          description: Only bookings changed at or after this instant (use the previous page's max `updated_at`).
+          schema: { type: string, format: date-time }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          description: Opaque cursor from `next_cursor`.
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Booking' }
+                  next_cursor: { type: [string, 'null'] }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+  /v1/bookings/{public_id}:
+    get:
+      summary: Get a booking
+      operationId: getBooking
+      parameters:
+        - name: public_id
+          in: path
+          required: true
+          schema: { type: string, pattern: '^BK-\d{2}-\d{6,}$' }
+          example: BK-26-000123
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    ApiKey:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: '`Authorization: Bearer bbk_<prefix>_<secret>`. Only a hash of the key is stored (api_keys.key_hash).'
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Unique per request attempt series (e.g. a UUID). Stored per client in idempotency_keys.
+      schema: { type: string, minLength: 8, maxLength: 100 }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: UNKNOWN_SKU }
+            message: { type: string }
+            details: { type: object, additionalProperties: true }
+    BookingCreate:
+      type: object
+      required: [oem, oem_booking_id, dealer_code, charger_sku]
+      additionalProperties: false
+      properties:
+        oem: { type: string, description: OEM code, example: HONDA }
+        oem_booking_id: { type: string, maxLength: 40, pattern: '^[A-Za-z0-9][A-Za-z0-9/_-]*$' }
+        dealer_code: { type: string, description: The OEM's code for the dealer }
+        charger_sku: { type: string, description: Charger SKU modelCode, example: J07SBB-W }
+        customer:
+          type: object
+          additionalProperties: false
+          properties:
+            name: { type: string, maxLength: 120 }
+            phone: { type: string, description: 10-digit Indian mobile }
+            email: { type: string, format: email }
+        site:
+          type: object
+          additionalProperties: false
+          properties:
+            address: { type: string, maxLength: 500 }
+            city: { type: string }
+            state: { type: string }
+            pincode: { type: string, pattern: '^[1-9]\d{5}$' }
+        car_model: { type: string, maxLength: 120 }
+        remarks: { type: string, maxLength: 1000 }
+    Money:
+      type: object
+      required: [total_paise, taxable_paise, gst_paise, gst_rate, gst_mode]
+      properties:
+        total_paise: { type: integer, example: 177000 }
+        taxable_paise: { type: integer, example: 150000 }
+        gst_paise: { type: integer, example: 27000 }
+        gst_rate: { type: number, example: 18 }
+        gst_mode: { type: string, enum: [INCLUSIVE, EXCLUSIVE] }
+    Stage:
+      type: object
+      required: [stage, status, amount]
+      properties:
+        stage: { type: string, enum: [SURVEY, INSTALLATION_KIT] }
+        status: { type: string, enum: [PAUSE, INITIATE_SURVEY, LOCKED, KIT_PAYMENT_PENDING, INITIATE_INSTALLATION] }
+        amount: { $ref: '#/components/schemas/Money' }
+        paid_at: { type: [string, 'null'], format: date-time }
+        invoice_number: { type: [string, 'null'], example: BB/HD/26-27/0001 }
+    Booking:
+      type: object
+      required: [public_id, oem, oem_booking_id, dealer, charger_sku, stages, source, created_at, updated_at, version]
+      properties:
+        public_id: { type: string, example: BK-26-000123 }
+        oem: { type: object, properties: { code: { type: string }, name: { type: string } } }
+        oem_booking_id: { type: string, example: HND-2026-0042 }
+        dealer:
+          type: object
+          properties:
+            public_id: { type: string, example: dlr_8f3k2m9q1x7a }
+            dealer_code: { type: string }
+            name: { type: string }
+            gstin: { type: [string, 'null'] }
+        charger_sku:
+          type: object
+          description: Same field names as Firestore charger_master_data.
+          properties:
+            modelCode: { type: string }
+            modelName: { type: string }
+            chargerType: { type: string }
+            warrantyPeriodInDays: { type: integer }
+        customer: { type: object, additionalProperties: true }
+        site: { type: object, additionalProperties: true }
+        car_model: { type: [string, 'null'] }
+        stages:
+          type: array
+          items: { $ref: '#/components/schemas/Stage' }
+        source: { type: string, enum: [MANUAL, API] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer, description: Increments on every change (optimistic locking, sync). }
