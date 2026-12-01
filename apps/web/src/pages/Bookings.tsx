@@ -7,7 +7,7 @@ import { api, type BookingList, type DealerOption } from '../lib/api';
 import { formatCount, formatDate, formatDateTime, formatINR } from '../lib/format';
 import { KIT_STATUSES, STAGE_STATUS, SURVEY_STATUSES } from '../lib/status';
 
-const FILTER_KEYS = ['q', 'surveyStatus', 'kitStatus', 'dealerId', 'details', 'from', 'to'] as const;
+const FILTER_KEYS = ['q', 'surveyStatus', 'kitStatus', 'dealerId', 'skuId', 'details', 'from', 'to'] as const;
 
 function SummaryTile({ label, value, icon, bar, tone }: { label: string; value: number; icon: string; bar: string; tone: string }) {
   return (
@@ -28,6 +28,7 @@ export function Bookings() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [dealers, setDealers] = useState<DealerOption[]>([]);
+  const [skus, setSkus] = useState<{ id: string; skuCode: string; modelName: string }[]>([]);
   const [search, setSearch] = useState(params.get('q') ?? '');
 
   const page = Number(params.get('page') ?? '1') || 1;
@@ -37,6 +38,9 @@ export function Bookings() {
     api<{ items: DealerOption[] }>('/dealers')
       .then((r) => setDealers(r.items))
       .catch(() => setDealers([]));
+    api<{ items: { id: string; skuCode: string; modelName: string }[] }>('/charger-skus')
+      .then((r) => setSkus(r.items))
+      .catch(() => setSkus([]));
   }, []);
 
   useEffect(() => {
@@ -171,6 +175,14 @@ export function Bookings() {
               </option>
             ))}
           </Select>
+          <Select aria-label="Charger SKU" icon="ev_station" value={params.get('skuId') ?? ''} onChange={(e) => setFilter('skuId', e.target.value)}>
+            <option value="">All charger SKUs</option>
+            {skus.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.skuCode} – {s.modelName}
+              </option>
+            ))}
+          </Select>
           <Select aria-label="Details" icon="edit_note" value={params.get('details') ?? ''} onChange={(e) => setFilter('details', e.target.value)}>
             <option value="">Details: All</option>
             <option value="complete">Details: Complete</option>
@@ -203,6 +215,7 @@ export function Bookings() {
                 <Th>Booking ID</Th>
                 <Th>Customer &amp; Vehicle</Th>
                 <Th>Dealer</Th>
+                <Th>Charger SKU</Th>
                 <Th>Survey status</Th>
                 <Th>Kit status</Th>
                 <Th>Last update</Th>
@@ -221,7 +234,7 @@ export function Bookings() {
             }
           >
             {loading && !data ? (
-              <SkeletonRows cols={7} />
+              <SkeletonRows cols={8} />
             ) : (
               data?.items.map((b) => (
                 <Tr key={b.bookingId}>
@@ -248,6 +261,12 @@ export function Bookings() {
                     <div className="flex flex-col">
                       <span className="font-label-ui text-label-ui text-on-surface">{b.dealer.name}</span>
                       <span className="font-label-caps text-label-caps text-bb-mint">{b.dealer.dealerCode}</span>
+                    </div>
+                  </Td>
+                  <Td>
+                    <div className="flex flex-col">
+                      <span className="font-data-mono text-data-mono text-on-surface">{b.chargerSku.modelCode}</span>
+                      <span className="font-body-sm text-body-sm text-on-surface-variant">{b.chargerSku.modelName}</span>
                     </div>
                   </Td>
                   <Td>

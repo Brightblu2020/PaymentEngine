@@ -19,7 +19,6 @@ registerAllJobHandlers();
 const U: Record<string, { id: string; cookie: string }> = {};
 const BOOKING = 'HND-P-1';
 let surveyLinkId = '';
-let surveyQrId = '';
 
 const webhook = (body: object, opts: { eventId?: string; secret?: string } = {}) => {
   const raw = JSON.stringify(body);
@@ -50,7 +49,7 @@ beforeAll(async () => {
   const res = await request(app)
     .post('/api/v1/bookings')
     .set('Cookie', U.OPERATIONS!.cookie)
-    .send({ bookingId: BOOKING, customerName: 'Neha K', phone: '9820022233', email: 'neha@example.com', address: '1 Road', city: 'Pune', state: 'Maharashtra', pincode: '411001', carModel: 'Honda Elevate EV', dealerId: dealer.id });
+    .send({ chargerSku: 'JOLT-LITE', bookingId: BOOKING, customerName: 'Neha K', phone: '9820022233', email: 'neha@example.com', address: '1 Road', city: 'Pune', state: 'Maharashtra', pincode: '411001', carModel: 'Honda Elevate EV', dealerId: dealer.id });
   expect(res.status).toBe(201);
 });
 
@@ -69,12 +68,13 @@ describe('payment requests', () => {
     expect((await request(app).get('/api/v1/invoices').set('Cookie', c)).status).toBe(200);
   });
 
-  it('sends a survey link and a survey QR, saving the GST snapshot and starting an email thread', async () => {
+  it('sends a survey link (QR is rejected), saving the GST snapshot and starting an email thread', async () => {
     const link = await request(app).post(`/api/v1/bookings/${BOOKING}/stages/SURVEY/requests`).set('Cookie', U.OPERATIONS!.cookie).send({ channel: 'RAZORPAY_LINK' });
     expect(link.status).toBe(201);
     expect(link.body.emailError).toBeNull();
-    const qr = await request(app).post(`/api/v1/bookings/${BOOKING}/stages/SURVEY/requests`).set('Cookie', U.OPERATIONS!.cookie).send({ channel: 'RAZORPAY_QR', gst_mode: 'EXCLUSIVE' });
-    expect(qr.status).toBe(201);
+    // UPI QR was removed: any channel other than RAZORPAY_LINK is a validation error.
+    const qr = await request(app).post(`/api/v1/bookings/${BOOKING}/stages/SURVEY/requests`).set('Cookie', U.OPERATIONS!.cookie).send({ channel: 'RAZORPAY_QR' });
+    expect(qr.status).toBe(400);
 
     const l = await prisma.paymentRequest.findUniqueOrThrow({ where: { id: link.body.id } });
     expect(l).toMatchObject({ status: 'SENT', referenceId: `${BOOKING}-SURVEY-1`, gstMode: 'INCLUSIVE', sendCount: 1 });
@@ -84,17 +84,12 @@ describe('payment requests', () => {
     expect(l.emailMessageId).toMatch(/^<.+@brightblu\.test>$/);
     surveyLinkId = l.razorpayLinkId!;
 
-    const q = await prisma.paymentRequest.findUniqueOrThrow({ where: { id: qr.body.id } });
-    expect(q.razorpayQrId).toMatch(/^qr_/);
-    expect(q.qrImagePath).toBe(`qr/${q.id}.png`);
-    expect(Number(q.amountPaise)).toBe(208860); // EXCLUSIVE: 1,770 + 18% = 2,088.60
-    surveyQrId = q.razorpayQrId!;
 
     const audits = await prisma.auditLog.findMany({ where: { entityType: 'payment_request' }, select: { action: true } });
     expect(audits.map((a) => a.action)).toEqual(expect.arrayContaining(['PAYMENT_REQUEST_CREATED', 'PAYMENT_REQUEST_SENT']));
   });
 
-  it('allows only one open request per channel per stage', async () => {
+  it('allows only one open link per stage', async () => {
     const res = await request(app).post(`/api/v1/bookings/${BOOKING}/stages/SURVEY/requests`).set('Cookie', U.OPERATIONS!.cookie).send({ channel: 'RAZORPAY_LINK' });
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('OPEN_REQUEST_EXISTS');
@@ -119,7 +114,7 @@ describe('webhooks', () => {
     expect(await prisma.webhookEvent.count({ where: { signatureValid: false } })).toBe(1);
   });
 
-  it('paid: moves statuses, cancels the other request (first payment wins) and queues jobs', async () => {
+  it('paid: moves statuses, unlocks the kit and queues jobs', async () => {
     const res = await webhook(linkPaid(surveyLinkId, 'pay_survey1', 177000), { eventId: 'evt_paid_1' });
     expect(res.status).toBe(200);
     expect(res.body.outcome).toBe('captured');
@@ -130,11 +125,9 @@ describe('webhooks', () => {
     expect(kit.status).toBe('KIT_PAYMENT_PENDING');
 
     expect((await prisma.paymentRequest.findFirstOrThrow({ where: { razorpayLinkId: surveyLinkId } })).status).toBe('PAID');
-    const qr = await prisma.paymentRequest.findFirstOrThrow({ where: { razorpayQrId: surveyQrId } });
-    expect(qr).toMatchObject({ status: 'CANCELLED', cancelReason: 'OTHER_REQUEST_PAID' });
 
     const jobs = (await prisma.job.findMany({ select: { type: true } })).map((j) => j.type);
-    expect(jobs).toEqual(expect.arrayContaining(['CREATE_INVOICE', 'SEND_RECEIPT', 'CANCEL_GATEWAY_REQUEST']));
+    expect(jobs).toEqual(expect.arrayContaining(['CREATE_INVOICE', 'SEND_RECEIPT']));
   });
 
   it('ignores a duplicate event ID', async () => {
@@ -166,7 +159,7 @@ describe('webhooks', () => {
   });
 
   it('payment.failed records the attempt and emails a same-thread notice', async () => {
-    const kitReq = await request(app).post(`/api/v1/bookings/${BOOKING}/stages/INSTALLATION_KIT/requests`).set('Cookie', U.OPERATIONS!.cookie).send({ channel: 'RAZORPAY_QR' });
+    const kitReq = await request(app).post(`/api/v1/bookings/${BOOKING}/stages/INSTALLATION_KIT/requests`).set('Cookie', U.OPERATIONS!.cookie).send({ channel: 'RAZORPAY_LINK' });
     expect(kitReq.status).toBe(201);
     const res = await webhook({
       event: 'payment.failed',
@@ -183,15 +176,15 @@ describe('webhooks', () => {
     expect(detail.body.stages[1].lastFailure).toMatchObject({ reason: 'Bank declined' });
   });
 
-  it('qr_code.closed while unpaid queues a reissue that joins the same thread', async () => {
-    const old = await prisma.paymentRequest.findFirstOrThrow({ where: { bookingStage: { bookingId: BOOKING, stage: 'INSTALLATION_KIT' }, status: 'SENT' } });
-    const res = await webhook({ event: 'qr_code.closed', payload: { qr_code: { entity: { id: old.razorpayQrId, close_reason: 'on_demand' } } } });
-    expect(res.body.outcome).toBe('reissue_queued');
-    await runDueJobs();
-    const fresh = await prisma.paymentRequest.findFirstOrThrow({ where: { bookingStage: { bookingId: BOOKING, stage: 'INSTALLATION_KIT' }, status: 'SENT' } });
-    expect(fresh.id).not.toBe(old.id);
-    expect(fresh.reissueCount).toBe(1);
-    expect(fresh.emailMessageId).toBe(old.emailMessageId);
+  it('old qr_code.* events are answered 200 and ignored (no retries, no changes)', async () => {
+    const before = await prisma.paymentRequest.count();
+    for (const event of ['qr_code.credited', 'qr_code.closed']) {
+      const res = await webhook({ event, payload: { qr_code: { entity: { id: 'qr_old1' } } } });
+      expect(res.status).toBe(200);
+      expect(res.body.outcome).toBe('ignored');
+    }
+    expect(await prisma.paymentRequest.count()).toBe(before);
+    expect(await prisma.job.count({ where: { type: 'REISSUE_QR' } })).toBe(0);
   });
 });
 

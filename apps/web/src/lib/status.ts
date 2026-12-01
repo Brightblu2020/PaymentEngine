@@ -31,8 +31,6 @@ export const EVENT_LABEL: Record<string, { title: string; tone: ChipTone; dot: s
   KIT_UNLOCKED: { title: 'Installation kit unlocked', tone: 'success', dot: 'bg-bb-status-available' },
   KIT_RELOCKED: { title: 'Installation kit locked again', tone: 'warning', dot: 'bg-bb-status-preparing' },
   STAGE_UNPAID: { title: 'Stage back to unpaid', tone: 'warning', dot: 'bg-bb-status-preparing' },
-  QR_CLOSED: { title: 'QR closed by Razorpay', tone: 'warning', dot: 'bg-bb-status-preparing' },
-  QR_REISSUED: { title: 'New QR issued', tone: 'info', dot: 'bg-bb-status-charging' },
   DUPLICATE_PAYMENT: { title: 'Duplicate payment (needs refund)', tone: 'danger', dot: 'bg-bb-status-faulted' },
   AMOUNT_MISMATCH: { title: 'Amount mismatch', tone: 'danger', dot: 'bg-bb-status-faulted' },
   INVOICE_CREATED: { title: 'Invoice number reserved', tone: 'primary', dot: 'bg-primary-container' },
@@ -70,7 +68,7 @@ export const REFUND_STATUS: Record<string, { label: string; tone: ChipTone; icon
   FAILED: { label: 'Failed', tone: 'danger', icon: 'warning' },
 };
 
-export const CHANNEL_LABEL = { RAZORPAY_LINK: 'Razorpay link', RAZORPAY_QR: 'UPI QR' } as const;
+export const CHANNEL_LABEL = { RAZORPAY_LINK: 'Razorpay link' } as const;
 
 export const STAGE_NAME = { SURVEY: 'Survey', INSTALLATION_KIT: 'Installation Kit' } as const;
 

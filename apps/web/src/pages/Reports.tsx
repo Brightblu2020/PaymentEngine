@@ -15,11 +15,11 @@ type Preview = {
   count: number;
   rows: Record<string, string | number | null>[];
   totals: Record<string, number>;
-  breakdown?: { channel: string; stage: string; count: number; amount: number }[];
+  breakdown?: { stage: string; count: number; amount: number }[];
 };
 
 const TYPES = [
-  { key: 'collections', title: 'Collections', icon: 'payments', text: 'Payments received, by channel and stage, with refunds and net.' },
+  { key: 'collections', title: 'Collections', icon: 'payments', text: 'Payments received, by stage and charger SKU, with refunds and net.' },
   { key: 'invoices', title: 'Invoice register', icon: 'receipt_long', text: 'Taxable value, CGST, SGST, IGST and total per invoice.' },
   { key: 'refunds', title: 'Refunds register', icon: 'currency_exchange', text: 'Every refund with status, reason and approver.' },
   { key: 'settlements', title: 'Razorpay settlements', icon: 'account_balance', text: 'Payouts with fees and UTR, synced by reconciliation.' },
@@ -55,14 +55,19 @@ export function Reports() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [dealers, setDealers] = useState<{ id: string; name: string }[]>([]);
+  const [skus, setSkus] = useState<{ id: string; skuCode: string; modelName: string }[]>([]);
 
-  const filters = new URLSearchParams([...params].filter(([k]) => k !== 'type'));
+  // "channel" is ignored: old bookmarks may still carry it from before UPI QR was removed.
+  const filters = new URLSearchParams([...params].filter(([k]) => k !== 'type' && k !== 'channel'));
   const fq = filters.toString();
 
   useEffect(() => {
     api<{ items: { id: string; name: string }[] }>('/reports/meta/dealers')
       .then((r) => setDealers(r.items))
       .catch(() => setDealers([]));
+    api<{ items: { id: string; skuCode: string; modelName: string }[] }>('/charger-skus')
+      .then((r) => setSkus(r.items))
+      .catch(() => setSkus([]));
   }, []);
 
   useEffect(() => {
@@ -156,10 +161,13 @@ export function Reports() {
               </option>
             ))}
           </Select>
-          <Select aria-label="Channel" icon="link" value={params.get('channel') ?? ''} onChange={(e) => set('channel', e.target.value)}>
-            <option value="">All channels</option>
-            <option value="RAZORPAY_LINK">Razorpay link</option>
-            <option value="RAZORPAY_QR">UPI QR</option>
+          <Select aria-label="Charger SKU" icon="ev_station" value={params.get('skuId') ?? ''} onChange={(e) => set('skuId', e.target.value)}>
+            <option value="">All charger SKUs</option>
+            {skus.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.skuCode} – {s.modelName}
+              </option>
+            ))}
           </Select>
           <Select aria-label="Stage" icon="flag" value={params.get('stage') ?? ''} onChange={(e) => set('stage', e.target.value)}>
             <option value="">Both stages</option>
@@ -188,10 +196,8 @@ export function Reports() {
       {data?.breakdown && data.breakdown.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-space-sm">
           {data.breakdown.map((b) => (
-            <div key={`${b.channel}${b.stage}`} className="animate-rise bg-surface-container-low rounded-xl p-space-md">
-              <span className="font-label-caps text-label-caps text-on-surface-variant">
-                {b.channel.toUpperCase()} • {b.stage.toUpperCase()}
-              </span>
+            <div key={b.stage} className="animate-rise bg-surface-container-low rounded-xl p-space-md">
+              <span className="font-label-caps text-label-caps text-on-surface-variant">{b.stage.toUpperCase()}</span>
               <div className="font-headline-md text-headline-md font-bold text-on-surface"><Money v={b.amount} /></div>
               <span className="font-data-mono text-data-mono text-on-surface-variant">{b.count} payments (net of refunds)</span>
             </div>

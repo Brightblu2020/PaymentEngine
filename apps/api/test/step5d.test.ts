@@ -40,9 +40,9 @@ const sendRequest = async (bookingId: string, stage: string, channel = 'RAZORPAY
   expect(r.status).toBe(201);
   return prisma.paymentRequest.findUniqueOrThrow({ where: { id: r.body.id } });
 };
-const pay = async (req: { razorpayLinkId: string | null; razorpayQrId: string | null; amountPaise: bigint }, payId: string) => {
+const pay = async (req: { razorpayLinkId: string | null; amountPaise: bigint }, payId: string) => {
   const payment = { entity: { id: payId, amount: Number(req.amountPaise), method: 'upi' } };
-  await webhook(req.razorpayLinkId ? { event: 'payment_link.paid', payload: { payment_link: { entity: { id: req.razorpayLinkId } }, payment } } : { event: 'qr_code.credited', payload: { qr_code: { entity: { id: req.razorpayQrId } }, payment } });
+  await webhook({ event: 'payment_link.paid', payload: { payment_link: { entity: { id: req.razorpayLinkId } }, payment } });
   await runDueJobs();
 };
 const logs = (bookingId: string) => prisma.emailLog.findMany({ where: { bookingId, status: 'SENT' }, orderBy: { createdAt: 'asc' } });
@@ -55,7 +55,7 @@ beforeAll(async () => {
   manager = await userWithCookie('MANAGER');
   admin = await userWithCookie('ADMIN');
   dealerId = (await prisma.dealer.create({ data: { name: 'Thread Honda', dealerCode: 'TH-1', emails: ['accounts@thread.example'], state: 'Maharashtra', gstin: '27AABCA9012G1Z8' } })).id;
-  for (const id of [B, 'HND-THREAD-2']) await request(app).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ bookingId: id, dealerId }).expect(201);
+  for (const id of [B, 'HND-THREAD-2']) await request(app).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ chargerSku: 'JOLT-LITE', bookingId: id, dealerId }).expect(201);
 });
 
 afterAll(() => setEmailSender(original));
@@ -108,11 +108,9 @@ describe('cancellation emails', () => {
     expect(mail.text).toMatch(/Wrong amount quoted/);
   });
 
-  it('the automatic close of the other channel after a payment sends no cancellation email', async () => {
+  it('paying a link sends no cancellation email', async () => {
     const link = await sendRequest('HND-THREAD-2', 'SURVEY', 'RAZORPAY_LINK');
-    await sendRequest('HND-THREAD-2', 'SURVEY', 'RAZORPAY_QR');
     await pay(link, 'pay_thread2_survey');
-    expect(await prisma.paymentRequest.count({ where: { bookingStage: { bookingId: 'HND-THREAD-2' }, cancelReason: 'OTHER_REQUEST_PAID' } })).toBe(1);
     expect((await logs('HND-THREAD-2')).map((l) => l.template)).not.toContain('PAYMENT_CANCELLED');
   });
 });

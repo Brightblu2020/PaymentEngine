@@ -184,7 +184,7 @@ export async function dealerDuesDetail(dealerId: string) {
     prisma.paymentRequest.findMany({
       where: { status: 'SENT', bookingStage: { booking: { dealerId } } },
       orderBy: { createdAt: 'asc' },
-      include: { bookingStage: { include: { booking: { select: { bookingId: true, customerName: true } } } } },
+      include: { bookingStage: { include: { booking: { select: { bookingId: true, customerName: true, chargerSku: { select: { skuCode: true, modelName: true } } } } } } },
     }),
     prisma.followUp.findMany({ where: { dealerId }, orderBy: { createdAt: 'desc' }, take: 50, include: { createdBy: { select: { name: true } } } }),
     prisma.payment.findMany({
@@ -202,8 +202,8 @@ export async function dealerDuesDetail(dealerId: string) {
       requestId: r.id,
       bookingId: r.bookingStage.booking.bookingId,
       customerName: r.bookingStage.booking.customerName,
+      chargerSku: r.bookingStage.booking.chargerSku,
       stage: r.bookingStage.stage,
-      channel: r.channel,
       amountPaise: toPaise(r.amountPaise),
       createdAt: r.createdAt,
       lastSentAt: r.lastSentAt,

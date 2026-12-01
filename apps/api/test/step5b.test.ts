@@ -6,7 +6,7 @@ import { prisma } from '../src/lib/db.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { signWebhook } from '../src/services/razorpay/index.js';
-import { resetDb, seedPricing, userWithCookie } from './helpers.js';
+import { resetDb, seedPricing, userWithCookie, EXAMPLE_SKU_ID } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -29,7 +29,7 @@ const webhook = (body: object) => {
 
 /** Creates a booking with only ID + dealer, sends a survey link and pays it through a webhook. */
 async function paidSurvey(bookingId: string) {
-  await request(app).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ bookingId, dealerId }).expect(201);
+  await request(app).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ chargerSku: 'JOLT-LITE', bookingId, dealerId }).expect(201);
   const r = await request(app).post(`/api/v1/bookings/${bookingId}/stages/SURVEY/requests`).set('Cookie', ops.cookie).send({ channel: 'RAZORPAY_LINK' });
   const req = await prisma.paymentRequest.findUniqueOrThrow({ where: { id: r.body.id } });
   await webhook({ event: 'payment_link.paid', payload: { payment_link: { entity: { id: req.razorpayLinkId } }, payment: { entity: { id: `pay_${bookingId}`, amount: 177000, method: 'upi' } } } });
@@ -49,7 +49,7 @@ beforeAll(async () => {
 
 describe('optional customer details', () => {
   it('creates a booking with only Booking ID and dealer, marked incomplete', async () => {
-    const res = await request(app).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ bookingId: 'HND-MIN-1', dealerId, customerName: '', phone: '' });
+    const res = await request(app).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ chargerSku: 'JOLT-LITE', bookingId: 'HND-MIN-1', dealerId, customerName: '', phone: '' });
     expect(res.status).toBe(201);
     const b = await prisma.booking.findUniqueOrThrow({ where: { bookingId: 'HND-MIN-1' } });
     expect(b).toMatchObject({ customerName: null, phone: null, oemId: '00000000-0000-4000-8000-000000000001' });
@@ -59,7 +59,7 @@ describe('optional customer details', () => {
   });
 
   it('still validates optional fields when they are filled', async () => {
-    const res = await request(app).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ bookingId: 'HND-MIN-2', dealerId, phone: '12345', email: 'nope', pincode: '12' });
+    const res = await request(app).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ chargerSku: 'JOLT-LITE', bookingId: 'HND-MIN-2', dealerId, phone: '12345', email: 'nope', pincode: '12' });
     expect(res.status).toBe(400);
     expect(Object.keys(res.body.error.details)).toEqual(expect.arrayContaining(['phone', 'email', 'pincode']));
   });
@@ -100,7 +100,7 @@ describe('dealer master import', () => {
   });
 
   it('can deactivate dealers missing from the file, never deletes them', async () => {
-    await prisma.booking.create({ data: { bookingId: 'HND-USES-B', dealerId: (await prisma.dealer.findUniqueOrThrow({ where: { dealerCode: 'HND-B-1' } })).id } });
+    await prisma.booking.create({ data: { chargerSkuId: EXAMPLE_SKU_ID, bookingId: 'HND-USES-B', dealerId: (await prisma.dealer.findUniqueOrThrow({ where: { dealerCode: 'HND-B-1' } })).id } });
     const onlyA = `${HEADER}\nHND-A-1,Alpha Honda Prabhadevi,27AABCA9012G1Z8,a@alpha.in; b@alpha.in,9820000001,1 Road,Mumbai,Maharashtra,400001`;
     const res = await upload('commit', onlyA, true);
     expect(res.body.deactivated).toBeGreaterThanOrEqual(2); // HND-B-1 and BASE-1

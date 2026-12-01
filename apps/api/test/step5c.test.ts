@@ -9,7 +9,7 @@ import { dealerDues } from '../src/services/dealerDues.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { signWebhook } from '../src/services/razorpay/index.js';
-import { resetDb, seedPricing, userWithCookie } from './helpers.js';
+import { resetDb, seedPricing, userWithCookie, EXAMPLE_SKU_ID } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -25,7 +25,7 @@ let dealerB = '';
 async function pendingRequest(bookingId: string, dealerId: string, ageDays: number, amountPaise = 177000) {
   const createdAt = new Date(Date.now() - ageDays * DAY);
   await prisma.booking.create({
-    data: {
+    data: { chargerSkuId: EXAMPLE_SKU_ID,
       bookingId,
       dealerId,
       stages: {
@@ -86,7 +86,7 @@ describe('dealer dues', () => {
 
   it('a resend auto-logs a RESEND follow-up (with audit)', async () => {
     // Needs a real (mock-gateway) request so the resend can email.
-    await request(app).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ bookingId: 'HND-RS-1', dealerId: dealerA }).expect(201);
+    await request(app).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ chargerSku: 'JOLT-LITE', bookingId: 'HND-RS-1', dealerId: dealerA }).expect(201);
     const sent = await request(app).post('/api/v1/bookings/HND-RS-1/stages/SURVEY/requests').set('Cookie', ops.cookie).send({ channel: 'RAZORPAY_LINK' });
     await request(app).post(`/api/v1/payment-requests/${sent.body.id}/resend`).set('Cookie', ops.cookie).expect(200);
     const f = await prisma.followUp.findFirstOrThrow({ where: { paymentRequestId: sent.body.id } });
@@ -141,7 +141,7 @@ describe('GST & company settings', () => {
     expect(splitGst(27000, dealerStateCode({ gstin: '29AABCD1234E1Z5', state: null }), '29')).toEqual({ cgstPaise: 13500, sgstPaise: 13500, igstPaise: 0 });
 
     // End to end: a Maharashtra dealer is now inter-state -> IGST on the invoice.
-    await request(app).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ bookingId: 'HND-GST-1', dealerId: dealerA }).expect(201);
+    await request(app).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ chargerSku: 'JOLT-LITE', bookingId: 'HND-GST-1', dealerId: dealerA }).expect(201);
     const r = await request(app).post('/api/v1/bookings/HND-GST-1/stages/SURVEY/requests').set('Cookie', ops.cookie).send({ channel: 'RAZORPAY_LINK' });
     const req = await prisma.paymentRequest.findUniqueOrThrow({ where: { id: r.body.id } });
     const raw = JSON.stringify({ event: 'payment_link.paid', payload: { payment_link: { entity: { id: req.razorpayLinkId } }, payment: { entity: { id: 'pay_gst1', amount: 177000 } } } });

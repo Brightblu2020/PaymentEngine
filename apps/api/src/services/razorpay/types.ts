@@ -26,13 +26,9 @@ export interface RazorpayClient {
     notes: Record<string, string>;
   }): Promise<{ id: string; shortUrl: string }>;
   cancelPaymentLink(id: string): Promise<void>;
-  createUpiQr(input: { amountPaise: number; name: string; description: string; notes: Record<string, string> }): Promise<{ id: string; image: Buffer; closeBy: Date | null }>;
-  closeQr(id: string): Promise<void>;
   createRefund(input: { paymentId: string; amountPaise: number; notes: Record<string, string> }): Promise<{ id: string; status: string }>;
   /** Poller: current link status and its payments. */
   fetchLink(id: string): Promise<{ status: string; payments: GatewayPayment[] }>;
-  /** Poller: current QR status and its payments. */
-  fetchQr(id: string): Promise<{ status: string; closeReason: string | null; payments: GatewayPayment[] }>;
   /** Reconciliation: payments created in [from, to). Includes notes when Razorpay has them. */
   listPayments(from: Date, to: Date): Promise<(GatewayPayment & { notes?: Record<string, string> | unknown[] | null })[]>;
   listRefunds(from: Date, to: Date): Promise<GatewayRefund[]>;

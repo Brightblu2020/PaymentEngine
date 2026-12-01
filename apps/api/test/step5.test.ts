@@ -40,7 +40,7 @@ beforeAll(async () => {
   await request(app)
     .post('/api/v1/bookings')
     .set('Cookie', ops.cookie)
-    .send({ bookingId: 'HND-R-1', customerName: 'Recon Test', phone: '9820011155', email: 'r@example.com', address: '1 Rd', city: 'Pune', state: 'Maharashtra', pincode: '411001', carModel: 'Honda e:Ny1', dealerId: dealer.id })
+    .send({ chargerSku: 'JOLT-LITE', bookingId: 'HND-R-1', customerName: 'Recon Test', phone: '9820011155', email: 'r@example.com', address: '1 Rd', city: 'Pune', state: 'Maharashtra', pincode: '411001', carModel: 'Honda e:Ny1', dealerId: dealer.id })
     .expect(201);
 });
 
@@ -48,7 +48,7 @@ afterAll(() => setRazorpayClient(new MockRazorpayClient()));
 
 describe('reconciliation', () => {
   it('finds a payment Razorpay has but we missed, processes it once, and marks the item resolved', async () => {
-    const req = await request(app).post('/api/v1/bookings/HND-R-1/stages/SURVEY/requests').set('Cookie', ops.cookie).send({ channel: 'RAZORPAY_QR' });
+    const req = await request(app).post('/api/v1/bookings/HND-R-1/stages/SURVEY/requests').set('Cookie', ops.cookie).send({ channel: 'RAZORPAY_LINK' });
     expect(req.status).toBe(201);
     client.extra = [{ id: 'pay_missed1', amount: 177000, status: 'captured', method: 'upi', created_at: Math.floor(Date.now() / 1000), notes: { payment_request_id: req.body.id } }];
 
@@ -126,7 +126,7 @@ describe('settings', () => {
   it('new requests use the current settings price (only new requests are affected)', async () => {
     const preview = await request(app).get('/api/v1/bookings/HND-R-1/stages/INSTALLATION_KIT/requests/preview?channel=RAZORPAY_LINK').set('Cookie', ops.cookie);
     expect(preview.body.gst.totalPaise).toBe(5723000);
-    const oldReq = await prisma.paymentRequest.findFirstOrThrow({ where: { razorpayQrId: { not: null } } });
+    const oldReq = await prisma.paymentRequest.findFirstOrThrow({ where: { bookingStage: { bookingId: 'HND-R-1', stage: 'SURVEY' } }, orderBy: { createdAt: 'asc' } });
     expect(Number(oldReq.amountPaise)).toBe(177000); // the request sent before the change keeps its amount
   });
 });

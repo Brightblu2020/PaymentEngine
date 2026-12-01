@@ -2,12 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button, Card, Icon, PageHeader, StatusChip, cx } from '../components/ui';
 import { api, ApiError, type Gst } from '../lib/api';
 import { DealerMaster } from './DealerMaster';
+import { ChargerSkus } from './ChargerSkus';
 import { EmailSettings, type EmailData } from './EmailSettings';
 import { GstCompany, type CompanyData } from './GstCompany';
 import { formatDateTime, formatINR } from '../lib/format';
 
-type TemplateKey = 'PAYMENT_REQUEST_LINK' | 'PAYMENT_REQUEST_QR' | 'PAYMENT_FAILED' | 'RECEIPT' | 'PAYMENT_RECEIVED';
-type Template = { subject: string; body: string };
 type Data = {
   pricing: { surveyAmountPaise: number; kitAmountPaise: number; gstRate: number; gstMode: 'INCLUSIVE' | 'EXCLUSIVE' };
   invoiceFormat: { format: string; brand: string; client: string; version: number; currentFy: string };
@@ -24,15 +23,8 @@ const TABS = [
   { key: 'database', label: 'Read source', icon: 'database' },
   { key: 'email', label: 'Email', icon: 'mail' },
   { key: 'dealers', label: 'Dealer master', icon: 'storefront' },
+  { key: 'skus', label: 'Charger SKUs', icon: 'ev_station' },
 ] as const;
-
-const TEMPLATE_LABEL: Record<TemplateKey, string> = {
-  PAYMENT_REQUEST_LINK: 'Payment request (link)',
-  PAYMENT_REQUEST_QR: 'Payment request (UPI QR)',
-  PAYMENT_FAILED: 'Payment failed',
-  RECEIPT: 'Receipt (with invoice)',
-  PAYMENT_RECEIVED: 'Payment received (invoice follows)',
-};
 
 /** Same maths as the API's gstBreakdown. */
 function gst(amount: number, rate: number, mode: 'INCLUSIVE' | 'EXCLUSIVE'): Gst {
@@ -76,8 +68,6 @@ export function Settings() {
   const [brand, setBrand] = useState('');
   const [client, setClient] = useState('');
   const [support, setSupport] = useState('');
-  const [templates, setTemplates] = useState<Record<TemplateKey, Template> | null>(null);
-  const [tplKey, setTplKey] = useState<TemplateKey>('PAYMENT_REQUEST_LINK');
 
   const load = () =>
     api<Data>('/settings')
@@ -91,7 +81,6 @@ export function Settings() {
         setBrand(d.invoiceFormat.brand);
         setClient(d.invoiceFormat.client);
         setSupport(d.email.supportContact);
-        setTemplates(d.email.templates as unknown as Record<TemplateKey, Template>);
       })
       .catch((e: Error) => setMsg({ ok: false, text: e.message }));
   useEffect(() => {
@@ -117,24 +106,8 @@ export function Settings() {
   const r = Number(rate);
   const formatHistory = data?.history.filter((h) => h.key === 'invoice_number_format') ?? [];
 
-  if (!data || !templates) return <div className="p-space-lg font-data-mono text-data-mono text-on-surface-variant">{msg?.text ?? 'Loading settings…'}</div>;
+  if (!data) return <div className="p-space-lg font-data-mono text-data-mono text-on-surface-variant">{msg?.text ?? 'Loading settings…'}</div>;
 
-  const tpl = templates[tplKey];
-  const isRequestTpl = tplKey === 'PAYMENT_REQUEST_LINK' || tplKey === 'PAYMENT_REQUEST_QR';
-  const sample: Record<string, string> = {
-    dealerName: 'Arya Honda Mumbai',
-    bookingId: 'HND-2026-0001',
-    customerName: 'Neha Kulkarni',
-    vehicle: 'Honda Elevate EV',
-    stage: 'Site Survey',
-    amount: formatINR(data.pricing.surveyAmountPaise),
-    taxable: formatINR(gst(data.pricing.surveyAmountPaise, data.pricing.gstRate, data.pricing.gstMode).taxablePaise),
-    gst: formatINR(gst(data.pricing.surveyAmountPaise, data.pricing.gstRate, data.pricing.gstMode).gstPaise),
-    invoiceNumber: 'BB/HD/26-27/0001',
-    reason: 'Payment declined by the bank',
-    supportContact: support,
-  };
-  const fill = (t: string) => t.replace(/\{\{(\w+)\}\}/g, (m, k: string) => sample[k] ?? m);
 
   return (
     <div className="flex flex-col p-space-lg gap-space-lg">
@@ -297,9 +270,10 @@ export function Settings() {
       {tab === 'email' && <EmailSettings email={data.email} onSaved={load} />}
 
       {tab === 'dealers' && <DealerMaster />}
+      {tab === 'skus' && <ChargerSkus />}
       {tab === 'gst' && <GstCompany data={data} onSaved={load} />}
 
-      <Card className={cx('p-space-lg', tab === 'dealers' && 'hidden')}>
+      <Card className={cx('p-space-lg', (tab === 'dealers' || tab === 'skus') && 'hidden')}>
         <span className="font-label-caps text-label-caps text-on-surface-variant">RECENT CHANGES (ALL SETTINGS)</span>
         {data.history.length === 0 ? (
           <p className="font-body-sm text-body-sm text-outline mt-1">No changes yet.</p>

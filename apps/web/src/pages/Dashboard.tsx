@@ -35,7 +35,6 @@ const paymentStatus: Record<PaymentRow['status'], { tone: ChipTone; icon: string
   CANCELLED: { tone: 'danger', icon: 'cancel', label: 'Cancelled' },
 };
 
-const channelLabel = { RAZORPAY_LINK: 'Razorpay link', RAZORPAY_QR: 'Razorpay UPI QR' } as const;
 
 function PipelineBar({ p }: { p: DashboardData['pipeline'] }) {
   const total = p.kitLocked + p.kitUnlocked + p.kitPaid;
@@ -340,7 +339,6 @@ export function Dashboard() {
               <Th>Customer &amp; Dealer</Th>
               <Th>Stage</Th>
               <Th align="right">Amount</Th>
-              <Th>Channel</Th>
               <Th>Status</Th>
               <Th>Last Update (IST)</Th>
             </>
@@ -367,12 +365,6 @@ export function Dashboard() {
                 </Td>
                 <Td align="right" className="font-data-mono text-data-mono font-semibold whitespace-nowrap">
                   {formatINR(r.amountPaise)}
-                </Td>
-                <Td className="font-data-mono text-data-mono text-on-surface-variant whitespace-nowrap">
-                  <span className="inline-flex items-center gap-1">
-                    <Icon name={r.channel === 'RAZORPAY_QR' ? 'qr_code_2' : 'link'} className="text-sm text-secondary" />
-                    {channelLabel[r.channel]}
-                  </span>
                 </Td>
                 <Td>
                   <StatusChip tone={s.tone} icon={s.icon}>

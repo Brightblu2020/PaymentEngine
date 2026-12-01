@@ -18,6 +18,7 @@ let dealerId = '';
 let inactiveDealerId = '';
 
 const validBooking = (bookingId: string) => ({
+  chargerSku: 'JOLT-LITE',
   bookingId,
   customerName: 'Asha Menon',
   phone: '+91 98450 12345',

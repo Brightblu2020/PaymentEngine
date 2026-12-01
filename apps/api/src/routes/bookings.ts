@@ -6,7 +6,10 @@ import { HttpError } from '../lib/errors.js';
 import { toPaise } from '../lib/money.js';
 import { none, validate } from '../lib/validate.js';
 import { gstBreakdown } from '../services/gst.js';
+import { bookingSkuView } from '../services/charger-sku.mapper.js';
+import { resolveChargerSku } from '../services/chargerSkus.js';
 import { canRequestPayment } from '../services/interlock.js';
+import { canDecideRefund } from '../services/refunds.js';
 import { getPricing } from '../services/settings.js';
 
 const PAGE_SIZE = 20;
@@ -47,28 +50,47 @@ const CustomerFields = {
   remarks: opt(z.string().trim().max(1000)),
 };
 
+/** Charger model (SKU): its modelCode (sku_code) or its id. Required on create. */
+const ChargerSkuField = z.string({ required_error: 'Select a charger model (SKU)' }).trim().min(1, 'Select a charger model (SKU)').max(60);
+
+/** Tata Power will send `charger_sku` (modelCode); the web app sends `chargerSku`. Both are accepted. */
+const skuAlias = (v: unknown) => {
+  if (v && typeof v === 'object' && !Array.isArray(v) && 'charger_sku' in v) {
+    const { charger_sku, ...rest } = v as Record<string, unknown>;
+    return 'chargerSku' in rest ? v : { ...rest, chargerSku: charger_sku };
+  }
+  return v;
+};
+
 /** Fields that make a booking's customer/site details "complete" (email and remarks stay optional). */
 export const DETAIL_FIELDS = ['customerName', 'phone', 'address', 'city', 'state', 'pincode', 'carModel'] as const;
 export const detailsComplete = (b: Record<(typeof DETAIL_FIELDS)[number], string | null>) => DETAIL_FIELDS.every((k) => !!b[k]);
 
-export const CreateBookingBody = z
-  .object({
-    bookingId: z
-      .string()
-      .trim()
-      .min(1, 'Required')
-      .max(40)
-      .regex(/^[A-Za-z0-9][A-Za-z0-9/_-]*$/, 'Use letters, numbers, - / _ only')
-      .transform((v) => v.toUpperCase()),
-    ...CustomerFields,
-  })
-  .strict();
+export const CreateBookingBody = z.preprocess(
+  skuAlias,
+  z
+    .object({
+      bookingId: z
+        .string()
+        .trim()
+        .min(1, 'Required')
+        .max(40)
+        .regex(/^[A-Za-z0-9][A-Za-z0-9/_-]*$/, 'Use letters, numbers, - / _ only')
+        .transform((v) => v.toUpperCase()),
+      ...CustomerFields,
+      chargerSku: ChargerSkuField,
+    })
+    .strict(),
+);
 
-const UpdateBookingBody = z
-  .object(CustomerFields)
-  .partial()
-  .strict()
-  .refine((o) => Object.keys(o).length > 0, 'Nothing to update');
+const UpdateBookingBody = z.preprocess(
+  skuAlias,
+  z
+    .object({ ...CustomerFields, chargerSku: ChargerSkuField })
+    .partial()
+    .strict()
+    .refine((o) => Object.keys(o).length > 0, 'Nothing to update'),
+);
 
 const DateParam = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
 
@@ -78,6 +100,7 @@ const ListQuery = z
     surveyStatus: z.enum(STAGE_STATUSES).optional(),
     kitStatus: z.enum(STAGE_STATUSES).optional(),
     dealerId: z.string().uuid().optional(),
+    skuId: z.string().uuid().optional(),
     details: z.enum(['complete', 'incomplete']).optional(),
     from: DateParam.optional(),
     to: DateParam.optional(),
@@ -149,6 +172,7 @@ bookingRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
   if (f.surveyStatus) and.push({ stages: { some: { stage: 'SURVEY', status: f.surveyStatus } } });
   if (f.kitStatus) and.push({ stages: { some: { stage: 'INSTALLATION_KIT', status: f.kitStatus } } });
   if (f.dealerId) and.push({ dealerId: f.dealerId });
+  if (f.skuId) and.push({ chargerSkuId: f.skuId });
   if (f.details === 'complete') and.push(...DETAIL_FIELDS.map((k) => ({ [k]: { not: null } })));
   if (f.details === 'incomplete') and.push({ OR: DETAIL_FIELDS.map((k) => ({ [k]: null })) });
   if (f.from) and.push({ createdAt: { gte: istDayStart(f.from) } });
@@ -164,6 +188,7 @@ bookingRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
       take: PAGE_SIZE,
       include: {
         dealer: { select: { id: true, name: true, dealerCode: true } },
+        chargerSku: { select: { id: true, skuCode: true, modelName: true } },
         stages: { select: { stage: true, status: true, amountPaise: true, paidAt: true } },
       },
     }),
@@ -193,6 +218,7 @@ bookingRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
         customerName: b.customerName,
         phone: b.phone,
         carModel: b.carModel,
+        chargerSku: { id: b.chargerSku.id, modelCode: b.chargerSku.skuCode, modelName: b.chargerSku.modelName },
         city: b.city,
         dealer: b.dealer,
         surveyStatus: survey?.status ?? null,
@@ -218,12 +244,15 @@ bookingRouter.post('/', validate({ body: CreateBookingBody, query: none }), asyn
       const existing = await tx.booking.findUnique({ where: { bookingId: body.bookingId }, select: { bookingId: true } });
       if (existing) duplicate(existing.bookingId);
       await assertActiveDealer(tx, body.dealerId);
+      const { chargerSku: skuInput, ...fields } = body;
+      const sku = await resolveChargerSku(tx, skuInput);
       const pricing = await getPricing(tx);
       const now = new Date();
 
       const created = await tx.booking.create({
         data: {
-          ...body,
+          ...fields,
+          chargerSkuId: sku.id,
           source: 'MANUAL',
           createdById: actor.id,
           stages: {
@@ -238,7 +267,7 @@ bookingRouter.post('/', validate({ body: CreateBookingBody, query: none }), asyn
 
       const base = { actorId: actor.id, actorRole: actor.role, ip: req.ip };
       await tx.auditLog.create({
-        data: { ...base, action: 'BOOKING_CREATED', entityType: 'booking', entityId: created.bookingId, after: { ...body, source: 'MANUAL' } },
+        data: { ...base, action: 'BOOKING_CREATED', entityType: 'booking', entityId: created.bookingId, after: { ...fields, chargerSkuId: sku.id, chargerSkuCode: sku.skuCode, source: 'MANUAL' } },
       });
       for (const s of created.stages) {
         await tx.auditLog.create({
@@ -268,6 +297,7 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
     where: { bookingId: id },
     include: {
       dealer: true,
+      chargerSku: true,
       createdBy: { select: { name: true, role: true } },
       stages: {
         include: {
@@ -357,10 +387,7 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
           gstMode: r.gstMode,
           referenceId: r.referenceId,
           shortUrl: r.shortUrl,
-          hasQr: !!r.qrImagePath,
-          qrCloseBy: r.qrCloseBy,
           sendCount: r.sendCount,
-          reissueCount: r.reissueCount,
           cancelReason: r.cancelReason,
           createdAt: r.createdAt,
           lastSentAt: r.lastSentAt,
@@ -389,13 +416,15 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
               amountPaise: toPaise(r.amountPaise),
               reason: r.reason,
               kitAlreadyPaid: r.kitAlreadyPaid,
+              selfApproved: r.selfApproved,
               failureReason: r.failureReason,
               decisionNote: r.decisionNote,
               createdAt: r.createdAt,
               requestedBy: r.requestedBy.name,
               approvedBy: r.approvedBy?.name ?? null,
-              // Manager only, never their own request (the API enforces this too).
-              canDecide: req.user!.role === 'MANAGER' && r.status === 'REQUESTED' && r.requestedBy.id !== req.user!.id,
+              requestedById: r.requestedBy.id,
+              // Manager (not their own) or the Admin who raised it; the API enforces this too.
+              canDecide: r.status === 'REQUESTED' && canDecideRefund(req.user!, r.requestedBy.id),
             })),
           };
         }),
@@ -415,6 +444,7 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
       state: b.state,
       pincode: b.pincode,
       carModel: b.carModel,
+      chargerSku: bookingSkuView(b.chargerSku),
       remarks: b.remarks,
       detailsComplete: detailsComplete(b),
       source: b.source,
@@ -442,17 +472,28 @@ bookingRouter.patch('/:id', validate({ params: IdParams, body: UpdateBookingBody
 
     const before: Record<string, unknown> = {};
     const after: Record<string, unknown> = {};
+    const data: Prisma.BookingUncheckedUpdateInput = {};
+    if (patch.chargerSku !== undefined) {
+      const sku = await resolveChargerSku(tx, patch.chargerSku, current.chargerSkuId);
+      if (sku.id !== current.chargerSkuId) {
+        const old = await tx.chargerSku.findUniqueOrThrow({ where: { id: current.chargerSkuId }, select: { skuCode: true } });
+        before.chargerSku = old.skuCode;
+        after.chargerSku = sku.skuCode;
+        data.chargerSkuId = sku.id;
+      }
+    }
     for (const k of BOOKING_FIELDS) {
       if (!(k in patch)) continue;
       const next = patch[k] ?? null;
       if (next !== current[k]) {
         before[k] = current[k];
         after[k] = next;
+        (data as Record<string, unknown>)[k] = next;
       }
     }
     if (Object.keys(after).length === 0) return;
 
-    await tx.booking.update({ where: { bookingId: id }, data: after });
+    await tx.booking.update({ where: { bookingId: id }, data });
     await tx.auditLog.create({
       data: {
         actorId: actor.id,

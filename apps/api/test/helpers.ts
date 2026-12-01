@@ -10,9 +10,12 @@ export async function resetDb() {
   await prisma.$executeRawUnsafe(`TRUNCATE TABLE ${tables.map((t) => `"${t.tablename}"`).join(', ')} RESTART IDENTITY CASCADE`);
   // Reference data that the migrations insert: Honda is the default OEM for dealers and bookings.
   await prisma.oem.create({ data: { id: HONDA_OEM_ID, name: 'Honda', code: 'HONDA', invoiceClientCode: 'HD' } });
+  // The example charger SKU that migration 20261130120000 seeds.
+  await prisma.chargerSku.create({ data: { id: EXAMPLE_SKU_ID, skuCode: 'JOLT-LITE', modelName: 'BrightBlu Jolt Lite', chargerType: 'JOLTHOME', warrantyPeriodDays: 365, connectors: [{ standard: 'Type 2', type: 'Socket' }] } });
 }
 
 export const HONDA_OEM_ID = '00000000-0000-4000-8000-000000000001';
+export const EXAMPLE_SKU_ID = '00000000-0000-4000-8000-0000000000a1';
 
 /** Creates a user and returns a ready session cookie. */
 export async function userWithCookie(role: Role, email = `${role.toLowerCase()}@test.local`) {

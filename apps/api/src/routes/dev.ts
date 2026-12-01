@@ -18,7 +18,6 @@ import { mockPaymentId } from '../services/razorpay/mock.js';
 const Body = z.discriminatedUnion('event', [
   z.object({ event: z.literal('paid'), requestId: z.string().uuid() }),
   z.object({ event: z.literal('failed'), requestId: z.string().uuid(), reason: z.string().max(200).optional() }),
-  z.object({ event: z.literal('qr_closed'), requestId: z.string().uuid() }),
   z.object({ event: z.literal('refund_processed'), refundId: z.string().uuid() }),
   z.object({ event: z.literal('refund_failed'), refundId: z.string().uuid() }),
 ]);
@@ -47,13 +46,8 @@ export async function buildSimulatedEvent(input: z.infer<typeof Body>) {
     ...(input.event === 'failed' ? { error_code: 'BAD_REQUEST_ERROR', error_description: input.reason ?? 'Payment declined by the bank' } : {}),
   };
   if (input.event === 'failed') return { event: 'payment.failed', created_at: now, payload: { payment: { entity: payment } } };
-  if (input.event === 'qr_closed') {
-    if (!r.razorpayQrId) throw new HttpError(409, 'NOT_QR', 'This request is not a QR code');
-    return { event: 'qr_code.closed', created_at: now, payload: { qr_code: { entity: { id: r.razorpayQrId, status: 'closed', close_reason: 'on_demand' } } } };
-  }
   if (r.razorpayLinkId) return { event: 'payment_link.paid', created_at: now, payload: { payment_link: { entity: { id: r.razorpayLinkId, status: 'paid' } }, payment: { entity: payment } } };
-  if (r.razorpayQrId) return { event: 'qr_code.credited', created_at: now, payload: { qr_code: { entity: { id: r.razorpayQrId } }, payment: { entity: payment } } };
-  throw new HttpError(409, 'NO_GATEWAY_ID', 'Request has no Razorpay link or QR');
+  throw new HttpError(409, 'NO_GATEWAY_ID', 'Request has no Razorpay link');
 }
 
 export const devRouter = Router();

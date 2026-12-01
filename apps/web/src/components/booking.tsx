@@ -80,7 +80,7 @@ export function StageCard({ stage, canWrite, kitPaid, onSend, onChanged }: { sta
         {stage.lastFailure && <LastFailure failure={stage.lastFailure} />}
 
         <div className="grid grid-cols-2 gap-space-sm bg-surface-container-lowest p-space-sm rounded-lg">
-          <Meta label="PAYMENT REQUEST" value={lastRequest ? `${lastRequest.status} • ${lastRequest.channel === 'RAZORPAY_QR' ? 'UPI QR' : 'Link'}` : 'Not sent yet'} />
+          <Meta label="PAYMENT REQUEST" value={lastRequest ? `${lastRequest.status} • Link` : 'Not sent yet'} />
           <Meta label="LAST SENT" value={formatDate(lastRequest?.lastSentAt)} />
           <Meta label="PAID ON" value={formatDateTime(stage.paidAt)} />
           <Meta label="INVOICE" value={invoice ? invoice.invoiceNumber : paid ? 'Being prepared' : '—'} muted={!invoice} />
@@ -122,9 +122,13 @@ const FIELD_LABEL: Record<string, string> = {
   state: 'State',
   pincode: 'Pincode',
   carModel: 'Car model',
+  chargerSku: 'Charger SKU',
   dealerId: 'Dealer',
   remarks: 'Remarks',
 };
+
+/** An Admin approved a refund they raised themselves. */
+const isSelfApproved = (e: TimelineEvent) => e.type === 'REFUND_APPROVED' && ((e.detail ?? {}) as { after?: { selfApproved?: boolean } }).after?.selfApproved === true;
 
 function describe(e: TimelineEvent): string | null {
   const d = (e.detail ?? {}) as Record<string, unknown>;
@@ -141,14 +145,13 @@ function describe(e: TimelineEvent): string | null {
     case 'REQUEST_SENT':
     case 'PAYMENT_RECEIVED':
     case 'REQUEST_CANCELLED':
-      return `${d.stage === 'SURVEY' ? 'Survey' : 'Installation Kit'} • ${formatINR(Number(d.amountPaise ?? 0))} • ${d.channel === 'RAZORPAY_QR' ? 'Razorpay UPI QR' : 'Razorpay link'}`;
+      return `${d.stage === 'SURVEY' ? 'Survey' : 'Installation Kit'} • ${formatINR(Number(d.amountPaise ?? 0))} • Razorpay link`;
     case 'PAYMENT_CAPTURED':
       return `${formatINR(Number(after.amountPaise ?? 0))} • ${String(after.razorpayPaymentId ?? '')}${after.method ? ` • ${String(after.method).toUpperCase()}` : ''}`;
     case 'PAYMENT_FAILED':
       return after.errorReason ? String(after.errorReason) : null;
     case 'PAYMENT_REQUEST_CREATED':
-    case 'QR_REISSUED':
-      return `${after.stage === 'SURVEY' ? 'Survey' : 'Installation Kit'} • ${after.channel === 'RAZORPAY_QR' ? 'UPI QR' : 'Razorpay link'} • ${formatINR(Number(after.amountPaise ?? 0))} • GST ${String(after.gstMode ?? '').toLowerCase()}`;
+      return `${after.stage === 'SURVEY' ? 'Survey' : 'Installation Kit'} • Razorpay link • ${formatINR(Number(after.amountPaise ?? 0))} • GST ${String(after.gstMode ?? '').toLowerCase()}`;
     case 'PAYMENT_REQUEST_SENT':
     case 'PAYMENT_REQUEST_RESENT':
       return Array.isArray(after.to) ? `To ${(after.to as string[]).join(', ')}` : null;
@@ -180,6 +183,7 @@ export function Timeline({ events }: { events: TimelineEvent[] }) {
               <div className="flex items-center gap-space-xs">
                 <span className="font-label-ui text-label-ui text-on-surface">{meta.title}</span>
                 <StatusChip tone={meta.tone}>{e.kind === 'payment' ? 'PAYMENT' : 'AUDIT'}</StatusChip>
+                {isSelfApproved(e) && <StatusChip tone="warning">Self-approved</StatusChip>}
               </div>
               <span className="font-data-mono text-data-mono text-on-surface-variant">{formatDateTime(e.at)} IST</span>
             </div>

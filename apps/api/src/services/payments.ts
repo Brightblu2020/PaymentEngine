@@ -37,7 +37,6 @@ const Envelope = z
       .object({
         payment: z.object({ entity: PaymentEntity }).optional(),
         payment_link: z.object({ entity: z.object({ id: z.string() }).passthrough() }).optional(),
-        qr_code: z.object({ entity: z.object({ id: z.string(), close_reason: z.string().nullish() }).passthrough() }).optional(),
         refund: z.object({ entity: z.object({ id: z.string(), payment_id: z.string(), amount: z.number().int(), status: z.string().optional() }).passthrough() }).optional(),
       })
       .passthrough(),
@@ -100,12 +99,6 @@ async function processEvent(ev: Envelope): Promise<string> {
     case 'payment_link.paid':
       if (!p.payment || !p.payment_link) throw new Error('payment_link.paid without payment/payment_link');
       return capturePayment({ linkId: p.payment_link.entity.id }, p.payment.entity);
-    case 'qr_code.credited':
-      if (!p.payment || !p.qr_code) throw new Error('qr_code.credited without payment/qr_code');
-      return capturePayment({ qrId: p.qr_code.entity.id }, p.payment.entity);
-    case 'qr_code.closed':
-      if (!p.qr_code) throw new Error('qr_code.closed without qr_code');
-      return qrClosed(p.qr_code.entity.id, p.qr_code.entity.close_reason ?? null);
     case 'payment.failed':
       if (!p.payment) throw new Error('payment.failed without payment');
       return paymentFailed(p.payment.entity);
@@ -114,15 +107,16 @@ async function processEvent(ev: Envelope): Promise<string> {
       if (!p.refund) throw new Error(`${ev.event} without refund`);
       return refundUpdate(p.refund.entity.id, ev.event === 'refund.processed', p.refund.entity.amount);
     default:
+      // Includes qr_code.* (UPI QR was removed): answer 200 so Razorpay does not retry.
       return 'ignored';
   }
 }
 
 export type PaymentEntity = z.infer<typeof PaymentEntity>;
 
-async function findRequestId(tx: Tx, ref: { linkId?: string; qrId?: string; requestId?: string }) {
+async function findRequestId(tx: Tx, ref: { linkId?: string; requestId?: string }) {
   const r = await tx.paymentRequest.findFirst({
-    where: ref.linkId ? { razorpayLinkId: ref.linkId } : ref.qrId ? { razorpayQrId: ref.qrId } : { id: ref.requestId },
+    where: ref.linkId ? { razorpayLinkId: ref.linkId } : { id: ref.requestId },
     select: { id: true, bookingStage: { select: { bookingId: true } } },
   });
   return r;
@@ -133,10 +127,10 @@ async function findRequestId(tx: Tx, ref: { linkId?: string; qrId?: string; requ
  * the request PAID, cancel the stage's other open request (first payment wins), move the stage
  * statuses, and queue invoice + receipt jobs.
  */
-export async function capturePayment(ref: { linkId?: string; qrId?: string }, pay: PaymentEntity, source: 'webhook' | 'poller' = 'webhook'): Promise<string> {
+export async function capturePayment(ref: { linkId?: string }, pay: PaymentEntity, source: 'webhook' | 'poller' = 'webhook'): Promise<string> {
   return prisma.$transaction(async (tx) => {
     const found = await findRequestId(tx, ref);
-    if (!found) throw new Error(`No payment request for ${ref.linkId ?? ref.qrId}`);
+    if (!found) throw new Error(`No payment request for ${ref.linkId}`);
     const bookingId = found.bookingStage.bookingId;
     await lockStages(tx, bookingId);
     await tx.$queryRaw`SELECT id FROM payment_requests WHERE id = ${found.id}::uuid FOR UPDATE`;
@@ -197,21 +191,6 @@ export async function capturePayment(ref: { linkId?: string; qrId?: string }, pa
     // Fallback for the 30-minute rule: if the invoice is still not ready then, send "payment received".
     await enqueueJob(tx, 'SEND_RECEIPT', payment.id, new Date(capturedAt.getTime() + 30 * 60 * 1000));
     return 'captured';
-  });
-}
-
-/** QR closed by Razorpay. If it was still open and unpaid, mark it and queue a new QR. */
-export async function qrClosed(qrId: string, closeReason: string | null): Promise<string> {
-  return prisma.$transaction(async (tx) => {
-    const r = await tx.paymentRequest.findFirst({ where: { razorpayQrId: qrId } });
-    if (!r) throw new Error(`No payment request for ${qrId}`);
-    await tx.$queryRaw`SELECT id FROM payment_requests WHERE id = ${r.id}::uuid FOR UPDATE`;
-    const fresh = await tx.paymentRequest.findUniqueOrThrow({ where: { id: r.id } });
-    if (!(OPEN_STATUSES as readonly string[]).includes(fresh.status) || closeReason === 'paid') return 'ignored';
-    await tx.paymentRequest.update({ where: { id: r.id }, data: { status: 'CANCELLED', cancelReason: `QR_CLOSED_BY_RAZORPAY${closeReason ? `: ${closeReason}` : ''}`, cancelledAt: new Date() } });
-    await tx.auditLog.create({ data: { action: 'QR_CLOSED', entityType: 'payment_request', entityId: r.id, after: { closeReason } } });
-    await enqueueJob(tx, 'REISSUE_QR', r.id);
-    return 'reissue_queued';
   });
 }
 

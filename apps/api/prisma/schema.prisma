@@ -39,9 +39,9 @@ enum GstMode {
   EXCLUSIVE
 }
 
+/// Razorpay payment link only (UPI QR was removed in step 5e). Kept as an enum so another channel can be added later.
 enum PaymentChannel {
   RAZORPAY_LINK
-  RAZORPAY_QR
 }
 
 enum PaymentRequestStatus {
@@ -137,17 +137,19 @@ model User {
   lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz(6)
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  bookingsCreated   Booking[]
-  requestsCreated   PaymentRequest[] @relation("RequestCreatedBy")
-  requestsCancelled PaymentRequest[] @relation("RequestCancelledBy")
-  settingsUpdated   Setting[]
-  refundsRequested  Refund[]         @relation("RefundRequestedBy")
-  refundsDecided    Refund[]         @relation("RefundDecidedBy")
-  reconRuns         ReconciliationRun[]
-  reconResolved     ReconciliationItem[]
-  settingsChanged   SettingsHistory[]
-  dealerImports     DealerImport[]
-  followUps         FollowUp[]
+  bookingsCreated    Booking[]
+  requestsCreated    PaymentRequest[]     @relation("RequestCreatedBy")
+  requestsCancelled  PaymentRequest[]     @relation("RequestCancelledBy")
+  settingsUpdated    Setting[]
+  refundsRequested   Refund[]             @relation("RefundRequestedBy")
+  refundsDecided     Refund[]             @relation("RefundDecidedBy")
+  reconRuns          ReconciliationRun[]
+  reconResolved      ReconciliationItem[]
+  settingsChanged    SettingsHistory[]
+  dealerImports      DealerImport[]
+  followUps          FollowUp[]
+  chargerSkusCreated ChargerSku[]         @relation("ChargerSkuCreatedBy")
+  chargerSkusUpdated ChargerSku[]         @relation("ChargerSkuUpdatedBy")
 
   @@map("users")
 }
@@ -178,38 +180,42 @@ model Dealer {
 }
 
 model Booking {
-  bookingId    String        @id @map("booking_id")
-  customerName String?       @map("customer_name")
-  phone        String?
-  email        String?
-  address      String?
-  city         String?
-  state        String?
-  pincode      String?
-  carModel     String?       @map("car_model")
-  remarks      String?
+  bookingId                String        @id @map("booking_id")
+  customerName             String?       @map("customer_name")
+  phone                    String?
+  email                    String?
+  address                  String?
+  city                     String?
+  state                    String?
+  pincode                  String?
+  carModel                 String?       @map("car_model")
+  /// Charger model (SKU). Required on every booking.
+  chargerSkuId             String        @map("charger_sku_id") @db.Uuid
+  remarks                  String?
   /// One email thread per booking (Survey + Kit + all follow-ups).
-  emailThreadRootMessageId String? @map("email_thread_root_message_id")
-  emailThreadSubject       String? @map("email_thread_subject")
-  emailThreadLastMessageId String? @map("email_thread_last_message_id")
+  emailThreadRootMessageId String?       @map("email_thread_root_message_id")
+  emailThreadSubject       String?       @map("email_thread_subject")
+  emailThreadLastMessageId String?       @map("email_thread_last_message_id")
   /// Space-separated Message-IDs, root first, capped to the last ~10.
-  emailThreadReferences    String? @map("email_thread_references")
-  dealerId     String        @map("dealer_id") @db.Uuid
+  emailThreadReferences    String?       @map("email_thread_references")
+  dealerId                 String        @map("dealer_id") @db.Uuid
   /// Prepared for multiple OEMs later; always Honda for now.
-  oemId        String        @default(dbgenerated("'00000000-0000-4000-8000-000000000001'::uuid")) @map("oem_id") @db.Uuid
-  source       BookingSource @default(MANUAL)
-  createdById  String?       @map("created_by") @db.Uuid
-  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  oemId                    String        @default(dbgenerated("'00000000-0000-4000-8000-000000000001'::uuid")) @map("oem_id") @db.Uuid
+  source                   BookingSource @default(MANUAL)
+  createdById              String?       @map("created_by") @db.Uuid
+  createdAt                DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  dealer    Dealer         @relation(fields: [dealerId], references: [id])
-  oem       Oem            @relation(fields: [oemId], references: [id])
-  createdBy User?          @relation(fields: [createdById], references: [id])
-  stages    BookingStage[]
-  followUps FollowUp[]
+  dealer         Dealer          @relation(fields: [dealerId], references: [id])
+  oem            Oem             @relation(fields: [oemId], references: [id])
+  chargerSku     ChargerSku      @relation(fields: [chargerSkuId], references: [id])
+  createdBy      User?           @relation(fields: [createdById], references: [id])
+  stages         BookingStage[]
+  followUps      FollowUp[]
   commissionings Commissioning[]
 
   @@index([dealerId])
+  @@index([chargerSkuId])
   @@index([updatedAt])
   @@index([createdAt])
   // Global search (pg_trgm "contains" search)
@@ -250,26 +256,22 @@ model PaymentRequest {
   lastSentAt     DateTime?            @map("last_sent_at") @db.Timestamptz(6)
 
   /// GST snapshot taken when the request was created.
-  gstRate        Decimal?  @map("gst_rate") @db.Decimal(5, 2)
-  gstMode        GstMode?  @map("gst_mode")
-  taxablePaise   BigInt?   @map("taxable_paise")
-  gstPaise       BigInt?   @map("gst_paise")
-  referenceId    String?   @unique @map("reference_id")
-  razorpayLinkId String?   @unique @map("razorpay_link_id")
-  shortUrl       String?   @map("short_url")
-  razorpayQrId   String?   @unique @map("razorpay_qr_id")
-  qrImagePath    String?   @map("qr_image_path")
-  qrCloseBy      DateTime? @map("qr_close_by") @db.Timestamptz(6)
-  reissueCount   Int       @default(0) @map("reissue_count")
+  gstRate             Decimal?  @map("gst_rate") @db.Decimal(5, 2)
+  gstMode             GstMode?  @map("gst_mode")
+  taxablePaise        BigInt?   @map("taxable_paise")
+  gstPaise            BigInt?   @map("gst_paise")
+  referenceId         String?   @unique @map("reference_id")
+  razorpayLinkId      String?   @unique @map("razorpay_link_id")
+  shortUrl            String?   @map("short_url")
   /// Message-ID of the first email; later emails reply in this thread.
-  emailMessageId String?   @map("email_message_id")
-  emailSubject   String?   @map("email_subject")
-  sendCount      Int       @default(0) @map("send_count")
-  cancelledById  String?   @map("cancelled_by") @db.Uuid
-  cancelReason   String?   @map("cancel_reason")
+  emailMessageId      String?   @map("email_message_id")
+  emailSubject        String?   @map("email_subject")
+  sendCount           Int       @default(0) @map("send_count")
+  cancelledById       String?   @map("cancelled_by") @db.Uuid
+  cancelReason        String?   @map("cancel_reason")
   /// The user ticked "include reason in email" when cancelling.
-  cancelReasonInEmail Boolean @default(false) @map("cancel_reason_in_email")
-  cancelledAt    DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  cancelReasonInEmail Boolean   @default(false) @map("cancel_reason_in_email")
+  cancelledAt         DateTime? @map("cancelled_at") @db.Timestamptz(6)
 
   bookingStage BookingStage @relation(fields: [bookingStageId], references: [id], onDelete: Cascade)
   createdBy    User?        @relation("RequestCreatedBy", fields: [createdById], references: [id])
@@ -335,8 +337,8 @@ model Payment {
   settlementId        String?        @map("settlement_id")
 
   settlement     RazorpaySettlement? @relation(fields: [settlementId], references: [id])
-  paymentRequest PaymentRequest? @relation(fields: [paymentRequestId], references: [id], onDelete: Restrict)
-  bookingStage   BookingStage    @relation(fields: [bookingStageId], references: [id], onDelete: Restrict)
+  paymentRequest PaymentRequest?     @relation(fields: [paymentRequestId], references: [id], onDelete: Restrict)
+  bookingStage   BookingStage        @relation(fields: [bookingStageId], references: [id], onDelete: Restrict)
   invoice        Invoice?
   refunds        Refund[]
 
@@ -398,6 +400,8 @@ model Refund {
   decisionNote     String?      @map("decision_note")
   /// Survey refund raised while the Installation Kit is already paid: the approver is warned.
   kitAlreadyPaid   Boolean      @default(false) @map("kit_already_paid")
+  /// An Admin approved the refund they raised themselves.
+  selfApproved     Boolean      @default(false) @map("self_approved")
   failureReason    String?      @map("failure_reason")
   createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   decidedAt        DateTime?    @map("decided_at") @db.Timestamptz(6)
@@ -478,18 +482,18 @@ model SettingsHistory {
 }
 
 model ReconciliationRun {
-  id         String       @id @default(uuid()) @db.Uuid
-  type       ReconRunType
-  periodFrom DateTime     @map("period_from") @db.Timestamptz(6)
-  periodTo   DateTime     @map("period_to") @db.Timestamptz(6)
-  status     String       @default("RUNNING")
-  matched    Int          @default(0)
-  mismatched Int          @default(0)
-  autoResolved Int        @default(0) @map("auto_resolved")
-  error      String?
-  runById    String?      @map("run_by") @db.Uuid
-  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
-  finishedAt DateTime?    @map("finished_at") @db.Timestamptz(6)
+  id           String       @id @default(uuid()) @db.Uuid
+  type         ReconRunType
+  periodFrom   DateTime     @map("period_from") @db.Timestamptz(6)
+  periodTo     DateTime     @map("period_to") @db.Timestamptz(6)
+  status       String       @default("RUNNING")
+  matched      Int          @default(0)
+  mismatched   Int          @default(0)
+  autoResolved Int          @default(0) @map("auto_resolved")
+  error        String?
+  runById      String?      @map("run_by") @db.Uuid
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  finishedAt   DateTime?    @map("finished_at") @db.Timestamptz(6)
 
   runBy User?                @relation(fields: [runById], references: [id])
   items ReconciliationItem[]
@@ -552,16 +556,16 @@ model Oem {
 
 /// One dealer-master upload (Settings > Dealer master).
 model DealerImport {
-  id               String   @id @default(uuid()) @db.Uuid
-  fileName         String   @map("file_name")
-  added            Int      @default(0)
-  updated          Int      @default(0)
-  deactivated      Int      @default(0)
-  rejected         Int      @default(0)
-  deactivateMissing Boolean @default(false) @map("deactivate_missing")
-  rejectedRows     Json?    @map("rejected_rows")
-  uploadedById     String   @map("uploaded_by") @db.Uuid
-  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  id                String   @id @default(uuid()) @db.Uuid
+  fileName          String   @map("file_name")
+  added             Int      @default(0)
+  updated           Int      @default(0)
+  deactivated       Int      @default(0)
+  rejected          Int      @default(0)
+  deactivateMissing Boolean  @default(false) @map("deactivate_missing")
+  rejectedRows      Json?    @map("rejected_rows")
+  uploadedById      String   @map("uploaded_by") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   uploadedBy User @relation(fields: [uploadedById], references: [id])
 
@@ -687,4 +691,34 @@ model CommissioningCounter {
   lastSeq Int    @default(0) @map("last_seq")
 
   @@map("commissioning_counters")
+}
+
+/// Charger model master (Settings → Charger SKUs, Admin). Same data as Firestore `charger_master_data`
+/// (modelCode = sku_code); mapping in src/services/charger-sku.mapper.ts. Never hard-deleted once a booking uses it.
+model ChargerSku {
+  id                 String   @id @default(uuid()) @db.Uuid
+  /// Firestore modelCode. Upper-case letters, digits and hyphens. Read-only after creation.
+  skuCode            String   @unique @map("sku_code")
+  modelName          String   @map("model_name")
+  chargerType        String   @map("charger_type")
+  warrantyPeriodDays Int      @map("warranty_period_days")
+  /// Ordered [{ standard, type }] (Firestore connectorStandardN / connectorTypeN), at least one.
+  connectors         Json
+  warrantyInclusions String[] @default([]) @map("warranty_inclusions")
+  warrantyExclusions String[] @default([]) @map("warranty_exclusions")
+  /// Document ID when imported from a charger_master_data JSON export.
+  firestoreDocId     String?  @map("firestore_doc_id")
+  active             Boolean  @default(true)
+  createdById        String?  @map("created_by") @db.Uuid
+  updatedById        String?  @map("updated_by") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  bookings  Booking[]
+  createdBy User?     @relation("ChargerSkuCreatedBy", fields: [createdById], references: [id])
+  updatedBy User?     @relation("ChargerSkuUpdatedBy", fields: [updatedById], references: [id])
+
+  @@index([skuCode(ops: raw("gin_trgm_ops"))], type: Gin, map: "charger_skus_sku_code_trgm")
+  @@index([modelName(ops: raw("gin_trgm_ops"))], type: Gin, map: "charger_skus_model_name_trgm")
+  @@map("charger_skus")
 }

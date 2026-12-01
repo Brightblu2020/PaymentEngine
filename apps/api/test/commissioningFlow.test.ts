@@ -11,7 +11,7 @@ import { financialYear } from '../src/services/invoiceNumber.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { DEFAULT_COMMISSIONING_CONFIG } from '../src/services/settingsStore.js';
-import { resetDb, seedPricing, userWithCookie } from './helpers.js';
+import { resetDb, seedPricing, userWithCookie, EXAMPLE_SKU_ID } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -61,7 +61,7 @@ let staff = { id: '', cookie: '' };
 const readyBooking = async (bookingId: string) => {
   const paidAt = new Date('2026-11-20T10:00:00Z');
   await prisma.booking.create({
-    data: {
+    data: { chargerSkuId: EXAMPLE_SKU_ID,
       bookingId,
       customerName: 'Asha Rao',
       address: '12, MG Road',
@@ -89,7 +89,7 @@ beforeAll(async () => {
   staff = await userWithCookie('OPERATIONS');
   dealerId = (await prisma.dealer.create({ data: { name: 'Flow Honda', dealerCode: 'FL-1', emails: ['a@flow.example'] } })).id;
   for (const b of ['CM-1', 'CM-2', 'CM-3', 'CM-4', 'CM-5']) await readyBooking(b);
-  await prisma.booking.create({ data: { bookingId: 'CM-PAUSE', dealerId, stages: { create: [{ stage: 'SURVEY', status: 'PAUSE', amountPaise: 177000n }, { stage: 'INSTALLATION_KIT', status: 'LOCKED', amountPaise: 5723000n }] } } });
+  await prisma.booking.create({ data: { chargerSkuId: EXAMPLE_SKU_ID, bookingId: 'CM-PAUSE', dealerId, stages: { create: [{ stage: 'SURVEY', status: 'PAUSE', amountPaise: 177000n }, { stage: 'INSTALLATION_KIT', status: 'LOCKED', amountPaise: 5723000n }] } } });
 });
 
 describe('formatReportNumber', () => {

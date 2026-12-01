@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { DealerPicker } from '../components/booking';
 import { Button, Card, EmptyState, Icon, Input, PageHeader, Select, TextArea, cx } from '../components/ui';
-import { api, ApiError, type BookingDetail, type BookingInput, type Gst } from '../lib/api';
+import { api, ApiError, type BookingDetail, type BookingInput, type BookingSku, type ChargerSku, type Gst } from '../lib/api';
 import { formatINR } from '../lib/format';
 import { CAR_MODELS, INDIAN_STATES } from '../lib/status';
 
@@ -18,11 +18,12 @@ const EMPTY: BookingInput = {
   state: '',
   pincode: '',
   carModel: '',
+  chargerSku: '',
   dealerId: '',
   remarks: '',
 };
 
-/** Same rules as the API zod schema: only Booking ID and dealer are required; filled optional fields must be valid. */
+/** Same rules as the API zod schema: Booking ID, dealer and charger SKU are required; filled optional fields must be valid. */
 function validate(v: BookingInput, isEdit: boolean): Errors {
   const e: Errors = {};
   if (!isEdit) {
@@ -30,6 +31,7 @@ function validate(v: BookingInput, isEdit: boolean): Errors {
     else if (!/^[A-Za-z0-9][A-Za-z0-9/_-]*$/.test(v.bookingId.trim())) e.bookingId = 'Use letters, numbers, - / _ only';
   }
   if (!v.dealerId) e.dealerId = 'Select a dealer';
+  if (!v.chargerSku) e.chargerSku = 'Select a charger model (SKU)';
   const phone = (v.phone ?? '').trim();
   const digits = phone.replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '');
   if (phone && !/^[6-9]\d{9}$/.test(digits)) e.phone = 'Enter a valid 10-digit Indian mobile number';
@@ -89,6 +91,15 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
   const [pricing, setPricing] = useState<{ survey: Gst; kit: Gst } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState(true);
+  const [skus, setSkus] = useState<ChargerSku[]>([]);
+  /** The booking's current SKU on edit; kept in the list even if it was deactivated since. */
+  const [currentSku, setCurrentSku] = useState<BookingSku | null>(null);
+
+  useEffect(() => {
+    api<{ items: ChargerSku[] }>('/charger-skus?active=true')
+      .then((r) => setSkus(r.items))
+      .catch(() => setSkus([]));
+  }, []);
 
   useEffect(() => {
     if (!isEdit) {
@@ -111,8 +122,10 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
           state: b.state ?? '',
           pincode: b.pincode ?? '',
           carModel: b.carModel ?? '',
+          chargerSku: b.chargerSku.id,
           remarks: b.remarks ?? '',
         });
+        setCurrentSku(b.chargerSku);
         setDealerLabel(`${d.dealer.name} (${d.dealer.dealerCode})`);
       })
       .catch((e: Error) => setLoadError(e.message));
@@ -142,7 +155,7 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
     setBusy(true);
     try {
       // Send only editable fields; the API rejects unknown keys.
-      const { bookingId, customerName, phone, email, address, city, state, pincode, carModel, dealerId, remarks } = values;
+      const { bookingId, customerName, phone, email, address, city, state, pincode, carModel, chargerSku, dealerId, remarks } = values;
       const blank = (x: string | null | undefined) => (x && x.trim() ? x.trim() : null);
       const payload = {
         customerName: blank(customerName),
@@ -153,6 +166,7 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
         state: blank(state),
         pincode: blank(pincode),
         carModel: blank(carModel),
+        chargerSku,
         dealerId,
         remarks: blank(remarks),
       };
@@ -170,6 +184,8 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
         const fe: Errors = {};
         for (const [k, msgs] of Object.entries(ex.details)) fe[k as keyof BookingInput] = (msgs as string[])[0];
         setErrors(fe);
+      } else if (ex instanceof ApiError && (ex.code === 'UNKNOWN_SKU' || ex.code === 'INACTIVE_SKU')) {
+        setErrors((x) => ({ ...x, chargerSku: ex.message }));
       } else if (ex instanceof ApiError && ex.code === 'INVALID_DEALER') {
         setErrors((x) => ({ ...x, dealerId: ex.message }));
       } else {
@@ -291,6 +307,27 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
             {[...new Set([...CAR_MODELS, values.carModel].filter(Boolean))].map((m) => (
               <option key={m} value={m}>
                 {m}
+              </option>
+            ))}
+          </Select>
+          <Select
+            id="chargerSku"
+            label="Charger model (SKU)"
+            required
+            value={values.chargerSku}
+            onChange={(e) => set('chargerSku')(e.target.value)}
+            onBlur={blur('chargerSku')}
+            error={err('chargerSku')}
+          >
+            <option value="">{skus.length || currentSku ? 'Select a charger model' : 'No active SKUs. Ask an Admin to add one.'}</option>
+            {currentSku && !currentSku.active && (
+              <option value={currentSku.id}>
+                {currentSku.modelCode} – {currentSku.modelName} • inactive
+              </option>
+            )}
+            {skus.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.skuCode} – {s.modelName}
               </option>
             ))}
           </Select>

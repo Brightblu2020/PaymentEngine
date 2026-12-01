@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/db.js';
 import { validate } from '../lib/validate.js';
+import { invoiceSkuText } from '../services/charger-sku.mapper.js';
 import { previewReport, REPORT_TYPES, ReportFilters, streamCsv, streamPdf } from '../services/reports.js';
 
 const TypeParams = z.object({ type: z.enum(REPORT_TYPES) });
@@ -25,7 +26,8 @@ reportRouter.get('/:type/export.:format', validate({ params: ExportParams, query
   const f = ReportFilters.parse(req.query);
   const user = req.user!;
   const dealerName = f.dealerId ? (await prisma.dealer.findUnique({ where: { id: f.dealerId }, select: { name: true } }))?.name : null;
-  const result = format === 'csv' ? await streamCsv(type, f, res) : await streamPdf(type, f, res, `${user.name} (${user.role})`, dealerName);
+  const sku = f.skuId ? await prisma.chargerSku.findUnique({ where: { id: f.skuId }, select: { skuCode: true, modelName: true } }) : null;
+  const result = format === 'csv' ? await streamCsv(type, f, res) : await streamPdf(type, f, res, `${user.name} (${user.role})`, dealerName, sku ? invoiceSkuText(sku) : null);
   await prisma.auditLog.create({
     data: { actorId: user.id, actorRole: user.role, action: 'REPORT_EXPORTED', entityType: 'report', entityId: type, after: { format, filters: f, rows: result.rows, totals: result.totals }, ip: req.ip },
   });

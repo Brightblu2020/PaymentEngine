@@ -4,7 +4,7 @@ import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/db.js';
-import { resetDb, seedPricing } from './helpers.js';
+import { resetDb, seedPricing, EXAMPLE_SKU_ID } from './helpers.js';
 
 const app = createApp();
 const KEY = process.env.MOBILE_APP_KEY!;
@@ -28,7 +28,7 @@ beforeAll(async () => {
   const dealer = await prisma.dealer.create({ data: { name: 'Mobile Honda', dealerCode: 'MB-1', emails: ['accounts@mobile.example'], gstin: '27AABCA9012G1Z8' } });
   const paidAt = new Date('2026-11-20T10:00:00Z');
   await prisma.booking.create({
-    data: {
+    data: { chargerSkuId: EXAMPLE_SKU_ID,
       bookingId: 'HND-2026-0001',
       customerName: 'Asha Rao',
       phone: '9123456789',
@@ -48,7 +48,7 @@ beforeAll(async () => {
     },
   });
   await prisma.booking.create({
-    data: {
+    data: { chargerSkuId: EXAMPLE_SKU_ID,
       bookingId: 'HND-2026-0002',
       dealerId: dealer.id,
       stages: { create: [{ stage: 'SURVEY', status: 'PAUSE', amountPaise: 177000n }, { stage: 'INSTALLATION_KIT', status: 'LOCKED', amountPaise: 5723000n }] },

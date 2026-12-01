@@ -128,12 +128,18 @@ async function main() {
 
   const now = Date.now();
   const ops = users.OPERATIONS;
-  const channels: PaymentChannel[] = ['RAZORPAY_LINK', 'RAZORPAY_QR'];
+  const channels: PaymentChannel[] = ['RAZORPAY_LINK'];
+  // EXAMPLE SKU (placeholder, also created by migration 20261130120000): replace with the real list in Settings → Charger SKUs.
+  const exampleSku = await prisma.chargerSku.upsert({
+    where: { skuCode: 'JOLT-LITE' },
+    update: {},
+    create: { skuCode: 'JOLT-LITE', modelName: 'BrightBlu Jolt Lite', chargerType: 'JOLTHOME', warrantyPeriodDays: 365, connectors: [{ standard: 'Type 2', type: 'Socket' }] },
+  });
 
   for (const [i, b] of BOOKINGS.entries()) {
     const bookingId = `HND-SEED-${String(1001 + i)}`;
     const s = b.s;
-    const channel = channels[i % 2];
+    const channel = channels[i % channels.length];
     const createdAt = new Date(now - 30 * DAY + i * HOUR);
 
     let survey: { status: 'PAUSE' | 'INITIATE_SURVEY'; paidAt?: Date; req?: { status: 'CREATED' | 'SENT' | 'PAID'; sentAt?: Date } };
@@ -180,6 +186,7 @@ async function main() {
         pincode: b.pincode,
         carModel: b.car,
         dealerId: dealerIds[b.dealer],
+        chargerSkuId: exampleSku.id,
         source: i % 4 === 0 ? 'API' : 'MANUAL',
         remarks: i % 3 === 0 ? 'Customer prefers a survey visit after 4 PM.' : null,
         createdById: ops,

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { api, ApiError, getConfig, type BookingDetail, type Channel, type PaymentRequestView, type PaymentView, type RequestPreview, type StageDetail } from '../lib/api';
+import { api, ApiError, getConfig, type BookingDetail, type PaymentRequestView, type PaymentView, type RequestPreview, type StageDetail } from '../lib/api';
 import { formatDate, formatDateTime, formatINR } from '../lib/format';
+import { useAuth } from '../lib/auth';
 import { CHANNEL_LABEL, INVOICE_STATUS, REFUND_STATUS, REQUEST_STATUS } from '../lib/status';
 import { Button, Icon, StatusChip, Tooltip, cx } from './ui';
 
@@ -96,7 +97,6 @@ function Choice({ selected, disabled, onClick, children }: { selected: boolean; 
 
 export function SendRequestPanel({ detail, initialStage, onClose, onSent }: { detail: BookingDetail; initialStage: StageDetail['stage']; onClose: () => void; onSent: (msg: string) => void }) {
   const [stage, setStage] = useState(initialStage);
-  const [channel, setChannel] = useState<Channel>('RAZORPAY_LINK');
   const [mode, setMode] = useState<'INCLUSIVE' | 'EXCLUSIVE' | null>(null);
   const [preview, setPreview] = useState<RequestPreview | null>(null);
   const [busy, setBusy] = useState(false);
@@ -105,14 +105,14 @@ export function SendRequestPanel({ detail, initialStage, onClose, onSent }: { de
 
   useEffect(() => {
     setError(null);
-    const qs = new URLSearchParams({ channel, ...(mode ? { gst_mode: mode } : {}) });
+    const qs = new URLSearchParams({ channel: 'RAZORPAY_LINK', ...(mode ? { gst_mode: mode } : {}) });
     api<RequestPreview>(`/bookings/${encodeURIComponent(bookingId)}/stages/${stage}/requests/preview?${qs}`)
       .then((p) => {
         setPreview(p);
         if (!mode) setMode(p.defaultGstMode);
       })
       .catch((e: Error) => setError(e.message));
-  }, [bookingId, stage, channel, mode]);
+  }, [bookingId, stage, mode]);
 
   const send = async () => {
     setBusy(true);
@@ -120,9 +120,9 @@ export function SendRequestPanel({ detail, initialStage, onClose, onSent }: { de
     try {
       const r = await api<{ id: string; emailError: string | null }>(`/bookings/${encodeURIComponent(bookingId)}/stages/${stage}/requests`, {
         method: 'POST',
-        body: JSON.stringify({ channel, gst_mode: mode ?? undefined }),
+        body: JSON.stringify({ channel: 'RAZORPAY_LINK', gst_mode: mode ?? undefined }),
       });
-      onSent(r.emailError ? `Request created, but the email failed: ${r.emailError}. Use Resend.` : `${CHANNEL_LABEL[channel]} sent to the dealer.`);
+      onSent(r.emailError ? `Request created, but the email failed: ${r.emailError}. Use Resend.` : `Payment link sent to the dealer.`);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Could not send the request');
     } finally {
@@ -175,25 +175,14 @@ export function SendRequestPanel({ detail, initialStage, onClose, onSent }: { de
         </div>
       </div>
 
-      <div>
-        <StepLabel n={2} text="Choose payment channel" />
-        <div className="grid grid-cols-2 gap-space-sm">
-          <Choice selected={channel === 'RAZORPAY_LINK'} onClick={() => setChannel('RAZORPAY_LINK')}>
-            <Icon name="link" className="text-primary text-xl" />
-            <span className="font-label-ui text-label-ui text-on-surface block mt-1">Razorpay payment link</span>
-            <span className="font-body-sm text-body-sm text-outline block mt-1">Card, UPI or net banking. The link does not expire.</span>
-          </Choice>
-          <Choice selected={channel === 'RAZORPAY_QR'} onClick={() => setChannel('RAZORPAY_QR')}>
-            <Icon name="qr_code_2" className="text-secondary text-xl" />
-            <span className="font-label-ui text-label-ui text-on-surface block mt-1">UPI QR code</span>
-            <span className="font-body-sm text-body-sm text-outline block mt-1">Single use, fixed amount. Re-issued automatically if Razorpay closes it.</span>
-          </Choice>
-        </div>
-      </div>
+      <p className="flex items-center gap-2 font-body-sm text-body-sm text-on-surface-variant">
+        <Icon name="link" className="text-primary text-base" />
+        The dealer gets a Razorpay payment link (card, UPI or net banking). The link does not expire.
+      </p>
 
       <div className="bg-surface-container rounded-xl p-space-lg">
         <StepLabel
-          n={3}
+          n={2}
           text="Amount & GST"
           aside={
             <div className="bg-surface-container-lowest p-1 rounded-lg flex items-center" role="group" aria-label="GST mode">
@@ -230,7 +219,7 @@ export function SendRequestPanel({ detail, initialStage, onClose, onSent }: { de
       </div>
 
       <div>
-        <StepLabel n={4} text="Dealer email (read-only)" />
+        <StepLabel n={3} text="Dealer email (read-only)" />
         <div className="relative flex items-center">
           <Icon name="lock" className="absolute left-3 text-outline text-lg" />
           <input readOnly value={preview?.to.join(', ') || 'No email on file for this dealer'} className="w-full bg-surface-container-high text-on-surface font-data-mono text-data-mono pl-10 pr-4 py-2.5 rounded-lg outline-none cursor-not-allowed" />
@@ -239,7 +228,7 @@ export function SendRequestPanel({ detail, initialStage, onClose, onSent }: { de
 
       {preview && (
         <div>
-          <StepLabel n={5} text="Email preview" />
+          <StepLabel n={4} text="Email preview" />
           <div className="bg-surface-container-lowest rounded-xl p-space-md space-y-space-sm">
             <div className="font-data-mono text-data-mono text-on-surface-variant space-y-1">
               <div>
@@ -250,7 +239,6 @@ export function SendRequestPanel({ detail, initialStage, onClose, onSent }: { de
               </div>
             </div>
             <iframe title="Email preview" sandbox="" srcDoc={preview.html} className="w-full h-[420px] rounded-lg bg-white" />
-            {channel === 'RAZORPAY_QR' && <p className="font-data-mono text-data-mono text-outline">The QR image is attached to the real email.</p>}
           </div>
         </div>
       )}
@@ -289,7 +277,6 @@ function useDevTools() {
 export function RequestList({ requests, canWrite, onChanged }: { requests: PaymentRequestView[]; canWrite: boolean; onChanged: (msg: string) => void }) {
   const dev = useDevTools();
   const [busy, setBusy] = useState<string | null>(null);
-  const [qrFor, setQrFor] = useState<string | null>(null);
   const [cancelFor, setCancelFor] = useState<PaymentRequestView | null>(null);
   const [reason, setReason] = useState('');
   const [includeReason, setIncludeReason] = useState(false);
@@ -309,7 +296,7 @@ export function RequestList({ requests, canWrite, onChanged }: { requests: Payme
       setBusy(null);
     }
   };
-  const simulate = (requestId: string, event: 'paid' | 'failed' | 'qr_closed') =>
+  const simulate = (requestId: string, event: 'paid' | 'failed') =>
     act(`${requestId}:${event}`, () => api('/dev/razorpay/simulate', { method: 'POST', body: JSON.stringify({ event, requestId }) }), `Simulated: ${event.replace('_', ' ')}`);
 
   return (
@@ -323,10 +310,9 @@ export function RequestList({ requests, canWrite, onChanged }: { requests: Payme
           <div key={r.id} className={cx('rounded-lg p-space-sm flex flex-col gap-space-xs', open ? 'bg-surface-container' : 'bg-surface-container-lowest')}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="flex items-center gap-2">
-                <Icon name={r.channel === 'RAZORPAY_QR' ? 'qr_code_2' : 'link'} className="text-secondary text-base" />
+                <Icon name="link" className="text-secondary text-base" />
                 <span className="font-label-ui text-label-ui text-on-surface">{CHANNEL_LABEL[r.channel]}</span>
                 <StatusChip tone={st.tone}>{st.label}</StatusChip>
-                {r.reissueCount > 0 && <StatusChip tone="muted">Re-issued</StatusChip>}
               </span>
               <span className="font-data-mono text-data-mono text-on-surface">
                 {formatINR(r.amountPaise)} <span className="text-outline">• GST {r.gstMode?.toLowerCase() ?? '—'}</span>
@@ -344,11 +330,6 @@ export function RequestList({ requests, canWrite, onChanged }: { requests: Payme
             </div>
             {open && (
               <div className="flex flex-wrap items-center gap-space-xs pt-1">
-                {r.hasQr && (
-                  <Button size="sm" icon="qr_code_2" onClick={() => setQrFor(r.id)}>
-                    View QR
-                  </Button>
-                )}
                 {canWrite && (
                   <>
                     <Button size="sm" icon="forward_to_inbox" disabled={!!busy} onClick={() => act(`${r.id}:resend`, () => api(`/payment-requests/${r.id}/resend`, { method: 'POST' }), 'Request re-sent in the same email thread.')}>
@@ -368,11 +349,6 @@ export function RequestList({ requests, canWrite, onChanged }: { requests: Payme
                     <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => simulate(r.id, 'failed')}>
                       Fail
                     </Button>
-                    {r.hasQr && (
-                      <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => simulate(r.id, 'qr_closed')}>
-                        Close QR
-                      </Button>
-                    )}
                   </span>
                 )}
               </div>
@@ -381,11 +357,6 @@ export function RequestList({ requests, canWrite, onChanged }: { requests: Payme
         );
       })}
 
-      {qrFor && (
-        <Dialog title="UPI QR code" onClose={() => setQrFor(null)} footer={<Button onClick={() => setQrFor(null)}>Close</Button>}>
-          <img src={`/api/v1/payment-requests/${qrFor}/qr.png`} alt="UPI QR code" className="w-64 h-auto max-h-[70vh] object-contain mx-auto rounded-lg bg-white p-2" />
-        </Dialog>
-      )}
       {cancelFor && (
         <Dialog
           title="Cancel payment request"
@@ -433,7 +404,9 @@ export function RequestList({ requests, canWrite, onChanged }: { requests: Payme
 }
 
 export function PaymentList({ payments, canRefund, kitPaid, isSurvey, onChanged }: { payments: PaymentView[]; canRefund: boolean; kitPaid: boolean; isSurvey: boolean; onChanged: (msg: string) => void }) {
+  const { user } = useAuth();
   const [refundFor, setRefundFor] = useState<PaymentView | null>(null);
+  const [confirmSelf, setConfirmSelf] = useState<{ id: string; amountPaise: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const shown = payments.filter((p) => p.status !== 'FAILED');
@@ -525,10 +498,21 @@ export function PaymentList({ payments, canRefund, kitPaid, isSurvey, onChanged 
                             Kit already paid
                           </StatusChip>
                         )}
+                        {r.selfApproved && (
+                          <StatusChip tone="warning" icon="how_to_reg">
+                            Self-approved
+                          </StatusChip>
+                        )}
                       </span>
                       {r.canDecide && (
                         <span className="flex gap-1">
-                          <Button size="sm" variant="soft" icon="check" disabled={busy} onClick={() => decide(r.id, true)}>
+                          <Button
+                            size="sm"
+                            variant="soft"
+                            icon="check"
+                            disabled={busy}
+                            onClick={() => (r.requestedById === user?.id ? setConfirmSelf({ id: r.id, amountPaise: r.amountPaise }) : decide(r.id, true))}
+                          >
                             Approve
                           </Button>
                           <Button size="sm" variant="ghost" icon="close" disabled={busy} onClick={() => decide(r.id, false)}>
@@ -552,9 +536,37 @@ export function PaymentList({ payments, canRefund, kitPaid, isSurvey, onChanged 
           onClose={() => setRefundFor(null)}
           onDone={() => {
             setRefundFor(null);
-            onChanged('Refund requested. A Manager (not you) must approve it.');
+            onChanged(user?.role === 'ADMIN' ? 'Refund requested. You can approve it yourself, or a Manager can.' : 'Refund requested. A Manager (not you) must approve it.');
           }}
         />
+      )}
+      {confirmSelf && (
+        <Dialog
+          title="Approve your own refund?"
+          onClose={() => setConfirmSelf(null)}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setConfirmSelf(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                icon="check"
+                disabled={busy}
+                onClick={() => {
+                  const id = confirmSelf.id;
+                  setConfirmSelf(null);
+                  void decide(id, true);
+                }}
+              >
+                Approve {formatINR(confirmSelf.amountPaise)}
+              </Button>
+            </>
+          }
+        >
+          <p className="font-body-sm text-body-sm text-on-surface">You raised this refund. Approve it yourself?</p>
+          <p className="font-body-sm text-body-sm text-on-surface-variant mt-2">It is saved as self-approved in the audit log and shows a "Self-approved" badge.</p>
+        </Dialog>
       )}
     </div>
   );
@@ -586,7 +598,7 @@ function RefundPanel({ payment, warnKitPaid, onClose, onDone }: { payment: Payme
     <SlideOver
       title="Request refund"
       badge={payment.razorpayPaymentId}
-      subtitle="A Manager must approve it. You cannot approve your own request."
+      subtitle="A Manager approves it (never their own request). An Admin can approve a request they raised."
       onClose={onClose}
       footer={
         <>
@@ -651,7 +663,7 @@ export function LastFailure({ failure }: { failure: { at: string; reason: string
         <span className="font-label-ui text-label-ui text-error">Last attempt failed</span>
         <span className="font-body-sm text-body-sm text-on-surface-variant">
           {formatDate(failure.at)}
-          {failure.reason ? ` • ${failure.reason}` : ''}. The dealer was asked to retry with the same link or QR.
+          {failure.reason ? ` • ${failure.reason}` : ''}. The dealer was asked to retry with the same link.
         </span>
       </div>
     </div>

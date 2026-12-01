@@ -40,6 +40,7 @@ async function main() {
         pincode: '560001',
         carModel: 'Honda Elevate EV',
         dealerId: dealer.id,
+        chargerSkuId: (await tx.chargerSku.findUniqueOrThrow({ where: { skuCode: 'JOLT-LITE' } })).id,
         remarks: '[seed] Mobile commissioning test booking',
         stages: {
           create: [

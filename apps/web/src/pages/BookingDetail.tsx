@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { StageCard, StageStatusChip, Timeline } from '../components/booking';
+import { ChargerCard } from '../components/charger';
 import { CommissioningPanel } from '../components/commissioning';
 import { SendRequestPanel } from '../components/payments';
 import { Button, Card, EmptyState, Icon, StatusChip } from '../components/ui';
@@ -139,9 +140,10 @@ export function BookingDetail() {
               </div>
             </div>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-space-sm">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-space-sm">
             <MetaTile icon="person" iconClass="text-primary" label="CUSTOMER" title={b.customerName} sub={[b.phone ? `+91 ${b.phone}` : null, b.email].filter(Boolean).join(' • ') || null} />
             <MetaTile icon="directions_car" iconClass="text-secondary" label="VEHICLE" title={b.carModel} sub={[b.address, b.city, b.state, b.pincode].filter(Boolean).join(', ')} />
+            <MetaTile icon="ev_station" iconClass="text-primary" label="CHARGER SKU" title={b.chargerSku.modelCode} sub={`${b.chargerSku.modelName}${b.chargerSku.active ? '' : ' • inactive'}`} />
             <MetaTile icon="storefront" iconClass="text-bb-mint" label="DEALER" title={dealer.name} sub={`${dealer.dealerCode}${dealer.gstin ? ` • GSTIN ${dealer.gstin}` : ''}`} />
             <MetaTile icon="calendar_clock" iconClass="text-tertiary" label="CREATED" title={formatDate(b.createdAt)} sub={b.createdBy ? `by ${b.createdBy}` : null} />
           </div>
@@ -180,6 +182,8 @@ export function BookingDetail() {
       )}
 
       {/* Stage cards */}
+      <ChargerCard sku={b.chargerSku} />
+
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-space-lg items-stretch">
         {stages.map((s) => (
           <StageCard

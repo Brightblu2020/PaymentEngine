@@ -65,13 +65,12 @@ export async function runReconciliation(input: { type: ReconRunType; from: Date;
     let knownIds = await known(captured.map((p) => p.id));
     if (captured.some((p) => !knownIds.has(p.id))) {
       await pollOpenRequests();
-      // Payments that carry our request ID in notes (QR payments do) can be applied directly.
+      // Payments that carry our request ID in notes can be applied directly.
       for (const p of captured.filter((x) => !knownIds.has(x.id))) {
         const reqId = p.notes && !Array.isArray(p.notes) ? (p.notes as Record<string, string>).payment_request_id : undefined;
         if (!reqId) continue;
-        const r = await prisma.paymentRequest.findUnique({ where: { id: reqId }, select: { razorpayLinkId: true, razorpayQrId: true } });
+        const r = await prisma.paymentRequest.findUnique({ where: { id: reqId }, select: { razorpayLinkId: true } });
         if (r?.razorpayLinkId) await capturePayment({ linkId: r.razorpayLinkId }, p, 'poller');
-        else if (r?.razorpayQrId) await capturePayment({ qrId: r.razorpayQrId }, p, 'poller');
       }
       const after = await known(captured.map((p) => p.id));
       for (const p of captured.filter((x) => !knownIds.has(x.id))) {

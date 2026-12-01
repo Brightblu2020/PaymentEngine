@@ -1,6 +1,8 @@
+import type { StageType } from '@prisma/client';
 import PDFDocument from 'pdfkit';
 import { prisma } from '../lib/db.js';
 import { toPaise } from '../lib/money.js';
+import { invoiceSkuText } from './charger-sku.mapper.js';
 import { formatInr } from './email.js';
 import { sendBookingEmail } from './emailThread.js';
 import { gstBreakdown } from './gst.js';
@@ -59,14 +61,18 @@ export async function createInvoiceForPayment(paymentId: string) {
   if (invoiceId) await pushInvoiceToZoho(invoiceId);
 }
 
+/** Invoice line text. The Installation Kit line names the charger (SKU); the Survey line does not. */
+export const invoiceLineDescription = (stage: StageType, base: string, chargerSkuName: string | null | undefined) =>
+  stage === 'INSTALLATION_KIT' && chargerSkuName ? `${base} - ${chargerSkuName}` : base;
+
 /** Creates the invoice in Zoho Books through the adapter. Mock: no-op, invoice stays PENDING. */
 async function pushInvoiceToZoho(invoiceId: string) {
-  const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { dealer: true, bookingStage: true } });
+  const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { dealer: true, bookingStage: { include: { booking: { include: { chargerSku: true } } } } } });
   const { zohoInvoiceId } = await zoho().createInvoice({
     invoiceNumber: inv.invoiceNumber,
     date: inv.createdAt,
     dealer: { name: inv.dealer.name, gstin: inv.dealer.gstin, state: inv.dealer.state, emails: inv.dealer.emails },
-    lineDescription: `${STAGE_LABEL[inv.bookingStage.stage]} - booking ${inv.bookingStage.bookingId}`,
+    lineDescription: invoiceLineDescription(inv.bookingStage.stage, `${STAGE_LABEL[inv.bookingStage.stage]} - booking ${inv.bookingStage.bookingId}`, invoiceSkuText(inv.bookingStage.booking.chargerSku)),
     taxablePaise: toPaise(inv.taxablePaise),
     cgstPaise: toPaise(inv.cgstPaise),
     sgstPaise: toPaise(inv.sgstPaise),
@@ -83,7 +89,7 @@ async function pushInvoiceToZoho(invoiceId: string) {
 
 /** Placeholder PDF until Zoho provides the real one (Step 4). */
 async function renderInvoicePdf(invoiceId: string): Promise<Buffer> {
-  const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { dealer: true, bookingStage: { include: { booking: true } }, payment: true } });
+  const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { dealer: true, bookingStage: { include: { booking: { include: { chargerSku: true } } } }, payment: true } });
   const doc = new PDFDocument({ size: 'A4', margin: 50 });
   const chunks: Buffer[] = [];
   doc.on('data', (c: Buffer) => chunks.push(c));
@@ -100,7 +106,8 @@ async function renderInvoicePdf(invoiceId: string): Promise<Buffer> {
   doc.text(`Invoice number: ${inv.invoiceNumber}`).text(`Date: ${inv.createdAt.toISOString().slice(0, 10)}`).text(`Booking: ${inv.bookingStage.bookingId}`).moveDown();
   doc.fontSize(11).text('Bill to').fontSize(10).text(inv.dealer.name).text(inv.dealer.billingAddress ?? '').text(`GSTIN: ${inv.dealer.gstin ?? '-'}`).text(`State: ${inv.dealer.state ?? '-'}`).moveDown();
   const line = (k: string, v: string) => doc.text(k, { continued: true }).text(v, { align: 'right' });
-  line(`${rules.lineDescription[inv.bookingStage.stage]}${rules.sac[inv.bookingStage.stage] ? ` (SAC ${rules.sac[inv.bookingStage.stage]})` : ''} - booking ${inv.bookingStage.bookingId}${inv.bookingStage.booking.customerName ? ` (customer: ${inv.bookingStage.booking.customerName})` : ''}`, '');
+  const stg = inv.bookingStage.stage;
+  line(`${invoiceLineDescription(stg, rules.lineDescription[stg], invoiceSkuText(inv.bookingStage.booking.chargerSku))}${rules.sac[inv.bookingStage.stage] ? ` (SAC ${rules.sac[inv.bookingStage.stage]})` : ''} - booking ${inv.bookingStage.bookingId}${inv.bookingStage.booking.customerName ? ` (customer: ${inv.bookingStage.booking.customerName})` : ''}`, '');
   line('Taxable value', inr(toPaise(inv.taxablePaise)));
   if (toPaise(inv.igstPaise) > 0) line('IGST 18%', inr(toPaise(inv.igstPaise)));
   else {

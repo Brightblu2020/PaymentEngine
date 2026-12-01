@@ -1,0 +1,12 @@
+{
+  "modelName": "JOLT_TEST_MODEL",
+  "modelCode": "JTM-001",
+  "chargerType": "JOLTHOME",
+  "warrantyPeriodInDays": 365,
+  "connectorStandard1": "Type 2",
+  "connectorType1": "Socket",
+  "warrantyDetails": {
+    "inclusions": ["Parts", "Labor"],
+    "exclusions": ["Physical Damage", "Water Damage"]
+  }
+}

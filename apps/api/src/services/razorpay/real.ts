@@ -1,20 +1,12 @@
 import Razorpay from 'razorpay';
 import type { GatewayPayment, GatewayRefund, GatewaySettlement, RazorpayClient } from './types.js';
 
-const QR_LIFETIME_DAYS = 44;
-
 /** Narrow view of the SDK methods we use, so SDK type changes stay contained here. */
 type Sdk = {
   paymentLink: {
     create(body: object): Promise<{ id: string; short_url: string }>;
     cancel(id: string): Promise<unknown>;
     fetch(id: string): Promise<{ status: string; payments?: { payment_id: string; status: string }[] | null }>;
-  };
-  qrCode: {
-    create(body: object): Promise<{ id: string; image_url: string; close_by?: number | null }>;
-    close(id: string): Promise<unknown>;
-    fetch(id: string): Promise<{ status: string; close_reason?: string | null }>;
-    fetchAllPayments(id: string, query?: object): Promise<{ items: GatewayPayment[] }>;
   };
   payments: {
     refund(paymentId: string, body: object): Promise<{ id: string; status: string }>;
@@ -73,38 +65,11 @@ export class RealRazorpayClient implements RazorpayClient {
     await this.sdk.paymentLink.cancel(id);
   }
 
-  async createUpiQr(input: Parameters<RazorpayClient['createUpiQr']>[0]) {
-    const r = await this.sdk.qrCode.create({
-      type: 'upi_qr',
-      name: input.name.slice(0, 40),
-      usage: 'single_use',
-      fixed_amount: true,
-      payment_amount: input.amountPaise,
-      description: input.description,
-      // Without close_by Razorpay closes test QRs within hours. Ask for the longest life we use
-      // (44 days, inside Razorpay's limit); when it closes unpaid, the poller/webhook re-issues it.
-      close_by: Math.floor(Date.now() / 1000) + QR_LIFETIME_DAYS * 24 * 60 * 60,
-      notes: input.notes,
-    });
-    const res = await fetch(r.image_url);
-    if (!res.ok) throw new Error(`Could not download QR image (${res.status})`);
-    return { id: r.id, image: Buffer.from(await res.arrayBuffer()), closeBy: r.close_by ? new Date(r.close_by * 1000) : null };
-  }
-
-  async closeQr(id: string) {
-    await this.sdk.qrCode.close(id);
-  }
-
   async fetchLink(id: string) {
     const link = await this.sdk.paymentLink.fetch(id);
     // The link only lists payment IDs; fetch each for amount, method, fee and time.
     const payments = await Promise.all((link.payments ?? []).map((p) => this.sdk.payments.fetch(p.payment_id)));
     return { status: link.status, payments };
-  }
-
-  async fetchQr(id: string) {
-    const [qr, list] = await Promise.all([this.sdk.qrCode.fetch(id), this.sdk.qrCode.fetchAllPayments(id, { count: 100 })]);
-    return { status: qr.status, closeReason: qr.close_reason ?? null, payments: list.items ?? [] };
   }
 
   async listPayments(from: Date, to: Date) {

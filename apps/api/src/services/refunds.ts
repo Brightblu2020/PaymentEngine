@@ -48,20 +48,33 @@ export async function requestRefund(paymentId: string, amountPaise: number, reas
   });
 }
 
-/** Manager only (checked by the route), and never their own request. */
+/**
+ * Who may approve or reject a refund request:
+ * - a Manager, for any request except their own;
+ * - an Admin, only for a request they raised themselves (saved as self-approved).
+ * Ops and Accountant never.
+ */
+export const canDecideRefund = (actor: { id: string; role: Role }, requestedById: string) =>
+  (actor.role === 'MANAGER' && requestedById !== actor.id) || (actor.role === 'ADMIN' && requestedById === actor.id);
+
 export async function decideRefund(refundId: string, approve: boolean, note: string | null, actor: { id: string; role: Role }, ip?: string | null) {
   const refund = await prisma.$transaction(async (tx) => {
     const rows = await tx.$queryRaw<{ status: string; requested_by: string }[]>`SELECT status, requested_by FROM refunds WHERE id = ${refundId}::uuid FOR UPDATE`;
     const r = rows[0];
     if (!r) throw new HttpError(404, 'NOT_FOUND', 'Refund not found');
-    if (r.requested_by === actor.id) throw new HttpError(403, 'SELF_APPROVAL', 'You cannot approve or reject your own refund request');
+    if (!canDecideRefund(actor, r.requested_by)) {
+      if (actor.role === 'MANAGER') throw new HttpError(403, 'SELF_APPROVAL', 'You cannot approve or reject your own refund request');
+      if (actor.role === 'ADMIN') throw new HttpError(403, 'NOT_YOUR_REFUND', 'An Admin can only decide refund requests they raised; a Manager decides the rest');
+      throw new HttpError(403, 'FORBIDDEN', 'You cannot approve or reject refunds');
+    }
+    const selfApproved = approve && r.requested_by === actor.id;
     if (r.status !== 'REQUESTED') throw new HttpError(409, 'ALREADY_DECIDED', `This refund is already ${r.status.toLowerCase()}`);
     const updated = await tx.refund.update({
       where: { id: refundId },
-      data: { status: approve ? 'APPROVED' : 'REJECTED', approvedById: actor.id, decisionNote: note, decidedAt: new Date() },
+      data: { status: approve ? 'APPROVED' : 'REJECTED', approvedById: actor.id, decisionNote: note, decidedAt: new Date(), selfApproved },
     });
     await tx.auditLog.create({
-      data: { actorId: actor.id, actorRole: actor.role, action: approve ? 'REFUND_APPROVED' : 'REFUND_REJECTED', entityType: 'refund', entityId: refundId, before: { status: 'REQUESTED' }, after: { status: updated.status, note }, ip: ip ?? null },
+      data: { actorId: actor.id, actorRole: actor.role, action: approve ? 'REFUND_APPROVED' : 'REFUND_REJECTED', entityType: 'refund', entityId: refundId, before: { status: 'REQUESTED' }, after: { status: updated.status, note, selfApproved }, ip: ip ?? null },
     });
     return updated;
   });

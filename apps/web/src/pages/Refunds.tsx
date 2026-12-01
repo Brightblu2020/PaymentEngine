@@ -13,8 +13,10 @@ type Tab = 'all' | 'awaiting' | 'closed';
 export function Refunds() {
   const { user } = useAuth();
   const isManager = user?.role === 'MANAGER';
+  /** Managers approve others' requests; an Admin approves the requests they raised. */
+  const canApprove = isManager || user?.role === 'ADMIN';
   const [params, setParams] = useSearchParams();
-  const tab = (params.get('tab') as Tab) || (isManager ? 'awaiting' : 'all');
+  const tab = (params.get('tab') as Tab) || (canApprove ? 'awaiting' : 'all');
   const page = Number(params.get('page') ?? '1') || 1;
   const [data, setData] = useState<RefundList | null>(null);
   const [loading, setLoading] = useState(true);
@@ -60,7 +62,7 @@ export function Refunds() {
   const s = data?.summary;
   const tabs: { key: Tab; label: string; count?: number; show: boolean }[] = [
     { key: 'all', label: 'All requests', count: s?.all, show: true },
-    { key: 'awaiting', label: 'Awaiting my approval', count: s?.awaitingMine, show: isManager },
+    { key: 'awaiting', label: 'Awaiting my approval', count: s?.awaitingMine, show: canApprove },
     { key: 'closed', label: 'Processed & rejected', count: s?.closed, show: true },
   ];
 
@@ -68,7 +70,7 @@ export function Refunds() {
     <div className="flex flex-col p-space-lg gap-space-lg">
       <PageHeader
         title="Refunds"
-        subtitle="Refunds are raised from a payment on the Booking Detail page. Only a Manager can approve, and never their own request."
+        subtitle="Refunds are raised from a payment on the Booking Detail page. A Manager approves (never their own request); an Admin can approve a request they raised."
         eyebrow={
           <span className="flex items-center gap-1 text-bb-status-faulted">
             <Icon name="verified_user" className="text-xs" />
@@ -90,9 +92,11 @@ export function Refunds() {
             <span className="font-data-mono text-data-mono text-on-surface-variant">{s.requestedCount} requests pending</span>
           </div>
           <div className="animate-rise bg-surface-container-low rounded-xl p-space-md shadow border-t-2 border-bb-blue-bright">
-            <span className="font-label-caps text-label-caps text-on-surface-variant">{isManager ? 'WAITING FOR YOU' : 'YOUR ROLE'}</span>
-            <div className="font-headline-lg text-headline-lg font-bold text-on-surface">{isManager ? <Num v={s.awaitingMine} /> : user?.role}</div>
-            <span className="font-data-mono text-data-mono text-on-surface-variant">{isManager ? 'requests you can approve' : 'can request refunds, not approve'}</span>
+            <span className="font-label-caps text-label-caps text-on-surface-variant">{canApprove ? 'WAITING FOR YOU' : 'YOUR ROLE'}</span>
+            <div className="font-headline-lg text-headline-lg font-bold text-on-surface">{canApprove ? <Num v={s.awaitingMine} /> : user?.role}</div>
+            <span className="font-data-mono text-data-mono text-on-surface-variant">
+              {isManager ? 'requests you can approve' : canApprove ? 'your own requests you can approve' : 'can request refunds, not approve'}
+            </span>
           </div>
         </div>
       )}
@@ -215,6 +219,11 @@ export function Refunds() {
                         {st.label}
                       </StatusChip>
                       {r.approvedBy && <span className="font-data-mono text-data-mono text-outline">by {r.approvedBy}</span>}
+                      {r.selfApproved && (
+                        <StatusChip tone="warning" icon="how_to_reg">
+                          Self-approved
+                        </StatusChip>
+                      )}
                     </div>
                   </Td>
                   <Td align="right">
@@ -229,7 +238,7 @@ export function Refunds() {
                           </Button>
                         </>
                       )}
-                      {isManager && r.status === 'FAILED' && (
+                      {(isManager || (user?.role === 'ADMIN' && r.requestedBy.id === user.id)) && r.status === 'FAILED' && (
                         <Button size="sm" variant="soft" icon="refresh" disabled={busy} onClick={() => run(() => api(`/refunds/${r.id}/retry`, { method: 'POST' }), 'Refund sent to Razorpay again.')}>
                           Retry
                         </Button>
@@ -251,7 +260,7 @@ export function Refunds() {
 
       {decide && (
         <Dialog
-          title={decide.approve ? 'Approve refund' : 'Reject refund'}
+          title={decide.approve ? (decide.row.requestedBy.id === user?.id ? 'Approve your own refund?' : 'Approve refund') : 'Reject refund'}
           onClose={() => setDecide(null)}
           footer={
             <>
@@ -276,6 +285,9 @@ export function Refunds() {
             </>
           }
         >
+          {decide.approve && decide.row.requestedBy.id === user?.id && (
+            <p className="font-body-sm text-body-sm text-on-surface mb-2">You raised this refund. Approve it yourself? It is saved as self-approved in the audit log.</p>
+          )}
           <p className="font-body-sm text-body-sm text-on-surface-variant">
             {decide.row.kitAlreadyPaid && <strong className="block text-bb-status-preparing mb-1">Warning: the Installation Kit is already paid. Refunding the survey will not lock it again.</strong>}
             {decide.row.bookingId} • {decide.row.customerName ?? '—'} • requested by {decide.row.requestedBy.name}: “{decide.row.reason}”

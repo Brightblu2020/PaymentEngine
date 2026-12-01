@@ -43,7 +43,7 @@ export type PaymentRow = {
   city: string | null;
   stage: 'SURVEY' | 'INSTALLATION_KIT';
   stageStatus: 'PAUSE' | 'INITIATE_SURVEY' | 'LOCKED' | 'KIT_PAYMENT_PENDING' | 'INITIATE_INSTALLATION';
-  channel: 'RAZORPAY_LINK' | 'RAZORPAY_QR';
+  channel: Channel;
   status: 'CREATED' | 'SENT' | 'PAID' | 'CANCELLED';
   amountPaise: number;
   lastSentAt: string | null;
@@ -85,6 +85,7 @@ export type BookingListItem = {
   customerName: string | null;
   phone: string | null;
   carModel: string | null;
+  chargerSku: { id: string; modelCode: string; modelName: string };
   city: string | null;
   dealer: { id: string; name: string; dealerCode: string };
   surveyStatus: StageStatus | null;
@@ -107,7 +108,7 @@ export type BookingList = {
   items: BookingListItem[];
 };
 
-/** Only bookingId and dealerId are required; the rest can be added later. */
+/** bookingId, dealerId and chargerSku are required; the rest can be added later. */
 export type BookingInput = {
   bookingId: string;
   customerName: string;
@@ -118,9 +119,46 @@ export type BookingInput = {
   state: string;
   pincode: string;
   carModel: string;
+  /** Charger SKU id (or sku_code). */
+  chargerSku: string;
   dealerId: string;
   remarks?: string | null;
 };
+
+export type Connector = { standard: string; type: string };
+/** Admin view of a SKU (charger_skus columns). */
+export type ChargerSku = {
+  id: string;
+  skuCode: string;
+  modelName: string;
+  chargerType: string;
+  warrantyPeriodDays: number;
+  connectors: Connector[];
+  warrantyInclusions: string[];
+  warrantyExclusions: string[];
+  firestoreDocId: string | null;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+  bookingCount?: number;
+};
+/** SKU on a booking, with the Firestore charger_master_data field names. */
+export type BookingSku = {
+  id: string;
+  active: boolean;
+  modelCode: string;
+  modelName: string;
+  chargerType: string;
+  warrantyPeriodInDays: number;
+  connectors: Connector[];
+  warrantyDetails: { inclusions: string[]; exclusions: string[] };
+};
+/** "365 days · 1 year" */
+export const warrantyLabel = (days: number) => {
+  const years = Math.round((days / 365) * 10) / 10;
+  return `${days} days · ${years} ${years === 1 ? 'year' : 'years'}`;
+};
+export const connectorsLabel = (c: Connector[]) => c.map((x) => `${x.standard} · ${x.type}`).join(', ');
 type Nullable<T> = { [K in keyof T]: T[K] | null };
 
 export type TimelineEvent = {
@@ -147,7 +185,8 @@ export type StageDetail = {
   lastFailure: { at: string; reason: string | null } | null;
 };
 
-export type Channel = 'RAZORPAY_LINK' | 'RAZORPAY_QR';
+/** Razorpay payment link only (UPI QR was removed). */
+export type Channel = 'RAZORPAY_LINK';
 export type PaymentRequestView = {
   id: string;
   channel: Channel;
@@ -158,10 +197,7 @@ export type PaymentRequestView = {
   gstMode: 'INCLUSIVE' | 'EXCLUSIVE' | null;
   referenceId: string | null;
   shortUrl: string | null;
-  hasQr: boolean;
-  qrCloseBy: string | null;
   sendCount: number;
-  reissueCount: number;
   cancelReason: string | null;
   createdAt: string;
   lastSentAt: string | null;
@@ -189,10 +225,12 @@ export type BookingRefund = {
   amountPaise: number;
   reason: string;
   kitAlreadyPaid: boolean;
+  selfApproved: boolean;
   failureReason: string | null;
   decisionNote: string | null;
   createdAt: string;
   requestedBy: string;
+  requestedById: string;
   approvedBy: string | null;
   canDecide: boolean;
 };
@@ -243,6 +281,7 @@ export type RefundRow = {
   bookingId: string;
   customerName: string;
   dealerName: string;
+  selfApproved: boolean;
   canDecide: boolean;
 };
 export type RefundList = {
@@ -262,7 +301,9 @@ let configPromise: Promise<AppConfig> | null = null;
 export const getConfig = () => (configPromise ??= api<AppConfig>('/auth/config'));
 
 export type BookingDetail = {
-  booking: Nullable<Omit<BookingInput, 'dealerId' | 'bookingId'>> & { bookingId: string; detailsComplete: boolean; source: 'MANUAL' | 'API'; createdAt: string; updatedAt: string; createdBy: string | null };
+  booking: Nullable<Omit<BookingInput, 'dealerId' | 'bookingId' | 'chargerSku'>> & {
+    bookingId: string;
+    chargerSku: BookingSku; detailsComplete: boolean; source: 'MANUAL' | 'API'; createdAt: string; updatedAt: string; createdBy: string | null };
   dealer: { id: string; name: string; dealerCode: string; state: string | null; gstin: string | null; active: boolean };
   stages: StageDetail[];
   timeline: TimelineEvent[];

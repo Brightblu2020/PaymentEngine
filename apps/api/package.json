@@ -13,6 +13,7 @@
     "db:migrate": "dotenv -e ../../.env -- node scripts/with-owner-db.mjs prisma migrate dev",
     "db:deploy": "dotenv -e ../../.env -- node scripts/with-owner-db.mjs prisma migrate deploy",
     "db:seed": "dotenv -e ../../.env -- node scripts/with-owner-db.mjs tsx prisma/seed.ts",
+    "skus:import-firestore": "dotenv -e ../../.env -- tsx scripts/import-charger-skus.ts",
     "db:seed:commissioning": "dotenv -e ../../.env -- node scripts/with-owner-db.mjs tsx prisma/seed-commissioning.ts",
     "postinstall": "prisma generate",
     "db:app-role": "dotenv -e ../../.env -- node scripts/with-owner-db.mjs node scripts/set-app-role-password.mjs"
@@ -31,7 +32,6 @@
     "node-cron": "^3.0.3",
     "nodemailer": "^6.9.16",
     "pdfkit": "^0.15.1",
-    "qrcode": "^1.5.4",
     "razorpay": "^2.9.5",
     "zod": "3.23.8"
   },
@@ -46,7 +46,6 @@
     "@types/node-cron": "^3.0.11",
     "@types/nodemailer": "^6.4.17",
     "@types/pdfkit": "^0.13.5",
-    "@types/qrcode": "^1.5.5",
     "@types/supertest": "6.0.2",
     "dotenv-cli": "7.4.2",
     "prisma": "5.22.0",

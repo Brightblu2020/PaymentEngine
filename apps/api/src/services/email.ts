@@ -7,8 +7,6 @@ import { prisma } from '../lib/db.js';
 
 export type TemplateKey =
   | 'PAYMENT_REQUEST_LINK'
-  | 'PAYMENT_REQUEST_QR'
-  | 'QR_REISSUED'
   | 'PAYMENT_FAILED'
   | 'PAYMENT_CANCELLED'
   | 'PAYMENT_RECEIVED'
@@ -114,7 +112,7 @@ export type Template = { subject: string; body: string; keepInThread: boolean };
 export type Templates = Record<TemplateKey, Template> & { supportContact: string; refundInitiatedEnabled: boolean };
 
 /** Templates that can start a booking's thread. Their subject is always used as written. */
-export const THREAD_STARTERS: TemplateKey[] = ['PAYMENT_REQUEST_LINK', 'PAYMENT_REQUEST_QR'];
+export const THREAD_STARTERS: TemplateKey[] = ['PAYMENT_REQUEST_LINK'];
 export const IN_THREAD_SUBJECT = 'Re: {thread_subject}';
 
 export const PLACEHOLDERS = [
@@ -141,8 +139,6 @@ export type Vars = Partial<Record<(typeof PLACEHOLDERS)[number], string>>;
 
 export const TEMPLATE_LABELS: Record<TemplateKey, string> = {
   PAYMENT_REQUEST_LINK: 'Payment request (link)',
-  PAYMENT_REQUEST_QR: 'Payment request (QR)',
-  QR_REISSUED: 'QR re-issued',
   PAYMENT_FAILED: 'Payment failed',
   PAYMENT_CANCELLED: 'Payment cancelled',
   PAYMENT_RECEIVED: 'Payment received (no invoice yet)',
@@ -154,12 +150,10 @@ export const TEMPLATE_LABELS: Record<TemplateKey, string> = {
 const t = (subject: string, body: string): Template => ({ subject, body, keepInThread: true });
 export const DEFAULT_TEMPLATES: Record<TemplateKey, Template> = {
   PAYMENT_REQUEST_LINK: t('Payment request – Booking {booking_id} – BrightBlu', 'Please pay the {stage} amount of {amount} ({gst_breakdown}) for booking {booking_id} using the secure Razorpay link below.'),
-  PAYMENT_REQUEST_QR: t('Payment request – Booking {booking_id} – BrightBlu', 'Please pay the {stage} amount of {amount} ({gst_breakdown}) for booking {booking_id} by scanning the UPI QR code below. The QR is for this exact amount and can be used once.'),
-  QR_REISSUED: t(IN_THREAD_SUBJECT, 'The earlier QR code for {stage} (booking {booking_id}) has expired. Please use this new QR code to pay {amount}.'),
-  PAYMENT_FAILED: t(IN_THREAD_SUBJECT, 'A payment attempt of {amount} for {stage} (booking {booking_id}) failed: {reason}. Please retry with the same payment link or QR code.'),
+  PAYMENT_FAILED: t(IN_THREAD_SUBJECT, 'A payment attempt of {amount} for {stage} (booking {booking_id}) failed: {reason}. Please retry with the same payment link.'),
   PAYMENT_CANCELLED: t(
     IN_THREAD_SUBJECT,
-    'The {stage} payment request of {amount} for booking {booking_id} has been cancelled. This link/QR is no longer valid, please do not pay it. A new request will be sent if a payment is still needed.',
+    'The {stage} payment request of {amount} for booking {booking_id} has been cancelled. This link is no longer valid, please do not pay it. A new request will be sent if a payment is still needed.',
   ),
   PAYMENT_RECEIVED: t(IN_THREAD_SUBJECT, 'We have received {amount} for {stage} (booking {booking_id}) on {date}. The tax invoice will follow in this email thread.'),
   RECEIPT: t(IN_THREAD_SUBJECT, 'We have received {amount} for {stage} (booking {booking_id}). Tax invoice {invoice_number} is attached.'),
@@ -221,19 +215,18 @@ export const fill = (text: string, vars: Vars) =>
     .replace(/ {2,}/g, ' ')
     .trim();
 
-/** Request emails add the amount table and the Pay button / QR image under the template text. */
+/** Request emails add the amount table and the Pay button under the template text. */
 export type RequestBlock = {
   bookingId: string;
   customerName: string | null;
   carModel: string | null;
   stageLabel: string;
-  channel: 'RAZORPAY_LINK' | 'RAZORPAY_QR';
+  channel: 'RAZORPAY_LINK';
   totalPaise: number;
   taxablePaise: number;
   gstPaise: number;
   gstRate: number;
   shortUrl?: string | null;
-  qrCid?: string;
 };
 
 function amountTable(c: RequestBlock) {
@@ -244,17 +237,13 @@ ${row('Taxable value', inr(c.taxablePaise))}${row(`GST ${c.gstRate}%`, inr(c.gst
 }
 
 function payBlock(c: RequestBlock) {
-  if (c.channel === 'RAZORPAY_QR') {
-    return `<p style="text-align:center;margin:16px 0"><img src="cid:${c.qrCid}" width="260" style="width:260px;max-width:100%;height:auto" alt="UPI QR code"/></p>
-<p style="text-align:center;font-size:13px;color:#6b7280">Scan with any UPI app (BHIM, GPay, PhonePe, Paytm).</p>`;
-  }
   return `<p style="text-align:center;margin:20px 0"><a href="${esc(c.shortUrl ?? '#')}" style="background:#2160e6;color:#ffffff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:bold">Pay ${inr(c.totalPaise)}</a></p>
 <p style="text-align:center;font-size:12px;color:#6b7280">${esc(c.shortUrl ?? '')}</p>`;
 }
 
 const para = (text: string) => text.split(/\n{2,}/).map((p) => `<p style="font-size:14px;line-height:20px">${esc(p).replace(/\n/g, '<br/>')}</p>`).join('');
 
-/** Wraps template text in the BrightBlu email layout. `block` adds the amount table + pay button/QR. */
+/** Wraps template text in the BrightBlu email layout. `block` adds the amount table + pay button. */
 export function renderEmail(bodyText: string, opts: { dealerName: string; supportContact: string; block?: RequestBlock }) {
   const greeting = `Dear ${opts.dealerName} team,`;
   const html = `<!doctype html><html><body style="margin:0;background:#f4f6fb;font-family:Arial,Helvetica,sans-serif;color:#0e1220">
@@ -264,6 +253,6 @@ export function renderEmail(bodyText: string, opts: { dealerName: string; suppor
 <tr><td style="padding:24px"><h2 style="margin:0 0 12px;font-size:18px">${esc(greeting)}</h2>${para(bodyText)}${opts.block ? amountTable(opts.block) + payBlock(opts.block) : ''}</td></tr>
 <tr><td style="padding:12px 24px;background:#f4f6fb;color:#6b7280;font-size:12px">This is an automated message from a no-reply address. Please do not reply. Questions: ${esc(opts.supportContact)}</td></tr>
 </table></td></tr></table></body></html>`;
-  const text = `${greeting}\n\n${bodyText}${opts.block ? `\n\nTotal payable: ${inr(opts.block.totalPaise)}\n${opts.block.channel === 'RAZORPAY_LINK' ? `Pay here: ${opts.block.shortUrl ?? ''}` : 'Scan the attached UPI QR code to pay.'}` : ''}`;
+  const text = `${greeting}\n\n${bodyText}${opts.block ? `\n\nTotal payable: ${inr(opts.block.totalPaise)}\nPay here: ${opts.block.shortUrl ?? ''}` : ''}`;
   return { html, text };
 }

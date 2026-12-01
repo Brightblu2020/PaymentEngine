@@ -5,11 +5,11 @@ import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { none, validate } from '../lib/validate.js';
 import { cancelRequest, createPaymentRequest, previewRequest, resendRequest } from '../services/paymentRequests.js';
-import { readStored } from '../services/storage.js';
 
 const WRITE = requireRole('ADMIN', 'MANAGER', 'OPERATIONS');
 const StageParams = z.object({ id: z.string().trim().min(1).max(40), stage: z.enum(['SURVEY', 'INSTALLATION_KIT']) });
-const Channel = z.enum(['RAZORPAY_LINK', 'RAZORPAY_QR']);
+/** Payment link only. Any other channel (e.g. the removed RAZORPAY_QR) is rejected with 400. */
+const Channel = z.enum(['RAZORPAY_LINK']).default('RAZORPAY_LINK');
 const GstModeSchema = z.enum(['INCLUSIVE', 'EXCLUSIVE']);
 const CreateBody = z.object({ channel: Channel, gst_mode: GstModeSchema.optional() }).strict();
 const PreviewQuery = z.object({ channel: Channel, gst_mode: GstModeSchema.optional() }).strict();
@@ -44,11 +44,4 @@ paymentRequestRouter.post('/:id/cancel', WRITE, validate({ params: IdParams, bod
   const b = req.body as z.infer<typeof CancelBody>;
   await cancelRequest(String(req.params.id), b.reason, req.user!, req.ip, b.includeReasonInEmail);
   res.json({ ok: true });
-});
-
-/** QR image for the UI. Any signed-in role except Accountant. */
-paymentRequestRouter.get('/:id/qr.png', WRITE, validate({ params: IdParams, query: none }), async (req, res) => {
-  const r = await prisma.paymentRequest.findUnique({ where: { id: String(req.params.id) }, select: { qrImagePath: true } });
-  if (!r?.qrImagePath) throw new HttpError(404, 'NOT_FOUND', 'No QR image for this request');
-  res.type('png').set('Cache-Control', 'private, max-age=300').send(await readStored(r.qrImagePath));
 });

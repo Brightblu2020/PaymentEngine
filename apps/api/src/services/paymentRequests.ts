@@ -10,7 +10,6 @@ import { logFollowUp } from './dealerDues.js';
 import { getPricing } from './settings.js';
 import { enqueueJob } from './jobs.js';
 import { gatewayErrorMessage, razorpay } from './razorpay/index.js';
-import { readStored, saveFile } from './storage.js';
 
 type Tx = Prisma.TransactionClient;
 export type Actor = { id: string; role: Role } | null;
@@ -70,14 +69,13 @@ export async function previewRequest(bookingId: string, stage: StageType, channe
     gstPaise: gst.gstPaise,
     gstRate: gst.ratePercent,
     shortUrl: 'https://rzp.io/i/xxxxxxxx',
-    qrCid: 'qr-preview',
   };
-  const template: TemplateKey = channel === 'RAZORPAY_QR' ? 'PAYMENT_REQUEST_QR' : 'PAYMENT_REQUEST_LINK';
+  const template: TemplateKey = 'PAYMENT_REQUEST_LINK';
   const next = await nextSubject(bookingId, template, requestVars(block));
   const { html } = renderEmail(fill(next.templates[template].body, next.vars), { dealerName: s.booking.dealer.name, supportContact: next.templates.supportContact, block });
   return {
     allowed: check.allowed && !open,
-    reason: !check.allowed ? check.message : open ? `An open ${channel === 'RAZORPAY_QR' ? 'UPI QR' : 'link'} request already exists for this stage` : null,
+    reason: !check.allowed ? check.message : open ? 'An open payment link already exists for this stage' : null,
     defaultGstMode: defaultMode,
     gst,
     to: s.booking.dealer.emails,
@@ -98,7 +96,7 @@ function requestVars(c: RequestBlock): Vars {
 }
 
 /**
- * Creates a payment request. The interlock check, the "one open request per channel" check and
+ * Creates a payment link request. The interlock check, the "one open link per stage" check and
  * the insert happen in one transaction with the stage rows locked. The Razorpay call happens
  * after commit; if it fails the request is cancelled so the slot frees up.
  */
@@ -109,8 +107,6 @@ export async function createPaymentRequest(input: {
   gstMode?: GstMode;
   actor: Actor;
   ip?: string | null;
-  /** Set when a closed QR is being replaced; the new request joins the old email thread. */
-  reissueOf?: { id: string; emailMessageId: string | null; emailSubject: string | null; reissueCount: number };
 }) {
   const { bookingId, stage, channel, actor } = input;
 
@@ -121,7 +117,7 @@ export async function createPaymentRequest(input: {
 
     const s = await loadStage(tx, bookingId, stage);
     const open = await tx.paymentRequest.findFirst({ where: { bookingStageId: s.id, channel, status: { in: [...OPEN_STATUSES] } } });
-    if (open) throw new HttpError(409, 'OPEN_REQUEST_EXISTS', `An open ${channel === 'RAZORPAY_QR' ? 'UPI QR' : 'payment link'} request already exists for this stage. Resend or cancel it first.`);
+    if (open) throw new HttpError(409, 'OPEN_REQUEST_EXISTS', 'An open payment link already exists for this stage. Resend or cancel it first.');
     if (s.booking.dealer.emails.length === 0) throw new HttpError(422, 'NO_DEALER_EMAIL', 'The dealer has no email address');
 
     const { gst, amount, rate, defaultMode } = await pricingFor(tx, stage, input.gstMode);
@@ -154,19 +150,16 @@ export async function createPaymentRequest(input: {
         gstMode: gst.mode,
         referenceId: `${bookingId}-${STAGE_CODE[stage]}-${n}`,
         createdById: actor?.id ?? null,
-        reissueCount: input.reissueOf ? input.reissueOf.reissueCount + 1 : 0,
-        emailMessageId: input.reissueOf?.emailMessageId ?? null,
-        emailSubject: input.reissueOf?.emailSubject ?? null,
       },
     });
     await tx.auditLog.create({
       data: {
         actorId: actor?.id ?? null,
         actorRole: actor?.role ?? null,
-        action: input.reissueOf ? 'QR_REISSUED' : 'PAYMENT_REQUEST_CREATED',
+        action: 'PAYMENT_REQUEST_CREATED',
         entityType: 'payment_request',
         entityId: created.id,
-        after: { bookingId, stage, channel, amountPaise: gst.totalPaise, gstMode: gst.mode, referenceId: created.referenceId, replaces: input.reissueOf?.id ?? null },
+        after: { bookingId, stage, channel, amountPaise: gst.totalPaise, gstMode: gst.mode, referenceId: created.referenceId },
         ip: input.ip ?? null,
       },
     });
@@ -179,20 +172,14 @@ export async function createPaymentRequest(input: {
     const notes = { booking_id: bookingId, stage, payment_request_id: req.id };
     const amountPaise = toPaise(req.amountPaise);
     const description = `${STAGE_LABEL[stage]} - ${bookingId}`;
-    if (channel === 'RAZORPAY_LINK') {
-      const link = await razorpay().createPaymentLink({
-        amountPaise,
-        referenceId: req.referenceId!,
-        description,
-        customer: { name: req.dealer.name, email: req.dealer.emails[0] },
-        notes,
-      });
-      await prisma.paymentRequest.update({ where: { id: req.id }, data: { razorpayLinkId: link.id, shortUrl: link.shortUrl } });
-    } else {
-      const qr = await razorpay().createUpiQr({ amountPaise, name: req.dealer.name, description, notes });
-      const { relPath } = await saveFile(`qr/${req.id}.png`, qr.image);
-      await prisma.paymentRequest.update({ where: { id: req.id }, data: { razorpayQrId: qr.id, qrImagePath: relPath, qrCloseBy: qr.closeBy } });
-    }
+    const link = await razorpay().createPaymentLink({
+      amountPaise,
+      referenceId: req.referenceId!,
+      description,
+      customer: { name: req.dealer.name, email: req.dealer.emails[0] },
+      notes,
+    });
+    await prisma.paymentRequest.update({ where: { id: req.id }, data: { razorpayLinkId: link.id, shortUrl: link.shortUrl } });
   } catch (e) {
     await prisma.paymentRequest.update({
       where: { id: req.id },
@@ -204,7 +191,7 @@ export async function createPaymentRequest(input: {
   // Email. A failure here leaves the request open (CREATED) so the user can resend.
   let emailError: string | null = null;
   try {
-    await sendRequestEmail(req.id, input.reissueOf ? 'QR_REISSUED' : 'PAYMENT_REQUEST', actor, input.ip);
+    await sendRequestEmail(req.id, 'PAYMENT_REQUEST', actor, input.ip);
   } catch (e) {
     emailError = e instanceof Error ? e.message : String(e);
   }
@@ -213,9 +200,9 @@ export async function createPaymentRequest(input: {
 
 /**
  * Sends (or re-sends) the request email in the booking's single thread. Survey and Kit requests,
- * resends and QR re-issues all reply to the same thread.
+ * and resends all reply to the same thread.
  */
-export async function sendRequestEmail(requestId: string, kind: 'PAYMENT_REQUEST' | 'PAYMENT_REMINDER' | 'QR_REISSUED', actor: Actor, ip?: string | null) {
+export async function sendRequestEmail(requestId: string, kind: 'PAYMENT_REQUEST' | 'PAYMENT_REMINDER', actor: Actor, ip?: string | null) {
   const r = await prisma.paymentRequest.findUniqueOrThrow({
     where: { id: requestId },
     include: { bookingStage: { include: { booking: { include: { dealer: true } } } } },
@@ -232,11 +219,9 @@ export async function sendRequestEmail(requestId: string, kind: 'PAYMENT_REQUEST
     gstPaise: toPaise(r.gstPaise),
     gstRate: Number(r.gstRate ?? 0),
     shortUrl: r.shortUrl,
-    qrCid: 'upi-qr',
   };
   const effectiveKind = r.sendCount === 0 && kind === 'PAYMENT_REMINDER' ? 'PAYMENT_REQUEST' : kind;
-  const template: TemplateKey = effectiveKind === 'QR_REISSUED' ? 'QR_REISSUED' : r.channel === 'RAZORPAY_QR' ? 'PAYMENT_REQUEST_QR' : 'PAYMENT_REQUEST_LINK';
-  const attachments = r.channel === 'RAZORPAY_QR' && r.qrImagePath ? [{ filename: `${r.referenceId}.png`, content: await readStored(r.qrImagePath), contentType: 'image/png', cid: 'upi-qr' }] : [];
+  const template: TemplateKey = 'PAYMENT_REQUEST_LINK';
 
   const messageId = await sendBookingEmail({
     bookingId: b.bookingId,
@@ -245,7 +230,6 @@ export async function sendRequestEmail(requestId: string, kind: 'PAYMENT_REQUEST
     vars: requestVars(block),
     prefix: effectiveKind === 'PAYMENT_REMINDER' ? 'Reminder: this payment is still pending.\n\n' : undefined,
     block,
-    attachments,
     refs: { paymentRequestId: r.id },
   });
 
@@ -300,7 +284,7 @@ export async function resendRequest(requestId: string, actor: Actor, ip?: string
 
 /**
  * Marks a request CANCELLED inside the caller's transaction and queues the gateway cancel
- * (link cancel / QR close) as a job, so a Razorpay outage never blocks the DB change.
+ * (link cancel) as a job, so a Razorpay outage never blocks the DB change.
  */
 export async function cancelRequestTx(tx: Tx, requestId: string, reason: string, actor: Actor, ip?: string | null) {
   const r = await tx.paymentRequest.update({
@@ -311,13 +295,13 @@ export async function cancelRequestTx(tx: Tx, requestId: string, reason: string,
   await tx.auditLog.create({
     data: { actorId: actor?.id ?? null, actorRole: actor?.role ?? null, action: 'PAYMENT_REQUEST_CANCELLED', entityType: 'payment_request', entityId: r.id, after: { reason }, ip: ip ?? null },
   });
-  if (r.razorpayLinkId || r.razorpayQrId) await enqueueJob(tx, 'CANCEL_GATEWAY_REQUEST', r.id);
+  if (r.razorpayLinkId) await enqueueJob(tx, 'CANCEL_GATEWAY_REQUEST', r.id);
   await touchBooking(tx, r.bookingStage.bookingId);
 }
 
 /**
  * Manual cancel by a user. The dealer gets a "payment cancelled" email in the booking thread
- * (only if the request was emailed). Automatic closes (other channel paid, survey refunded) use
+ * (only if the request was emailed). Automatic closes (survey refunded) use
  * cancelRequestTx directly and send no cancellation email.
  */
 export async function cancelRequest(requestId: string, reason: string, actor: Actor, ip?: string | null, includeReasonInEmail = false) {
@@ -331,7 +315,7 @@ export async function cancelRequest(requestId: string, reason: string, actor: Ac
   });
 }
 
-/** Job SEND_CANCEL_NOTICE: "this link/QR is no longer valid" in the booking thread. */
+/** Job SEND_CANCEL_NOTICE: "this link is no longer valid" in the booking thread. */
 export async function sendCancelNotice(requestId: string) {
   const r = await prisma.paymentRequest.findUniqueOrThrow({ where: { id: requestId }, include: { bookingStage: true } });
   if (r.status !== 'CANCELLED') return;
@@ -349,32 +333,8 @@ export async function sendCancelNotice(requestId: string) {
   });
 }
 
-/** Job: cancel the link / close the QR at Razorpay. Safe to repeat. */
+/** Job: cancel the link at Razorpay. Safe to repeat. */
 export async function cancelAtGateway(requestId: string) {
   const r = await prisma.paymentRequest.findUniqueOrThrow({ where: { id: requestId } });
   if (r.razorpayLinkId) await razorpay().cancelPaymentLink(r.razorpayLinkId);
-  if (r.razorpayQrId) await razorpay().closeQr(r.razorpayQrId);
-}
-
-/** Job: a QR closed by Razorpay while unpaid gets a new QR in the same email thread. */
-export async function reissueQr(oldRequestId: string) {
-  const old = await prisma.paymentRequest.findUniqueOrThrow({ where: { id: oldRequestId }, include: { bookingStage: true } });
-  const { bookingId, stage } = old.bookingStage;
-  const check = await canRequestPayment(bookingId, stage);
-  if (!check.allowed) return; // e.g. paid meanwhile: nothing to reissue
-  const stillOpen = await prisma.paymentRequest.findFirst({ where: { bookingStageId: old.bookingStageId, channel: 'RAZORPAY_QR', status: { in: [...OPEN_STATUSES] } } });
-  if (stillOpen) {
-    // A previous run created the new QR but the email failed: retry just the email.
-    if (stillOpen.sendCount === 0) await sendRequestEmail(stillOpen.id, 'QR_REISSUED', null);
-    return;
-  }
-  const res = await createPaymentRequest({
-    bookingId,
-    stage,
-    channel: 'RAZORPAY_QR',
-    gstMode: old.gstMode ?? undefined,
-    actor: null,
-    reissueOf: { id: old.id, emailMessageId: old.emailMessageId, emailSubject: old.emailSubject, reissueCount: old.reissueCount },
-  });
-  if (res.emailError) throw new Error(`New QR created but email failed: ${res.emailError}`);
 }

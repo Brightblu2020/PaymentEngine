@@ -2,13 +2,15 @@ import type { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireRole } from '../auth/middleware.js';
+import { HttpError } from '../lib/errors.js';
 import { prisma } from '../lib/db.js';
 import { toPaise } from '../lib/money.js';
 import { none, validate } from '../lib/validate.js';
-import { decideRefund, refundableBalance, requestRefund, submitRefund } from '../services/refunds.js';
+import { canDecideRefund, decideRefund, refundableBalance, requestRefund, submitRefund } from '../services/refunds.js';
 
 const REQUESTERS = requireRole('ADMIN', 'MANAGER', 'OPERATIONS');
-const MANAGER = requireRole('MANAGER');
+/** Manager (not own) or Admin (own only); decideRefund checks the rest. */
+const DECIDERS = requireRole('ADMIN', 'MANAGER');
 const IdParams = z.object({ id: z.string().uuid() });
 const RequestBody = z.object({ amountPaise: z.number().int().positive(), reason: z.string().trim().min(5, 'Give a reason (5+ characters)').max(500) }).strict();
 const DecisionBody = z.object({ note: z.string().trim().max(500).optional() }).strict();
@@ -33,6 +35,10 @@ paymentRefundRouter.post('/:id/refunds', REQUESTERS, validate({ params: IdParams
   res.status(201).json({ id: r.id, kitAlreadyPaid: r.kitAlreadyPaid });
 });
 
+/** "Awaiting my approval": a Manager sees others' requests, an Admin sees their own. */
+const awaitingFor = (me: { id: string; role: string }): Prisma.RefundWhereInput =>
+  me.role === 'ADMIN' ? { requestedById: me.id } : me.role === 'MANAGER' ? { requestedById: { not: me.id } } : { id: { in: [] } };
+
 /** Mounted under /api/v1/refunds */
 export const refundRouter = Router();
 
@@ -41,7 +47,7 @@ refundRouter.get('/', REQUESTERS, validate({ query: ListQuery }), async (req, re
   const me = req.user!;
   const where: Prisma.RefundWhereInput =
     q.tab === 'awaiting'
-      ? { status: 'REQUESTED', requestedById: { not: me.id } }
+      ? { status: 'REQUESTED', ...awaitingFor(me) }
       : q.tab === 'closed'
         ? { status: { in: ['PROCESSED', 'REJECTED'] } }
         : q.status
@@ -63,7 +69,7 @@ refundRouter.get('/', REQUESTERS, validate({ query: ListQuery }), async (req, re
     prisma.refund.groupBy({ by: ['status'], _count: true, _sum: { amountPaise: true } }),
     prisma.refund.aggregate({ where: { status: 'PROCESSED' }, _sum: { amountPaise: true }, _count: true }),
   ]);
-  const awaitingMine = me.role === 'MANAGER' ? await prisma.refund.count({ where: { status: 'REQUESTED', requestedById: { not: me.id } } }) : 0;
+  const awaitingMine = me.role === 'MANAGER' || me.role === 'ADMIN' ? await prisma.refund.count({ where: { status: 'REQUESTED', ...awaitingFor(me) } }) : 0;
   const c = (s: string) => counts.find((x) => x.status === s);
   res.json({
     page: q.page,
@@ -99,23 +105,27 @@ refundRouter.get('/', REQUESTERS, validate({ query: ListQuery }), async (req, re
       bookingId: r.payment.bookingStage.booking.bookingId,
       customerName: r.payment.bookingStage.booking.customerName,
       dealerName: r.payment.bookingStage.booking.dealer.name,
-      canDecide: me.role === 'MANAGER' && r.status === 'REQUESTED' && r.requestedById !== me.id,
+      selfApproved: r.selfApproved,
+      canDecide: r.status === 'REQUESTED' && canDecideRefund(me, r.requestedById),
     })),
   });
 });
 
-refundRouter.post('/:id/approve', MANAGER, validate({ params: IdParams, body: DecisionBody, query: none }), async (req, res) => {
+refundRouter.post('/:id/approve', DECIDERS, validate({ params: IdParams, body: DecisionBody, query: none }), async (req, res) => {
   const r = await decideRefund(String(req.params.id), true, (req.body as z.infer<typeof DecisionBody>).note ?? null, req.user!, req.ip);
   res.json({ id: r.id, status: r.status });
 });
 
-refundRouter.post('/:id/reject', MANAGER, validate({ params: IdParams, body: DecisionBody, query: none }), async (req, res) => {
+refundRouter.post('/:id/reject', DECIDERS, validate({ params: IdParams, body: DecisionBody, query: none }), async (req, res) => {
   const r = await decideRefund(String(req.params.id), false, (req.body as z.infer<typeof DecisionBody>).note ?? null, req.user!, req.ip);
   res.json({ id: r.id, status: r.status });
 });
 
-/** Retry a FAILED refund. Manager only, same as approval. */
-refundRouter.post('/:id/retry', MANAGER, validate({ params: IdParams, query: none }), async (req, res) => {
+/** Retry a FAILED refund. Same people as approval (a Manager, or the Admin who raised it). */
+refundRouter.post('/:id/retry', DECIDERS, validate({ params: IdParams, query: none }), async (req, res) => {
+  const existing = await prisma.refund.findUnique({ where: { id: String(req.params.id) }, select: { requestedById: true } });
+  if (!existing) throw new HttpError(404, 'NOT_FOUND', 'Refund not found');
+  if (!canDecideRefund(req.user!, existing.requestedById)) throw new HttpError(403, 'FORBIDDEN', 'You cannot retry this refund');
   await submitRefund(String(req.params.id), req.user!, req.ip);
   const r = await prisma.refund.findUniqueOrThrow({ where: { id: String(req.params.id) } });
   res.json({ id: r.id, status: r.status });

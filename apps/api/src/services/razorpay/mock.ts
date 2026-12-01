@@ -1,12 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import QRCode from 'qrcode';
 import { prisma } from '../../lib/db.js';
 import type { GatewayPayment, GatewayRefund, GatewaySettlement, RazorpayClient } from './types.js';
 
 const rid = (prefix: string) => `${prefix}_${randomBytes(7).toString('base64url').replace(/[-_]/g, 'x').slice(0, 14)}`;
-const QR_LIFETIME_MS = 45 * 24 * 60 * 60 * 1000;
 
-/** Never calls Razorpay. Returns realistic IDs, short URLs and a real (scannable, fake VPA) QR PNG. */
+/** Never calls Razorpay. Returns realistic IDs and short URLs. */
 export class MockRazorpayClient implements RazorpayClient {
   readonly mode = 'mock' as const;
 
@@ -17,20 +15,11 @@ export class MockRazorpayClient implements RazorpayClient {
 
   async cancelPaymentLink() {}
 
-  async createUpiQr(input: { amountPaise: number; name: string; description: string }) {
-    const id = rid('qr');
-    const upi = `upi://pay?pa=brightblu.mock@razorpay&pn=${encodeURIComponent(input.name)}&am=${(input.amountPaise / 100).toFixed(2)}&cu=INR&tr=${id}`;
-    const image = await QRCode.toBuffer(upi, { type: 'png', width: 480, margin: 2 });
-    return { id, image, closeBy: new Date(Date.now() + QR_LIFETIME_MS) };
-  }
-
-  async closeQr() {}
-
   async createRefund() {
     return { id: rid('rfnd'), status: 'pending' };
   }
 
-  /** Mock links and QRs are only "paid" through the simulator, so the poller finds nothing new. */
+  /** Mock links are only "paid" through the simulator, so the poller finds nothing new. */
   async fetchLink(_id: string): Promise<{ status: string; payments: GatewayPayment[] }> {
     return { status: 'created', payments: [] };
   }
@@ -79,10 +68,6 @@ export class MockRazorpayClient implements RazorpayClient {
       for (const p of ps) paymentSettlement[p.razorpayPaymentId] = id;
     }
     return { settlements, paymentSettlement };
-  }
-
-  async fetchQr(_id: string): Promise<{ status: string; closeReason: string | null; payments: GatewayPayment[] }> {
-    return { status: 'active', closeReason: null, payments: [] };
   }
 }
 

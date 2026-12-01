@@ -19,7 +19,8 @@ export const ReportFilters = z
     from: DateParam.optional(),
     to: DateParam.optional(),
     stage: z.enum(['SURVEY', 'INSTALLATION_KIT']).optional(),
-    channel: z.enum(['RAZORPAY_LINK', 'RAZORPAY_QR']).optional(),
+    /** Charger SKU of the booking. */
+    skuId: z.string().uuid().optional(),
     dealerId: z.string().uuid().optional(),
   })
   .strict();
@@ -64,22 +65,25 @@ type Def = {
 };
 
 const stageName = (s: string) => (s === 'SURVEY' ? 'Survey' : 'Installation Kit');
-const channelName = (c: string) => (c === 'RAZORPAY_QR' ? 'UPI QR' : 'Razorpay link');
+/** Booking-level filters (dealer, charger SKU). */
+const bookingWhere = (f: Filters): Prisma.BookingWhereInput | undefined =>
+  f.dealerId || f.skuId ? { ...(f.dealerId ? { dealerId: f.dealerId } : {}), ...(f.skuId ? { chargerSkuId: f.skuId } : {}) } : undefined;
+const BOOKING_SKU = { include: { dealer: { select: { name: true } }, chargerSku: { select: { skuCode: true, modelName: true } } } } as const;
+const skuLabel = (s: { skuCode: string; modelName: string }) => `${s.skuCode} – ${s.modelName}`;
 
 function paymentWhere(f: Filters): Prisma.PaymentWhereInput {
   const r = range(f);
   return {
     status: { not: 'FAILED' },
     capturedAt: { gte: r.from, lt: r.to },
-    ...(f.channel ? { channel: f.channel } : {}),
-    bookingStage: { ...(f.stage ? { stage: f.stage } : {}), ...(f.dealerId ? { booking: { dealerId: f.dealerId } } : {}) },
+    bookingStage: { ...(f.stage ? { stage: f.stage } : {}), ...(bookingWhere(f) ? { booking: bookingWhere(f) } : {}) },
   };
 }
 
 const DEFS: Record<ReportType, Def> = {
   dues: {
     title: 'Dealer dues',
-    note: 'Open (sent, unpaid) requests as of now, per dealer. The date range and channel filter do not apply.',
+    note: 'Open (sent, unpaid) requests as of now, per dealer. The date range and SKU filter do not apply.',
     columns: [
       { key: 'dealer', label: 'Dealer', type: 'text' },
       { key: 'code', label: 'Code', type: 'text' },
@@ -124,7 +128,7 @@ const DEFS: Record<ReportType, Def> = {
       { key: 'bookingId', label: 'Booking ID', type: 'text' },
       { key: 'dealer', label: 'Dealer', type: 'text' },
       { key: 'stage', label: 'Stage', type: 'text' },
-      { key: 'channel', label: 'Channel', type: 'text' },
+      { key: 'sku', label: 'Charger SKU', type: 'text' },
       { key: 'method', label: 'Method', type: 'text' },
       { key: 'amount', label: 'Amount (₹)', type: 'money' },
       { key: 'refunded', label: 'Refunded (₹)', type: 'money' },
@@ -139,7 +143,7 @@ const DEFS: Record<ReportType, Def> = {
           orderBy: [{ capturedAt: 'asc' }, { id: 'asc' }],
           skip,
           take,
-          include: { bookingStage: { include: { booking: { include: { dealer: { select: { name: true } } } } } } },
+          include: { bookingStage: { include: { booking: BOOKING_SKU } } },
         })
       ).map((p) => ({
         date: p.capturedAt?.toISOString() ?? null,
@@ -147,7 +151,7 @@ const DEFS: Record<ReportType, Def> = {
         bookingId: p.bookingStage.bookingId,
         dealer: p.bookingStage.booking.dealer.name,
         stage: stageName(p.bookingStage.stage),
-        channel: channelName(p.channel),
+        sku: skuLabel(p.bookingStage.booking.chargerSku),
         method: p.method,
         amount: toPaise(p.amountPaise),
         refunded: toPaise(p.amountRefundedPaise),
@@ -165,6 +169,7 @@ const DEFS: Record<ReportType, Def> = {
       { key: 'gstin', label: 'Dealer GSTIN', type: 'text' },
       { key: 'state', label: 'Dealer state', type: 'text' },
       { key: 'stage', label: 'Stage', type: 'text' },
+      { key: 'sku', label: 'Charger SKU', type: 'text' },
       { key: 'taxable', label: 'Taxable (₹)', type: 'money' },
       { key: 'cgst', label: 'CGST (₹)', type: 'money' },
       { key: 'sgst', label: 'SGST (₹)', type: 'money' },
@@ -176,7 +181,7 @@ const DEFS: Record<ReportType, Def> = {
     count: (f) => prisma.invoice.count({ where: invoiceWhere(f) }),
     rows: async (f, skip, take) =>
       (
-        await prisma.invoice.findMany({ where: invoiceWhere(f), orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], skip, take, include: { dealer: true, bookingStage: true } })
+        await prisma.invoice.findMany({ where: invoiceWhere(f), orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], skip, take, include: { dealer: true, bookingStage: { include: { booking: BOOKING_SKU } } } })
       ).map((i) => ({
         date: i.createdAt.toISOString(),
         invoiceNumber: i.invoiceNumber,
@@ -185,6 +190,7 @@ const DEFS: Record<ReportType, Def> = {
         gstin: i.dealer.gstin,
         state: i.dealer.state,
         stage: stageName(i.bookingStage.stage),
+        sku: skuLabel(i.bookingStage.booking.chargerSku),
         taxable: toPaise(i.taxablePaise),
         cgst: toPaise(i.cgstPaise),
         sgst: toPaise(i.sgstPaise),
@@ -275,7 +281,6 @@ const DEFS: Record<ReportType, Def> = {
       { key: 'customer', label: 'Customer', type: 'text' },
       { key: 'dealer', label: 'Dealer', type: 'text' },
       { key: 'stage', label: 'Stage', type: 'text' },
-      { key: 'channel', label: 'Channel', type: 'text' },
       { key: 'sends', label: 'Times sent', type: 'number' },
       { key: 'amount', label: 'Amount (₹)', type: 'money' },
     ],
@@ -297,7 +302,6 @@ const DEFS: Record<ReportType, Def> = {
         customer: r.bookingStage.booking.customerName,
         dealer: r.bookingStage.booking.dealer.name,
         stage: stageName(r.bookingStage.stage),
-        channel: channelName(r.channel),
         sends: r.sendCount,
         amount: toPaise(r.amountPaise),
       })),
@@ -313,8 +317,7 @@ function invoiceWhere(f: Filters): Prisma.InvoiceWhereInput {
   return {
     createdAt: { gte: r.from, lt: r.to },
     ...(f.dealerId ? { dealerId: f.dealerId } : {}),
-    ...(f.stage ? { bookingStage: { stage: f.stage } } : {}),
-    ...(f.channel ? { payment: { channel: f.channel } } : {}),
+    ...(f.stage || f.skuId ? { bookingStage: { ...(f.stage ? { stage: f.stage } : {}), ...(f.skuId ? { booking: { chargerSkuId: f.skuId } } : {}) } } : {}),
   };
 }
 function refundWhere(f: Filters): Prisma.RefundWhereInput {
@@ -322,8 +325,7 @@ function refundWhere(f: Filters): Prisma.RefundWhereInput {
   return {
     createdAt: { gte: r.from, lt: r.to },
     payment: {
-      ...(f.channel ? { channel: f.channel } : {}),
-      bookingStage: { ...(f.stage ? { stage: f.stage } : {}), ...(f.dealerId ? { booking: { dealerId: f.dealerId } } : {}) },
+      bookingStage: { ...(f.stage ? { stage: f.stage } : {}), ...(bookingWhere(f) ? { booking: bookingWhere(f) } : {}) },
     },
   };
 }
@@ -335,8 +337,7 @@ function pendingWhere(f: Filters): Prisma.PaymentRequestWhereInput {
   return {
     status: 'SENT',
     lastSentAt: { lt: new Date(Date.now() - 7 * DAY) },
-    ...(f.channel ? { channel: f.channel } : {}),
-    bookingStage: { ...(f.stage ? { stage: f.stage } : {}), ...(f.dealerId ? { booking: { dealerId: f.dealerId } } : {}) },
+    bookingStage: { ...(f.stage ? { stage: f.stage } : {}), ...(bookingWhere(f) ? { booking: bookingWhere(f) } : {}) },
   };
 }
 
@@ -355,18 +356,18 @@ async function totalsFor(def: Def, f: Filters) {
   return totals;
 }
 
-/** First 50 rows + totals + by-channel/stage summary (collections). */
+/** First 50 rows + totals + by-stage summary (collections). */
 export async function previewReport(type: ReportType, f: Filters) {
   const def = DEFS[type];
   const [count, rows, totals] = await Promise.all([def.count(f), def.rows(f, 0, 50), totalsFor(def, f)]);
-  let breakdown: { channel: string; stage: string; count: number; amount: number }[] | undefined;
+  let breakdown: { stage: string; count: number; amount: number }[] | undefined;
   if (type === 'collections') {
-    const map = new Map<string, { channel: string; stage: string; count: number; amount: number }>();
+    const map = new Map<string, { stage: string; count: number; amount: number }>();
     for (let skip = 0; ; skip += BATCH) {
       const batch = await def.rows(f, skip, BATCH);
       for (const r of batch) {
-        const key = `${r.channel}|${r.stage}`;
-        const e = map.get(key) ?? { channel: String(r.channel), stage: String(r.stage), count: 0, amount: 0 };
+        const key = String(r.stage);
+        const e = map.get(key) ?? { stage: key, count: 0, amount: 0 };
         e.count++;
         e.amount += Number(r.net ?? 0);
         map.set(key, e);
@@ -414,7 +415,7 @@ export async function streamCsv(type: ReportType, f: Filters, res: Response) {
 }
 
 /** Server-side PDF: header, filters, generated by/at, table, totals row, page numbers. */
-export async function streamPdf(type: ReportType, f: Filters, res: Response, generatedBy: string, dealerName?: string | null) {
+export async function streamPdf(type: ReportType, f: Filters, res: Response, generatedBy: string, dealerName?: string | null, skuName?: string | null) {
   const def = DEFS[type];
   const r = range(f);
   const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 36, bufferPages: true });
@@ -433,7 +434,7 @@ export async function streamPdf(type: ReportType, f: Filters, res: Response, gen
     const filters = [
       `Period: ${fmtDate(r.from)} to ${fmtDate(new Date(r.to.getTime() - 1))}`,
       f.stage ? `Stage: ${stageName(f.stage)}` : null,
-      f.channel ? `Channel: ${channelName(f.channel)}` : null,
+      skuName ? `Charger SKU: ${skuName}` : null,
       dealerName ? `Dealer: ${dealerName}` : null,
     ].filter(Boolean);
     doc.fontSize(8).fillColor('#555').text(`${filters.join('  •  ')}   |   Generated by ${generatedBy} on ${fmtDateTime(new Date())} IST`, 36, 76, { width });

@@ -20,7 +20,7 @@ export function SearchResults() {
 
   return (
     <div className="flex flex-col p-space-lg gap-space-lg">
-      <PageHeader title={`Search: “${q}”`} subtitle="Booking ID, invoice number, Razorpay payment/link/QR ID, customer phone or name, dealer name or code." />
+      <PageHeader title={`Search: “${q}”`} subtitle="Booking ID, invoice number, Razorpay payment/link ID, charger SKU, customer phone or name, dealer name or code." />
       {error && <EmptyState icon="error" title="Search failed">{error}</EmptyState>}
       {q.trim().length < 2 && <EmptyState icon="search" title="Type at least 2 characters in the search box" />}
       {data && data.groups.every((g) => g.items.length === 0) && <EmptyState icon="search_off" title="No matches" />}

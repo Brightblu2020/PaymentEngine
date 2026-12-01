@@ -5,7 +5,6 @@ import { Button, Card, CardHeader, EmptyState, Icon, Pagination, PageHeader, Sel
 import { Money, Num } from '../components/CountUp';
 import { api } from '../lib/api';
 import { formatCount, formatDate, formatDateTime, formatINR } from '../lib/format';
-import { CHANNEL_LABEL } from '../lib/status';
 
 type Row = {
   dealerId: string;
@@ -326,7 +325,7 @@ export function DealerDues() {
 type Detail = {
   dealer: { id: string; name: string; dealerCode: string; gstin: string | null; emails: string[]; phone: string | null; city: string | null; state: string | null; active: boolean };
   summary: Row | null;
-  pending: { requestId: string; bookingId: string; customerName: string | null; stage: 'SURVEY' | 'INSTALLATION_KIT'; channel: 'RAZORPAY_LINK' | 'RAZORPAY_QR'; amountPaise: number; createdAt: string; lastSentAt: string | null; sendCount: number; ageDays: number }[];
+  pending: { requestId: string; bookingId: string; customerName: string | null; stage: 'SURVEY' | 'INSTALLATION_KIT'; chargerSku: { skuCode: string; modelName: string }; amountPaise: number; createdAt: string; lastSentAt: string | null; sendCount: number; ageDays: number }[];
   followUps: { id: string; type: string; note: string | null; bookingId: string | null; nextFollowUpDate: string | null; createdAt: string; createdBy: string }[];
   payments: { id: string; razorpayPaymentId: string; bookingId: string; stage: string; amountPaise: number; capturedAt: string | null; invoiceNumber: string | null }[];
 };
@@ -427,10 +426,12 @@ export function DealerDuesDetail() {
                   {p.bookingId}
                 </Link>
                 <div className="font-body-sm text-body-sm text-on-surface-variant">{p.customerName ?? '—'}</div>
+                <div className="font-data-mono text-data-mono text-outline" title={p.chargerSku.modelName}>
+                  {p.chargerSku.skuCode}
+                </div>
               </Td>
               <Td>
                 <span className="font-label-ui text-label-ui">{p.stage === 'SURVEY' ? 'Survey' : 'Installation Kit'}</span>
-                <div className="font-data-mono text-data-mono text-on-surface-variant">{CHANNEL_LABEL[p.channel]}</div>
               </Td>
               <Td align="right" className="font-data-mono text-data-mono font-semibold">
                 {formatINR(p.amountPaise)}

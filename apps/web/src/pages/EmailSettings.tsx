@@ -4,8 +4,6 @@ import { api, ApiError } from '../lib/api';
 
 export type EmailTemplateKey =
   | 'PAYMENT_REQUEST_LINK'
-  | 'PAYMENT_REQUEST_QR'
-  | 'QR_REISSUED'
   | 'PAYMENT_FAILED'
   | 'PAYMENT_CANCELLED'
   | 'PAYMENT_RECEIVED'
@@ -186,7 +184,7 @@ export function EmailSettings({ email, onSaved }: { email: EmailData; onSaved: (
               {fill(tpl.body)}
             </div>
             <div className="text-[#6b7280] text-xs mt-2">
-              {isStarter || key === 'QR_REISSUED' ? (key === 'PAYMENT_REQUEST_LINK' ? '[Amount table + Pay button are added here] ' : '[Amount table + UPI QR code are added here] ') : ''}
+              {isStarter ? '[Amount table + Pay button are added here] ' : ''}
               Questions: {support}
             </div>
           </div>

@@ -16,12 +16,8 @@ registerAllJobHandlers();
 /** Mock client whose fetch results the test controls. */
 class ScriptedClient extends MockRazorpayClient {
   links = new Map<string, { status: string; payments: GatewayPayment[] }>();
-  qrs = new Map<string, { status: string; closeReason: string | null; payments: GatewayPayment[] }>();
   override async fetchLink(id: string) {
     return this.links.get(id) ?? { status: 'created', payments: [] };
-  }
-  override async fetchQr(id: string) {
-    return this.qrs.get(id) ?? { status: 'active', closeReason: null, payments: [] };
   }
 }
 const client = new ScriptedClient();
@@ -42,7 +38,7 @@ beforeAll(async () => {
     await request(app)
       .post('/api/v1/bookings')
       .set('Cookie', ops.cookie)
-      .send({ bookingId: id, customerName: 'Poll Test', phone: '9845011122', email: 'p@example.com', address: '1 Rd', city: 'Bengaluru', state: 'Karnataka', pincode: '560001', carModel: 'Honda e:Ny1', dealerId: dealer.id })
+      .send({ chargerSku: 'JOLT-LITE', bookingId: id, customerName: 'Poll Test', phone: '9845011122', email: 'p@example.com', address: '1 Rd', city: 'Bengaluru', state: 'Karnataka', pincode: '560001', carModel: 'Honda e:Ny1', dealerId: dealer.id })
       .expect(201);
   }
 });
@@ -67,15 +63,6 @@ describe('pollOpenRequests', () => {
     const second = await pollOpenRequests();
     expect(second.captured).toBe(0);
     expect(await prisma.payment.count({ where: { razorpayPaymentId: 'pay_polled1' } })).toBe(1);
-  });
-
-  it('queues a QR re-issue when Razorpay closed it unpaid', async () => {
-    const res = await request(app).post('/api/v1/bookings/HND-POLL-2/stages/SURVEY/requests').set('Cookie', ops.cookie).send({ channel: 'RAZORPAY_QR' });
-    const r = await prisma.paymentRequest.findUniqueOrThrow({ where: { id: res.body.id } });
-    client.qrs.set(r.razorpayQrId!, { status: 'closed', closeReason: 'on_demand', payments: [] });
-    const result = await pollOpenRequests();
-    expect(result.qrClosed).toBe(1);
-    expect(await prisma.job.count({ where: { type: 'REISSUE_QR', refId: r.id } })).toBe(1);
   });
 
   it('manual trigger: Admin allowed, Accountant 403', async () => {

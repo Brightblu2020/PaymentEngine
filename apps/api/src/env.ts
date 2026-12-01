@@ -14,7 +14,7 @@ const EnvSchema = z.object({
   RAZORPAY_KEY_SECRET: z.string().optional().default(''),
   RAZORPAY_WEBHOOK_SECRET: z.string().optional().default(''),
 
-  // Files (QR images, invoice PDFs). /var/lib/brightblu-payments on the server.
+  // Files (invoice PDFs, commissioning photos and reports). /var/lib/brightblu-payments on the server.
   STORAGE_ROOT: z.string().min(1).default('./storage'),
 
   // Email. "json" builds messages without sending (tests).

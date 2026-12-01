@@ -5,7 +5,7 @@ import { sendBookingEmail } from './emailThread.js';
 import { failCommissioningReport, generateCommissioningReport } from './commissioningReport.js';
 import { createInvoiceForPayment, saveInvoicePdf, sendReceipt } from './invoices.js';
 import { registerJobHandler } from './jobs.js';
-import { cancelAtGateway, reissueQr, sendCancelNotice, STAGE_LABEL } from './paymentRequests.js';
+import { cancelAtGateway, sendCancelNotice, STAGE_LABEL } from './paymentRequests.js';
 import { zoho } from './zoho/index.js';
 
 /** "Last attempt failed" notice, in the booking's email thread. */
@@ -71,7 +71,6 @@ export function registerAllJobHandlers() {
   });
   registerJobHandler('SEND_RECEIPT', sendReceipt);
   registerJobHandler('SEND_FAILED_NOTICE', sendFailedNotice);
-  registerJobHandler('REISSUE_QR', reissueQr);
   registerJobHandler('CANCEL_GATEWAY_REQUEST', cancelAtGateway);
   registerJobHandler('CREATE_CREDIT_NOTE', createCreditNote);
   registerJobHandler('SEND_CANCEL_NOTICE', sendCancelNotice);
