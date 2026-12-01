@@ -27,7 +27,10 @@ const SETTLEMENT_GRACE_MS = 4 * DAY; // T+2 working days, with weekend slack
 
 type Finding = { kind: MismatchKind; bookingId?: string | null; razorpayId?: string | null; expected?: Prisma.InputJsonValue; actual?: Prisma.InputJsonValue; autoResolvedNote?: string };
 
-const bookingOfPayment = (p: { bookingStage: { bookingId: string } }) => p.bookingStage.bookingId;
+/** The booking of a payment: its stage (link payment) or its first allocation (bulk payment). */
+const bookingOfPayment = (p: { bookingStage: { bookingId: string } | null; allocations?: { bookingStage: { bookingId: string } }[] }) =>
+  p.bookingStage?.bookingId ?? p.allocations?.[0]?.bookingStage.bookingId ?? null;
+const WITH_ALLOC = { bookingStage: true, allocations: { include: { bookingStage: true } } } as const;
 
 /**
  * Compares Razorpay (payments, refunds, settlements) with our DB for [from, to).
@@ -75,7 +78,7 @@ export async function runReconciliation(input: { type: ReconRunType; from: Date;
       const after = await known(captured.map((p) => p.id));
       for (const p of captured.filter((x) => !knownIds.has(x.id))) {
         const fixed = after.has(p.id);
-        const dbp = fixed ? await prisma.payment.findUnique({ where: { razorpayPaymentId: p.id }, include: { bookingStage: true } }) : null;
+        const dbp = fixed ? await prisma.payment.findUnique({ where: { razorpayPaymentId: p.id }, include: WITH_ALLOC }) : null;
         findings.push({
           kind: 'PAID_IN_RAZORPAY_NOT_IN_DB',
           razorpayId: p.id,
@@ -91,7 +94,7 @@ export async function runReconciliation(input: { type: ReconRunType; from: Date;
     // 2) Amount checks on payments we know.
     const dbPayments = await prisma.payment.findMany({
       where: { createdAt: { gte: input.from, lt: input.to }, status: { not: 'FAILED' } },
-      include: { paymentRequest: true, invoice: true, bookingStage: true },
+      include: { paymentRequest: true, bookingStage: true, allocations: { include: { invoice: true, bookingStage: true } } },
     });
     const rzpById = new Map(rzpBefore.map((p) => [p.id, p]));
     let matched = 0;
@@ -105,30 +108,34 @@ export async function runReconciliation(input: { type: ReconRunType; from: Date;
         issues.push({ kind: 'AMOUNT_MISMATCH', bookingId: bookingOfPayment(p), razorpayId: p.razorpayPaymentId, expected: { requestAmountPaise: expectedAmount }, actual: { paidPaise: toPaise(p.amountPaise) } });
       }
       const age = now - (p.capturedAt ?? p.createdAt).getTime();
-      if ((!p.invoice || !p.invoice.pdfPath) && age > INVOICE_GRACE_MS) {
-        issues.push({ kind: 'INVOICE_MISSING', bookingId: bookingOfPayment(p), razorpayId: p.razorpayPaymentId, expected: { invoice: 'with PDF' }, actual: { invoice: p.invoice ? `${p.invoice.invoiceNumber} without PDF` : null } });
-      }
-      if (p.paymentRequestId && age > RECEIPT_GRACE_MS) {
-        const receipt = await prisma.emailLog.count({ where: { paymentRequestId: p.paymentRequestId, template: 'RECEIPT', status: 'SENT' } });
-        if (!receipt) issues.push({ kind: 'RECEIPT_NOT_SENT', bookingId: bookingOfPayment(p), razorpayId: p.razorpayPaymentId, expected: { receipt: 'sent' }, actual: { receipt: null } });
+      // Invoices and receipts are per allocation (one per paid request, also inside a bulk payment).
+      for (const a of p.allocations) {
+        if ((!a.invoice || !a.invoice.pdfPath) && age > INVOICE_GRACE_MS) {
+          issues.push({ kind: 'INVOICE_MISSING', bookingId: a.bookingStage.bookingId, razorpayId: p.razorpayPaymentId, expected: { invoice: 'with PDF' }, actual: { invoice: a.invoice ? `${a.invoice.invoiceNumber} without PDF` : null, allocationId: a.id } });
+        }
+        if (a.paymentRequestId && age > RECEIPT_GRACE_MS) {
+          const receipt = await prisma.emailLog.count({ where: { paymentRequestId: a.paymentRequestId, template: 'RECEIPT', status: 'SENT' } });
+          if (!receipt) issues.push({ kind: 'RECEIPT_NOT_SENT', bookingId: a.bookingStage.bookingId, razorpayId: p.razorpayPaymentId, expected: { receipt: 'sent' }, actual: { receipt: null, allocationId: a.id } });
+        }
       }
       findings.push(...issues);
       if (issues.length === 0) matched++;
     }
 
     // 3) A stage paid more than once (money to refund).
-    const dupes = await prisma.payment.groupBy({
+    const live = { status: { in: ['CAPTURED', 'PARTIALLY_REFUNDED'] as ('CAPTURED' | 'PARTIALLY_REFUNDED')[] } };
+    const dupes = await prisma.paymentAllocation.groupBy({
       by: ['bookingStageId'],
-      where: { status: { in: ['CAPTURED', 'PARTIALLY_REFUNDED'] }, createdAt: { gte: input.from, lt: input.to } },
+      where: { payment: { ...live, createdAt: { gte: input.from, lt: input.to } } },
       _count: true,
       having: { bookingStageId: { _count: { gt: 1 } } },
     });
     for (const d of dupes) {
-      const stage = await prisma.bookingStage.findUniqueOrThrow({ where: { id: d.bookingStageId }, include: { payments: { where: { status: { in: ['CAPTURED', 'PARTIALLY_REFUNDED'] } } } } });
+      const stage = await prisma.bookingStage.findUniqueOrThrow({ where: { id: d.bookingStageId }, include: { allocations: { where: { payment: live }, include: { payment: { select: { razorpayPaymentId: true } } } } } });
       findings.push({
         kind: 'DUPLICATE_PAYMENT_FOR_STAGE',
         bookingId: stage.bookingId,
-        razorpayId: stage.payments.map((p) => p.razorpayPaymentId).join(','),
+        razorpayId: stage.allocations.map((a) => a.payment.razorpayPaymentId).join(','),
         expected: { paymentsForStage: 1 },
         actual: { paymentsForStage: d._count, stage: stage.stage },
       });
@@ -136,7 +143,7 @@ export async function runReconciliation(input: { type: ReconRunType; from: Date;
 
     // 4) Refunds: Razorpay vs DB status/amount, and refunds stuck in PROCESSING.
     const rzpRefunds = await gw.listRefunds(input.from, input.to);
-    const dbRefunds = await prisma.refund.findMany({ where: { razorpayRefundId: { in: rzpRefunds.map((r) => r.id) } }, include: { payment: { include: { bookingStage: true } } } });
+    const dbRefunds = await prisma.refund.findMany({ where: { razorpayRefundId: { in: rzpRefunds.map((r) => r.id) } }, include: { payment: { include: WITH_ALLOC } } });
     for (const g of rzpRefunds) {
       const d = dbRefunds.find((x) => x.razorpayRefundId === g.id);
       const dbDone = d?.status === 'PROCESSED';
@@ -151,7 +158,7 @@ export async function runReconciliation(input: { type: ReconRunType; from: Date;
         });
       }
     }
-    const stuck = await prisma.refund.findMany({ where: { status: 'PROCESSING', updatedAt: { lt: new Date(now - REFUND_GRACE_MS) } }, include: { payment: { include: { bookingStage: true } } } });
+    const stuck = await prisma.refund.findMany({ where: { status: 'PROCESSING', updatedAt: { lt: new Date(now - REFUND_GRACE_MS) } }, include: { payment: { include: WITH_ALLOC } } });
     for (const r of stuck) {
       if (findings.some((f) => f.kind === 'REFUND_MISMATCH' && f.razorpayId === r.razorpayRefundId)) continue;
       findings.push({ kind: 'REFUND_MISMATCH', razorpayId: r.razorpayRefundId, bookingId: bookingOfPayment(r.payment), expected: { status: 'PROCESSED within 1 day' }, actual: { status: 'PROCESSING', since: r.updatedAt.toISOString() } });
@@ -171,7 +178,7 @@ export async function runReconciliation(input: { type: ReconRunType; from: Date;
     }
     const unsettled = await prisma.payment.findMany({
       where: { status: 'CAPTURED', settlementId: null, capturedAt: { gte: input.from, lt: new Date(Math.min(input.to.getTime(), now - SETTLEMENT_GRACE_MS)) } },
-      include: { bookingStage: true },
+      include: WITH_ALLOC,
     });
     for (const p of unsettled) {
       findings.push({ kind: 'SETTLEMENT_PENDING', bookingId: bookingOfPayment(p), razorpayId: p.razorpayPaymentId, expected: { settledWithinDays: 4 }, actual: { capturedAt: p.capturedAt?.toISOString() ?? null, settlementId: null } });

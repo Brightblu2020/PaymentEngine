@@ -273,7 +273,9 @@ async function seedBooking(a: { oemId: string; oemBookingId: string; i: number; 
       const pay = await prisma.payment.create({
         data: { paymentRequestId: req.id, bookingStageId: created.id, channel: 'RAZORPAY_LINK', status: 'CAPTURED', amountPaise: amount, razorpayPaymentId: `pay_seed_${o.prefix.toLowerCase()}_${i}_${stage === 'SURVEY' ? 's' : 'k'}`, method: 'upi', capturedAt: st.req.paidAt },
       });
-      await prisma.job.create({ data: { type: 'CREATE_INVOICE', refId: pay.id } });
+      // One allocation per paid request (Step 5i); invoice jobs work per allocation.
+      const alloc = await prisma.paymentAllocation.create({ data: { paymentId: pay.id, paymentRequestId: req.id, bookingStageId: created.id, amountPaise: amount, createdAt: st.req.paidAt } });
+      await prisma.job.create({ data: { type: 'CREATE_INVOICE', refId: alloc.id } });
     }
   }
 }

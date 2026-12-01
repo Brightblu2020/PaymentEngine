@@ -36,7 +36,7 @@ async function payStage(publicId: string, stage: 'SURVEY' | 'INSTALLATION_KIT', 
   expect(paid.body.outcome).toBe('captured');
   await runDueJobs();
   await runDueJobs();
-  return { req, payment: await prisma.payment.findUniqueOrThrow({ where: { razorpayPaymentId: payId }, include: { invoice: true } }) };
+  return { req, payment: await prisma.payment.findUniqueOrThrow({ where: { razorpayPaymentId: payId }, include: { invoices: true } }) };
 }
 
 beforeAll(async () => {
@@ -77,10 +77,10 @@ describe('Hyundai, end to end', () => {
   it('survey and kit payments create BB/HY invoices 0001 and 0002 and same-thread receipts', async () => {
     const survey = await payStage(booking.publicId, 'SURVEY', 'pay_hy_survey');
     expect(survey.req.referenceId).toBe(`${booking.publicId}-SURVEY-1`);
-    expect(survey.payment.invoice?.invoiceNumber).toBe(`BB/HY/${FY}/0001`);
+    expect(survey.payment.invoices[0]?.invoiceNumber).toBe(`BB/HY/${FY}/0001`);
     const kit = await payStage(booking.publicId, 'INSTALLATION_KIT', 'pay_hy_kit');
-    expect(kit.payment.invoice?.invoiceNumber).toBe(`BB/HY/${FY}/0002`);
-    expect(kit.payment.invoice?.pdfPath).toMatch(/\.pdf$/);
+    expect(kit.payment.invoices[0]?.invoiceNumber).toBe(`BB/HY/${FY}/0002`);
+    expect(kit.payment.invoices[0]?.pdfPath).toMatch(/\.pdf$/);
 
     const stages = await prisma.bookingStage.findMany({ where: { bookingId: booking.id }, orderBy: { stage: 'asc' } });
     expect(stages.map((s) => s.status)).toEqual(['INITIATE_SURVEY', 'INITIATE_INSTALLATION']);
@@ -109,7 +109,7 @@ describe('Hyundai, end to end', () => {
     const r = await request(app).post('/api/v1/bookings').set('Cookie', as('OPS')).send({ bookingId: 'HY-2026-0001', oemId: HONDA_OEM_ID, dealerId, chargerSku: 'JOLT-LITE' });
     expect(r.status).toBe(201); // same OEM booking ID, different OEM
     const hd = await payStage(r.body.publicId, 'SURVEY', 'pay_hd_survey');
-    expect(hd.payment.invoice?.invoiceNumber).toBe(`BB/HD/${FY}/0001`);
+    expect(hd.payment.invoices[0]?.invoiceNumber).toBe(`BB/HD/${FY}/0001`);
     expect(Number(hd.req.amountPaise)).toBe(177000); // Honda's price
     const counters = await prisma.invoiceCounter.findMany({ where: { fy: FY }, orderBy: { lastSeq: 'asc' } });
     expect(counters.map((c) => [c.oemId === hy ? 'HY' : 'HD', c.lastSeq])).toEqual([

@@ -108,15 +108,16 @@ export async function dealerDues(f: DuesFilters, opts: { limit?: number; offset?
       WHERE ${oemIds ? Prisma.sql`(f.booking_id IS NULL OR ${bScope})` : Prisma.sql`TRUE`}
       GROUP BY f.dealer_id
     ),
+    -- Money per paid request (allocation), so a bulk payment counts for each of its bookings.
     lp AS (
-      SELECT DISTINCT ON (b.dealer_id) b.dealer_id, p.captured_at, p.amount_paise
-      FROM payments p JOIN booking_stages bs ON bs.id = p.booking_stage_id JOIN bookings b ON b.id = bs.booking_id
+      SELECT DISTINCT ON (b.dealer_id) b.dealer_id, p.captured_at, pa.amount_paise
+      FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id JOIN booking_stages bs ON bs.id = pa.booking_stage_id JOIN bookings b ON b.id = bs.booking_id
       WHERE p.status <> 'FAILED' AND p.captured_at IS NOT NULL AND ${bScope}
       ORDER BY b.dealer_id, p.captured_at DESC
     ),
     mc AS (
-      SELECT b.dealer_id, coalesce(sum(p.amount_paise), 0) AS amt
-      FROM payments p JOIN booking_stages bs ON bs.id = p.booking_stage_id JOIN bookings b ON b.id = bs.booking_id, t
+      SELECT b.dealer_id, coalesce(sum(pa.amount_paise), 0) AS amt
+      FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id JOIN booking_stages bs ON bs.id = pa.booking_stage_id JOIN bookings b ON b.id = bs.booking_id, t
       WHERE p.status <> 'FAILED' AND p.captured_at >= t.m0 AND p.captured_at <= t.t1 AND ${bScope}
       GROUP BY b.dealer_id
     )
@@ -197,11 +198,12 @@ export async function dealerDuesDetail(dealerId: string, oemIds: string[] | null
       include: { bookingStage: { include: { booking: { select: { id: true, publicId: true, oemBookingId: true, customerName: true, chargerSku: { select: { skuCode: true, modelName: true } } } } } } },
     }),
     prisma.followUp.findMany({ where: { dealerId }, orderBy: { createdAt: 'desc' }, take: 50, include: { createdBy: { select: { name: true } } } }),
-    prisma.payment.findMany({
-      where: { status: { not: 'FAILED' }, bookingStage: { booking: { dealerId, ...scopeWhere.booking(oemIds) } } },
-      orderBy: { capturedAt: 'desc' },
+    // Paid requests (allocations): a bulk payment shows one row per booking it paid.
+    prisma.paymentAllocation.findMany({
+      where: { payment: { status: { not: 'FAILED' } }, bookingStage: { booking: { dealerId, ...scopeWhere.booking(oemIds) } } },
+      orderBy: { payment: { capturedAt: 'desc' } },
       take: 10,
-      include: { bookingStage: { select: { stage: true, booking: { select: { publicId: true, oemBookingId: true } } } }, invoice: { select: { invoiceNumber: true } } },
+      include: { payment: true, bookingStage: { select: { stage: true, booking: { select: { publicId: true, oemBookingId: true } } } }, invoice: { select: { invoiceNumber: true } } },
     }),
   ]);
   const DAY = 86_400_000;
@@ -230,15 +232,16 @@ export async function dealerDuesDetail(dealerId: string, oemIds: string[] | null
       createdAt: f.createdAt,
       createdBy: f.createdBy?.name ?? 'System',
     })),
-    payments: payments.map((p) => ({
-      id: p.id,
-      razorpayPaymentId: p.razorpayPaymentId,
-      bookingId: p.bookingStage.booking.oemBookingId,
-      publicId: p.bookingStage.booking.publicId,
-      stage: p.bookingStage.stage,
-      amountPaise: toPaise(p.amountPaise),
-      capturedAt: p.capturedAt,
-      invoiceNumber: p.invoice?.invoiceNumber ?? null,
+    payments: payments.map((a) => ({
+      id: a.paymentId,
+      allocationId: a.id,
+      razorpayPaymentId: a.payment.razorpayPaymentId,
+      bookingId: a.bookingStage.booking.oemBookingId,
+      publicId: a.bookingStage.booking.publicId,
+      stage: a.bookingStage.stage,
+      amountPaise: toPaise(a.amountPaise),
+      capturedAt: a.payment.capturedAt,
+      invoiceNumber: a.invoice?.invoiceNumber ?? null,
     })),
   };
 }

@@ -1,5 +1,5 @@
 /**
- * Step 5g migration check. Read only.
+ * Migration check (Step 5g, kept up to date with 5h dealers and 5i allocations). Read only.
  *   --snapshot <file.json>  save row counts (run BEFORE migrating)
  *   --compare  <file.json>  compare counts with the snapshot and check every link (run AFTER migrating)
  * Exits with code 1 when any count dropped or any link is broken.
@@ -9,7 +9,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { PrismaClient } from '@prisma/client';
 
 const prisma = new PrismaClient();
-const TABLES = ['oems', 'dealers', 'charger_skus', 'bookings', 'booking_stages', 'payment_requests', 'payments', 'invoices', 'invoice_counters', 'refunds', 'follow_ups', 'email_logs', 'commissionings', 'commissioning_photos', 'reconciliation_items', 'jobs', 'audit_logs'] as const;
+const TABLES = ['oems', 'dealers', 'charger_skus', 'bookings', 'booking_stages', 'payment_requests', 'payments', 'payment_allocations', 'invoices', 'invoice_counters', 'refunds', 'follow_ups', 'email_logs', 'commissionings', 'commissioning_photos', 'reconciliation_items', 'jobs', 'audit_logs'] as const;
 
 async function counts() {
   const out: Record<string, number> = {};
@@ -21,14 +21,18 @@ async function counts() {
 const LINK_CHECKS: [string, string][] = [
   ['bookings without 2 stages', `SELECT count(*) FROM bookings b WHERE (SELECT count(*) FROM booking_stages s WHERE s.booking_id = b.id) <> 2`],
   ['bookings missing public_id / oem_booking_id', `SELECT count(*) FROM bookings WHERE public_id IS NULL OR oem_booking_id IS NULL OR oem_id IS NULL`],
-  ['bookings whose dealer is not linked to their OEM', `SELECT count(*) FROM bookings b WHERE NOT EXISTS (SELECT 1 FROM oem_dealers od WHERE od.oem_id = b.oem_id AND od.dealer_id = b.dealer_id)`],
+  ['bookings whose dealer belongs to another OEM', `SELECT count(*) FROM bookings b JOIN dealers d ON d.id = b.dealer_id WHERE d.oem_id <> b.oem_id`],
   ['bookings whose SKU is not linked to their OEM', `SELECT count(*) FROM bookings b WHERE NOT EXISTS (SELECT 1 FROM oem_charger_skus x WHERE x.oem_id = b.oem_id AND x.charger_sku_id = b.charger_sku_id)`],
   ['stages without booking', `SELECT count(*) FROM booking_stages s LEFT JOIN bookings b ON b.id = s.booking_id WHERE b.id IS NULL`],
   ['payment requests without stage', `SELECT count(*) FROM payment_requests r LEFT JOIN booking_stages s ON s.id = r.booking_stage_id WHERE s.id IS NULL`],
-  ['payments without stage', `SELECT count(*) FROM payments p LEFT JOIN booking_stages s ON s.id = p.booking_stage_id WHERE s.id IS NULL`],
+  ['payments with neither a stage nor an allocation', `SELECT count(*) FROM payments p WHERE p.booking_stage_id IS NULL AND NOT EXISTS (SELECT 1 FROM payment_allocations a WHERE a.payment_id = p.id)`],
+  ['captured payments without an allocation', `SELECT count(*) FROM payments p WHERE p.status <> 'FAILED' AND NOT EXISTS (SELECT 1 FROM payment_allocations a WHERE a.payment_id = p.id)`],
+  ['allocations above their payment', `SELECT count(*) FROM payments p WHERE (SELECT coalesce(sum(a.amount_paise), 0) FROM payment_allocations a WHERE a.payment_id = p.id) > p.amount_paise`],
   ['invoices without payment', `SELECT count(*) FROM invoices i LEFT JOIN payments p ON p.id = i.payment_id WHERE p.id IS NULL`],
+  ['invoices whose allocation is missing or of another payment', `SELECT count(*) FROM invoices i LEFT JOIN payment_allocations a ON a.id = i.allocation_id WHERE a.id IS NULL OR a.payment_id <> i.payment_id`],
   ['invoices whose OEM differs from the booking', `SELECT count(*) FROM invoices i JOIN booking_stages s ON s.id = i.booking_stage_id JOIN bookings b ON b.id = s.booking_id WHERE b.oem_id <> i.oem_id`],
   ['refunds without payment', `SELECT count(*) FROM refunds r LEFT JOIN payments p ON p.id = r.payment_id WHERE p.id IS NULL`],
+  ['refunds whose allocation is of another payment', `SELECT count(*) FROM refunds r JOIN payment_allocations a ON a.id = r.allocation_id WHERE a.payment_id <> r.payment_id`],
   ['commissionings without booking', `SELECT count(*) FROM commissionings c LEFT JOIN bookings b ON b.id = c.booking_id WHERE b.id IS NULL`],
   ['follow-ups with a lost booking', `SELECT count(*) FROM follow_ups f WHERE f.booking_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.id = f.booking_id)`],
   ['email logs with a lost booking', `SELECT count(*) FROM email_logs e WHERE e.booking_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.id = e.booking_id)`],
@@ -55,7 +59,7 @@ async function main() {
     if (lost) failed = true;
     return { table: t, before: before[t] ?? null, after: now[t], status: lost ? 'LOST ROWS' : 'ok' };
   });
-  for (const [t, n] of [['oem_dealers', 'dealers'], ['oem_charger_skus', 'charger_skus']] as const) {
+  for (const [t, n] of [['oem_charger_skus', 'charger_skus']] as const) {
     const c = Number((await prisma.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) AS n FROM "${t}"`))[0]!.n);
     const ok = c >= (before[n] ?? 0);
     if (!ok) failed = true;

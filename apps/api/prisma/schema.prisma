@@ -166,7 +166,7 @@ enum SerialSource {
 
 model User {
   id           String    @id @default(uuid()) @db.Uuid
-  publicId     String @unique @default(dbgenerated("gen_public_id('usr'::text)")) @map("public_id")
+  publicId     String    @unique @default(dbgenerated("gen_public_id('usr'::text)")) @map("public_id")
   email        String    @unique
   name         String
   orgType      OrgType   @default(BRIGHTBLU) @map("org_type")
@@ -211,7 +211,7 @@ model User {
 /// under several OEMs as separate rows. Code unique per OEM.
 model Dealer {
   id             String   @id @default(uuid()) @db.Uuid
-  publicId       String @unique @default(dbgenerated("gen_public_id('dlr'::text)")) @map("public_id")
+  publicId       String   @unique @default(dbgenerated("gen_public_id('dlr'::text)")) @map("public_id")
   oemId          String   @map("oem_id") @db.Uuid
   dealerCode     String   @map("dealer_code")
   name           String
@@ -311,10 +311,11 @@ model BookingStage {
   updatedAt   DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   version     Int         @default(1)
 
-  booking         Booking          @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  booking         Booking             @relation(fields: [bookingId], references: [id], onDelete: Cascade)
   paymentRequests PaymentRequest[]
   payments        Payment[]
   invoices        Invoice[]
+  allocations     PaymentAllocation[]
 
   @@unique([bookingId, stage])
   @@map("booking_stages")
@@ -322,7 +323,7 @@ model BookingStage {
 
 model PaymentRequest {
   id             String               @id @default(uuid()) @db.Uuid
-  publicId       String @unique @default(dbgenerated("gen_public_id('prq'::text)")) @map("public_id")
+  publicId       String               @unique @default(dbgenerated("gen_public_id('prq'::text)")) @map("public_id")
   bookingStageId String               @map("booking_stage_id") @db.Uuid
   channel        PaymentChannel
   status         PaymentRequestStatus @default(CREATED)
@@ -351,10 +352,11 @@ model PaymentRequest {
   updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   version             Int       @default(1)
 
-  bookingStage BookingStage @relation(fields: [bookingStageId], references: [id], onDelete: Cascade)
-  createdBy    User?        @relation("RequestCreatedBy", fields: [createdById], references: [id])
-  cancelledBy  User?        @relation("RequestCancelledBy", fields: [cancelledById], references: [id])
+  bookingStage BookingStage        @relation(fields: [bookingStageId], references: [id], onDelete: Cascade)
+  createdBy    User?               @relation("RequestCreatedBy", fields: [createdById], references: [id])
+  cancelledBy  User?               @relation("RequestCancelledBy", fields: [cancelledById], references: [id])
   payments     Payment[]
+  allocations  PaymentAllocation[]
   followUps    FollowUp[]
 
   @@index([status, lastSentAt])
@@ -365,18 +367,18 @@ model PaymentRequest {
 
 /// Append-only. The app only inserts rows here; it never updates or deletes them.
 model AuditLog {
-  id         String   @id @default(uuid()) @db.Uuid
-  actorId    String?  @map("actor_id") @db.Uuid
-  actorRole  Role?    @map("actor_role")
+  id         String     @id @default(uuid()) @db.Uuid
+  actorId    String?    @map("actor_id") @db.Uuid
+  actorRole  Role?      @map("actor_role")
   /// USER / SYSTEM / API_CLIENT. Filled by a DB trigger when not given; null on rows written before Step 5g.
   actorType  ActorType? @map("actor_type")
   action     String
-  entityType String   @map("entity_type")
-  entityId   String?  @map("entity_id")
+  entityType String     @map("entity_type")
+  entityId   String?    @map("entity_id")
   before     Json?
   after      Json?
   ip         String?
-  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@index([entityType, entityId])
   @@index([createdAt])
@@ -398,9 +400,11 @@ model Setting {
 
 model Payment {
   id                  String         @id @default(uuid()) @db.Uuid
-  publicId            String @unique @default(dbgenerated("gen_public_id('pay'::text)")) @map("public_id")
+  publicId            String         @unique @default(dbgenerated("gen_public_id('pay'::text)")) @map("public_id")
   paymentRequestId    String?        @map("payment_request_id") @db.Uuid
-  bookingStageId      String         @map("booking_stage_id") @db.Uuid
+  /// The stage of a single-link payment (also set on its FAILED attempts). Null for a bulk payment, which
+  /// covers several stages: the allocations say which (Step 5i).
+  bookingStageId      String?        @map("booking_stage_id") @db.Uuid
   channel             PaymentChannel
   status              PaymentStatus
   amountPaise         BigInt         @map("amount_paise")
@@ -421,25 +425,54 @@ model Payment {
 
   settlement     RazorpaySettlement? @relation(fields: [settlementId], references: [id])
   paymentRequest PaymentRequest?     @relation(fields: [paymentRequestId], references: [id], onDelete: Restrict)
-  bookingStage   BookingStage        @relation(fields: [bookingStageId], references: [id], onDelete: Restrict)
-  invoice        Invoice?
+  bookingStage   BookingStage?       @relation(fields: [bookingStageId], references: [id], onDelete: Restrict)
+  invoices       Invoice[]
   refunds        Refund[]
+  allocations    PaymentAllocation[]
 
   @@index([bookingStageId])
   @@index([capturedAt])
   @@map("payments")
 }
 
+/// The part of a captured payment applied to one payment request / stage (Step 5i). A link payment has one;
+/// a bulk payment has one per request it paid. Invoices, refunds and stage updates work per allocation.
+model PaymentAllocation {
+  id                  String   @id @default(uuid()) @db.Uuid
+  publicId            String   @unique @default(dbgenerated("gen_public_id('alc'::text)")) @map("public_id")
+  paymentId           String   @map("payment_id") @db.Uuid
+  paymentRequestId    String?  @map("payment_request_id") @db.Uuid
+  bookingStageId      String   @map("booking_stage_id") @db.Uuid
+  amountPaise         BigInt   @map("amount_paise")
+  amountRefundedPaise BigInt   @default(0) @map("amount_refunded_paise")
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version             Int      @default(1)
+
+  payment        Payment         @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  paymentRequest PaymentRequest? @relation(fields: [paymentRequestId], references: [id], onDelete: Restrict)
+  bookingStage   BookingStage    @relation(fields: [bookingStageId], references: [id], onDelete: Restrict)
+  invoice        Invoice?
+  refunds        Refund[]
+
+  @@unique([paymentId, bookingStageId])
+  @@index([bookingStageId])
+  @@index([paymentRequestId])
+  @@map("payment_allocations")
+}
+
 model Invoice {
   id             String        @id @default(uuid()) @db.Uuid
-  publicId       String @unique @default(dbgenerated("gen_public_id('inv'::text)")) @map("public_id")
+  publicId       String        @unique @default(dbgenerated("gen_public_id('inv'::text)")) @map("public_id")
   /// Invoice series owner: {CLIENT} = this OEM's invoice_client_code; counter per (oem_id, fy).
   oemId          String        @map("oem_id") @db.Uuid
   invoiceNumber  String        @unique @map("invoice_number")
   fy             String
   seq            Int
   bookingStageId String        @map("booking_stage_id") @db.Uuid
-  paymentId      String        @unique @map("payment_id") @db.Uuid
+  paymentId      String        @map("payment_id") @db.Uuid
+  /// The allocation this invoice is for: one invoice per paid request, also inside a bulk payment.
+  allocationId   String        @unique @map("allocation_id") @db.Uuid
   dealerId       String        @map("dealer_id") @db.Uuid
   taxablePaise   BigInt        @map("taxable")
   cgstPaise      BigInt        @default(0) @map("cgst")
@@ -457,12 +490,14 @@ model Invoice {
   updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
   version        Int           @default(1)
 
-  oem          Oem          @relation(fields: [oemId], references: [id], onDelete: Restrict)
-  bookingStage BookingStage @relation(fields: [bookingStageId], references: [id], onDelete: Restrict)
-  payment      Payment      @relation(fields: [paymentId], references: [id], onDelete: Restrict)
-  dealer       Dealer       @relation(fields: [dealerId], references: [id], onDelete: Restrict)
+  oem          Oem               @relation(fields: [oemId], references: [id], onDelete: Restrict)
+  bookingStage BookingStage      @relation(fields: [bookingStageId], references: [id], onDelete: Restrict)
+  payment      Payment           @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  allocation   PaymentAllocation @relation(fields: [allocationId], references: [id], onDelete: Restrict)
+  dealer       Dealer            @relation(fields: [dealerId], references: [id], onDelete: Restrict)
 
   @@unique([oemId, fy, seq])
+  @@index([paymentId])
   @@index([createdAt])
   @@index([invoiceNumber(ops: raw("gin_trgm_ops"))], type: Gin, map: "invoices_number_trgm")
   @@map("invoices")
@@ -482,8 +517,11 @@ model InvoiceCounter {
 
 model Refund {
   id               String       @id @default(uuid()) @db.Uuid
-  publicId         String @unique @default(dbgenerated("gen_public_id('rfd'::text)")) @map("public_id")
+  publicId         String       @unique @default(dbgenerated("gen_public_id('rfd'::text)")) @map("public_id")
   paymentId        String       @map("payment_id") @db.Uuid
+  /// Refunds are per allocation (per paid request); on a bulk payment this is a partial Razorpay refund.
+  /// Null only for a refund of money that was never allocated (bulk-payment excess, Step 5i).
+  allocationId     String?      @map("allocation_id") @db.Uuid
   amountPaise      BigInt       @map("amount_paise")
   reason           String
   status           RefundStatus @default(REQUESTED)
@@ -502,12 +540,14 @@ model Refund {
   updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
   version          Int          @default(1)
 
-  payment     Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
-  requestedBy User    @relation("RefundRequestedBy", fields: [requestedById], references: [id])
-  approvedBy  User?   @relation("RefundDecidedBy", fields: [approvedById], references: [id])
+  payment     Payment            @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  allocation  PaymentAllocation? @relation(fields: [allocationId], references: [id], onDelete: Restrict)
+  requestedBy User               @relation("RefundRequestedBy", fields: [requestedById], references: [id])
+  approvedBy  User?              @relation("RefundDecidedBy", fields: [approvedById], references: [id])
 
   @@index([status])
   @@index([processedAt])
+  @@index([allocationId])
   @@map("refunds")
 }
 
@@ -637,7 +677,7 @@ model RazorpaySettlement {
 /// Vehicle makers (OEMs). Honda is seed data; the Admin adds and unlocks others (Step 5g).
 model Oem {
   id                String    @id @default(uuid()) @db.Uuid
-  publicId          String @unique @default(dbgenerated("gen_public_id('oem'::text)")) @map("public_id")
+  publicId          String    @unique @default(dbgenerated("gen_public_id('oem'::text)")) @map("public_id")
   name              String
   code              String    @unique
   /// {CLIENT} in the invoice number: 2-4 upper-case letters, unique (HD, HY …).
@@ -655,10 +695,10 @@ model Oem {
   updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   version           Int       @default(1)
 
-  createdBy       User?           @relation("OemCreatedBy", fields: [createdById], references: [id])
+  createdBy       User?               @relation("OemCreatedBy", fields: [createdById], references: [id])
   dealerImports   DealerImport[]
   dealers         Dealer[]
-  users           User[]          @relation("OemUsers")
+  users           User[]              @relation("OemUsers")
   invoiceSettings OemInvoiceSettings?
   emailTemplates  OemEmailTemplate[]
   chargerSkuLinks OemChargerSku[]
@@ -667,7 +707,7 @@ model Oem {
   invoices        Invoice[]
   invoiceCounters InvoiceCounter[]
   userAccess      UserOemAccess[]
-  preferredBy     User[]          @relation("UserPreferredOem")
+  preferredBy     User[]              @relation("UserPreferredOem")
 
   @@map("oems")
 }
@@ -757,7 +797,7 @@ model UserOemAccess {
 /// A partner system (e.g. Tata Power) that will call the API.
 model ApiClient {
   id            String          @id @default(uuid()) @db.Uuid
-  publicId      String @unique @default(dbgenerated("gen_public_id('apc'::text)")) @map("public_id")
+  publicId      String          @unique @default(dbgenerated("gen_public_id('apc'::text)")) @map("public_id")
   name          String
   status        ApiClientStatus @default(ACTIVE)
   allowedOemIds String[]        @default([]) @map("allowed_oem_ids") @db.Uuid
@@ -996,7 +1036,7 @@ model CommissioningCounter {
 /// (modelCode = sku_code); mapping in src/services/charger-sku.mapper.ts. Never hard-deleted once a booking uses it.
 model ChargerSku {
   id                 String   @id @default(uuid()) @db.Uuid
-  publicId           String @unique @default(dbgenerated("gen_public_id('sku'::text)")) @map("public_id")
+  publicId           String   @unique @default(dbgenerated("gen_public_id('sku'::text)")) @map("public_id")
   /// Firestore modelCode. Upper-case letters, digits and hyphens. Read-only after creation.
   skuCode            String   @unique @map("sku_code")
   modelName          String   @map("model_name")
@@ -1017,8 +1057,8 @@ model ChargerSku {
 
   bookings  Booking[]
   oemLinks  OemChargerSku[]
-  createdBy User?     @relation("ChargerSkuCreatedBy", fields: [createdById], references: [id])
-  updatedBy User?     @relation("ChargerSkuUpdatedBy", fields: [updatedById], references: [id])
+  createdBy User?           @relation("ChargerSkuCreatedBy", fields: [createdById], references: [id])
+  updatedBy User?           @relation("ChargerSkuUpdatedBy", fields: [updatedById], references: [id])
 
   @@index([skuCode(ops: raw("gin_trgm_ops"))], type: Gin, map: "charger_skus_sku_code_trgm")
   @@index([modelName(ops: raw("gin_trgm_ops"))], type: Gin, map: "charger_skus_model_name_trgm")

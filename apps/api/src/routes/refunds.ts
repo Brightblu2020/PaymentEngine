@@ -14,7 +14,15 @@ const REQUESTERS = requireRole('ADMIN', 'MANAGER', 'OPERATIONS');
 /** Manager (not own) or Admin (own only); decideRefund checks the rest. */
 const DECIDERS = requireRole('ADMIN', 'MANAGER');
 const IdParams = z.object({ id: z.string().uuid() });
-const RequestBody = z.object({ amountPaise: z.number().int().positive(), reason: z.string().trim().min(5, 'Give a reason (5+ characters)').max(500) }).strict();
+const RequestBody = z
+  .object({
+    amountPaise: z.number().int().positive(),
+    reason: z.string().trim().min(5, 'Give a reason (5+ characters)').max(500),
+    /** Which paid request to refund; needed only for a bulk payment (several allocations). */
+    allocationId: z.string().uuid().optional(),
+  })
+  .strict();
+const RefundableQuery = z.object({ allocationId: z.string().uuid().optional() }).strict();
 const DecisionBody = z.object({ note: z.string().trim().max(500).optional() }).strict();
 const ListQuery = z
   .object({
@@ -27,15 +35,15 @@ const ListQuery = z
 /** Mounted under /api/v1/payments */
 export const paymentRefundRouter = Router();
 
-paymentRefundRouter.get('/:id/refundable', REQUESTERS, validate({ params: IdParams, query: none }), async (req, res) => {
+paymentRefundRouter.get('/:id/refundable', REQUESTERS, validate({ params: IdParams, query: RefundableQuery }), async (req, res) => {
   await assertAccessTo(req, 'payment', String(req.params.id));
-  res.json({ balancePaise: await refundableBalance(String(req.params.id)) });
+  res.json({ balancePaise: await refundableBalance(String(req.params.id), RefundableQuery.parse(req.query).allocationId) });
 });
 
 paymentRefundRouter.post('/:id/refunds', REQUESTERS, validate({ params: IdParams, body: RequestBody, query: none }), async (req, res) => {
   await assertAccessTo(req, 'payment', String(req.params.id));
   const b = req.body as z.infer<typeof RequestBody>;
-  const r = await requestRefund(String(req.params.id), b.amountPaise, b.reason, req.user!, req.ip);
+  const r = await requestRefund(String(req.params.id), b.amountPaise, b.reason, req.user!, req.ip, b.allocationId);
   res.status(201).json({ id: r.id, kitAlreadyPaid: r.kitAlreadyPaid });
 });
 
@@ -70,7 +78,9 @@ refundRouter.get('/', requireRole('ADMIN', 'MANAGER', 'OPERATIONS', 'OEM_USER'),
       include: {
         requestedBy: { select: { id: true, name: true, role: true } },
         approvedBy: { select: { name: true } },
-        payment: { select: { razorpayPaymentId: true, amountPaise: true, bookingStage: { select: { stage: true, booking: { select: { publicId: true, oemBookingId: true, oem: { select: { name: true } }, customerName: true, dealer: { select: { name: true } } } } } } } },
+        payment: { select: { razorpayPaymentId: true, amountPaise: true } },
+        // The paid request this refund is for (null only for bulk-payment excess).
+        allocation: { select: { amountPaise: true, bookingStage: { select: { stage: true, booking: { select: { publicId: true, oemBookingId: true, oem: { select: { name: true } }, customerName: true, dealer: { select: { name: true } } } } } } } },
       },
     }),
     prisma.refund.groupBy({ by: ['status'], where: inScope, _count: true, _sum: { amountPaise: true } }),
@@ -108,12 +118,13 @@ refundRouter.get('/', requireRole('ADMIN', 'MANAGER', 'OPERATIONS', 'OEM_USER'),
       approvedBy: r.approvedBy?.name ?? null,
       razorpayPaymentId: r.payment.razorpayPaymentId,
       paymentAmountPaise: toPaise(r.payment.amountPaise),
-      stage: r.payment.bookingStage.stage,
-      bookingId: r.payment.bookingStage.booking.oemBookingId,
-      publicId: r.payment.bookingStage.booking.publicId,
-      oemName: r.payment.bookingStage.booking.oem.name,
-      customerName: r.payment.bookingStage.booking.customerName,
-      dealerName: r.payment.bookingStage.booking.dealer.name,
+      allocationAmountPaise: r.allocation ? toPaise(r.allocation.amountPaise) : null,
+      stage: r.allocation?.bookingStage.stage ?? null,
+      bookingId: r.allocation?.bookingStage.booking.oemBookingId ?? null,
+      publicId: r.allocation?.bookingStage.booking.publicId ?? null,
+      oemName: r.allocation?.bookingStage.booking.oem.name ?? null,
+      customerName: r.allocation?.bookingStage.booking.customerName ?? null,
+      dealerName: r.allocation?.bookingStage.booking.dealer.name ?? null,
       selfApproved: r.selfApproved,
       canDecide: r.status === 'REQUESTED' && canDecideRefund(me, r.requestedById),
     })),

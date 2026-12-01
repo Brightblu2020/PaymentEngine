@@ -74,11 +74,11 @@ const bookingWhere = (f: Filters): Prisma.BookingWhereInput | undefined =>
 const BOOKING_SKU = { include: { oem: { select: { name: true } }, dealer: { select: { name: true } }, chargerSku: { select: { skuCode: true, modelName: true } } } } as const;
 const skuLabel = (s: { skuCode: string; modelName: string }) => `${s.skuCode} – ${s.modelName}`;
 
-function paymentWhere(f: Filters): Prisma.PaymentWhereInput {
+/** Collections are per paid request (allocation), so a bulk payment shows one row per booking it paid. */
+function allocationWhere(f: Filters): Prisma.PaymentAllocationWhereInput {
   const r = range(f);
   return {
-    status: { not: 'FAILED' },
-    capturedAt: { gte: r.from, lt: r.to },
+    payment: { status: { not: 'FAILED' }, capturedAt: { gte: r.from, lt: r.to } },
     bookingStage: { ...(f.stage ? { stage: f.stage } : {}), ...(bookingWhere(f) ? { booking: bookingWhere(f) } : {}) },
   };
 }
@@ -139,28 +139,28 @@ const DEFS: Record<ReportType, Def> = {
       { key: 'net', label: 'Net (₹)', type: 'money' },
     ],
     totalKeys: ['amount', 'refunded', 'net'],
-    count: (f) => prisma.payment.count({ where: paymentWhere(f) }),
+    count: (f) => prisma.paymentAllocation.count({ where: allocationWhere(f) }),
     rows: async (f, skip, take) =>
       (
-        await prisma.payment.findMany({
-          where: paymentWhere(f),
-          orderBy: [{ capturedAt: 'asc' }, { id: 'asc' }],
+        await prisma.paymentAllocation.findMany({
+          where: allocationWhere(f),
+          orderBy: [{ payment: { capturedAt: 'asc' } }, { id: 'asc' }],
           skip,
           take,
-          include: { bookingStage: { include: { booking: BOOKING_SKU } } },
+          include: { payment: true, bookingStage: { include: { booking: BOOKING_SKU } } },
         })
-      ).map((p) => ({
-        date: p.capturedAt?.toISOString() ?? null,
-        paymentId: p.razorpayPaymentId,
-        bookingId: p.bookingStage.booking.oemBookingId,
-        dealer: p.bookingStage.booking.dealer.name,
-        oem: p.bookingStage.booking.oem.name,
-        stage: stageName(p.bookingStage.stage),
-        sku: skuLabel(p.bookingStage.booking.chargerSku),
-        method: p.method,
-        amount: toPaise(p.amountPaise),
-        refunded: toPaise(p.amountRefundedPaise),
-        net: toPaise(p.amountPaise) - toPaise(p.amountRefundedPaise),
+      ).map((a) => ({
+        date: a.payment.capturedAt?.toISOString() ?? null,
+        paymentId: a.payment.razorpayPaymentId,
+        bookingId: a.bookingStage.booking.oemBookingId,
+        dealer: a.bookingStage.booking.dealer.name,
+        oem: a.bookingStage.booking.oem.name,
+        stage: stageName(a.bookingStage.stage),
+        sku: skuLabel(a.bookingStage.booking.chargerSku),
+        method: a.payment.method,
+        amount: toPaise(a.amountPaise),
+        refunded: toPaise(a.amountRefundedPaise),
+        net: toPaise(a.amountPaise) - toPaise(a.amountRefundedPaise),
       })),
   },
 
@@ -232,16 +232,17 @@ const DEFS: Record<ReportType, Def> = {
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
           skip,
           take,
-          include: { requestedBy: true, approvedBy: true, payment: { include: { bookingStage: { include: { booking: { include: { dealer: true, oem: { select: { name: true } } } } } } } } },
+          include: { requestedBy: true, approvedBy: true, payment: true, allocation: { include: { bookingStage: { include: { booking: { include: { dealer: true, oem: { select: { name: true } } } } } } } } },
         })
       ).map((r) => ({
         date: r.createdAt.toISOString(),
         refundId: r.razorpayRefundId,
         paymentId: r.payment.razorpayPaymentId,
-        bookingId: r.payment.bookingStage.booking.oemBookingId,
-        dealer: r.payment.bookingStage.booking.dealer.name,
-        oem: r.payment.bookingStage.booking.oem.name,
-        stage: stageName(r.payment.bookingStage.stage),
+        // A refund of bulk-payment excess has no booking.
+        bookingId: r.allocation?.bookingStage.booking.oemBookingId ?? null,
+        dealer: r.allocation?.bookingStage.booking.dealer.name ?? null,
+        oem: r.allocation?.bookingStage.booking.oem.name ?? null,
+        stage: r.allocation ? stageName(r.allocation.bookingStage.stage) : 'Excess',
         amount: toPaise(r.amountPaise),
         status: r.status,
         reason: r.reason,
@@ -336,9 +337,7 @@ function refundWhere(f: Filters): Prisma.RefundWhereInput {
   const r = range(f);
   return {
     createdAt: { gte: r.from, lt: r.to },
-    payment: {
-      bookingStage: { ...(f.stage ? { stage: f.stage } : {}), ...(bookingWhere(f) ? { booking: bookingWhere(f) } : {}) },
-    },
+    ...(f.stage || bookingWhere(f) ? { allocation: { bookingStage: { ...(f.stage ? { stage: f.stage } : {}), ...(bookingWhere(f) ? { booking: bookingWhere(f) } : {}) } } } : {}),
   };
 }
 function settlementWhere(f: Filters): Prisma.RazorpaySettlementWhereInput {

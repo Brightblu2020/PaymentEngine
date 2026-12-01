@@ -42,13 +42,18 @@ export function assertOemAllowed(scope: OemScope, oemId: string) {
   if (scope.allowed && !scope.allowed.includes(oemId)) throw new HttpError(403, 'OEM_FORBIDDEN', 'You do not have access to this OEM');
 }
 
+/** A link payment by its stage, a bulk payment (no stage) by its allocations. */
+const paymentIn = (ids: string[]): Prisma.PaymentWhereInput => ({
+  OR: [{ bookingStage: { booking: { oemId: { in: ids } } } }, { allocations: { some: { bookingStage: { booking: { oemId: { in: ids } } } } } }],
+});
+
 /** Prisma filters for the common entities. `{}` when every OEM is in scope. */
 export const scopeWhere = {
   booking: (ids: string[] | null): Prisma.BookingWhereInput => (ids ? { oemId: { in: ids } } : {}),
   stage: (ids: string[] | null): Prisma.BookingStageWhereInput => (ids ? { booking: { oemId: { in: ids } } } : {}),
   request: (ids: string[] | null): Prisma.PaymentRequestWhereInput => (ids ? { bookingStage: { booking: { oemId: { in: ids } } } } : {}),
-  payment: (ids: string[] | null): Prisma.PaymentWhereInput => (ids ? { bookingStage: { booking: { oemId: { in: ids } } } } : {}),
-  refund: (ids: string[] | null): Prisma.RefundWhereInput => (ids ? { payment: { bookingStage: { booking: { oemId: { in: ids } } } } } : {}),
+  payment: (ids: string[] | null): Prisma.PaymentWhereInput => (ids ? paymentIn(ids) : {}),
+  refund: (ids: string[] | null): Prisma.RefundWhereInput => (ids ? { payment: paymentIn(ids) } : {}),
   invoice: (ids: string[] | null): Prisma.InvoiceWhereInput => (ids ? { oemId: { in: ids } } : {}),
 };
 

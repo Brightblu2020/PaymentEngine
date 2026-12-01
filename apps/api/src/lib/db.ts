@@ -21,6 +21,7 @@ type Filter = (s: Scope) => Record<string, unknown>;
 /** Booking-level condition: OEM, plus the dealer for dealer users. */
 const bookingCond = (s: Scope) => ({ oemId: { in: s.ids }, ...(s.dealerId ? { dealerId: s.dealerId } : {}) });
 const viaBooking = (s: Scope) => ({ booking: bookingCond(s) });
+const paymentCond = (s: Scope) => ({ OR: [{ bookingStage: viaBooking(s) }, { allocations: { some: { bookingStage: viaBooking(s) } } }] });
 /** Matches no row (dealer users never see these tables). */
 const NONE = { id: { in: [] as string[] } };
 /** OEM (and dealer) filter per model (Prisma model names). */
@@ -30,8 +31,10 @@ const SCOPED: Record<string, Filter> = {
   Invoice: (s) => ({ oemId: { in: s.ids }, ...(s.dealerId ? { dealerId: s.dealerId } : {}) }),
   BookingStage: viaBooking,
   PaymentRequest: (s) => ({ bookingStage: viaBooking(s) }),
-  Payment: (s) => ({ bookingStage: viaBooking(s) }),
-  Refund: (s) => ({ payment: { bookingStage: viaBooking(s) } }),
+  // A link payment has its stage; a bulk payment (no stage) is reached through its allocations.
+  Payment: paymentCond,
+  PaymentAllocation: (s) => ({ bookingStage: viaBooking(s) }),
+  Refund: (s) => ({ payment: paymentCond(s) }),
   FollowUp: (s) => (s.dealerId ? NONE : { dealer: { oemId: { in: s.ids } } }),
   Commissioning: viaBooking,
   DealerImport: (s) => (s.dealerId ? NONE : { oemId: { in: s.ids } }),

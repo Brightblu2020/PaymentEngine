@@ -90,10 +90,10 @@ beforeAll(async () => {
   await webhook({ event: 'payment_link.paid', payload: { payment_link: { entity: { id: req.razorpayLinkId } }, payment: { entity: { id: 'pay_zzsecret_1', amount: Number(req.amountPaise), method: 'upi' } } } });
   await runDueJobs();
   await runDueJobs();
-  const pay = await prisma.payment.findUniqueOrThrow({ where: { razorpayPaymentId: 'pay_zzsecret_1' }, include: { invoice: true } });
+  const pay = await prisma.payment.findUniqueOrThrow({ where: { razorpayPaymentId: 'pay_zzsecret_1' }, include: { invoices: true } });
   H.payment = pay.id;
-  H.invoice = pay.invoice!.id;
-  H.invoiceNumber = pay.invoice!.invoiceNumber;
+  H.invoice = pay.invoices[0]!.id;
+  H.invoiceNumber = pay.invoices[0]!.invoiceNumber;
   const rf = await request(server).post(`/api/v1/payments/${pay.id}/refunds`).set('Cookie', ops.cookie).send({ amountPaise: Number(pay.amountPaise), reason: `${MARK} refund reason` });
   H.refund = rf.body.id;
 

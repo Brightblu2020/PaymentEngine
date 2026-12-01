@@ -155,43 +155,62 @@ export async function capturePayment(ref: { linkId?: string }, pay: PaymentEntit
         capturedAt,
       },
     });
-    const audit = (action: string, entityType: string, entityId: string, after: Prisma.InputJsonValue) =>
-      tx.auditLog.create({ data: { action, entityType, entityId, after } });
-    await audit('PAYMENT_CAPTURED', 'payment_request', req.id, { paymentId: payment.id, razorpayPaymentId: pay.id, amountPaise: pay.amount, method: pay.method ?? null, source });
-
-    if (stage.paidAt) {
-      // The stage was already paid through another request. Keep the money on record for a refund.
-      await audit('DUPLICATE_PAYMENT', 'booking_stage', stage.id, { paymentId: payment.id, razorpayPaymentId: pay.id, amountPaise: pay.amount });
-      await tx.paymentRequest.update({ where: { id: req.id }, data: { status: 'PAID' } });
-      return 'duplicate_stage_payment';
-    }
-    if (pay.amount !== toPaise(req.amountPaise)) {
-      await audit('AMOUNT_MISMATCH', 'payment_request', req.id, { expectedPaise: toPaise(req.amountPaise), receivedPaise: pay.amount });
-    }
-
-    await tx.paymentRequest.update({ where: { id: req.id }, data: { status: 'PAID' } });
-    const others = await tx.paymentRequest.findMany({ where: { bookingStageId: stage.id, id: { not: req.id }, status: { in: [...OPEN_STATUSES] } }, select: { id: true } });
-    for (const o of others) await cancelRequestTx(tx, o.id, 'OTHER_REQUEST_PAID', null);
-
-    if (stage.stage === 'SURVEY') {
-      await tx.bookingStage.update({ where: { id: stage.id }, data: { status: 'INITIATE_SURVEY', paidAt: capturedAt } });
-      const kit = await tx.bookingStage.update({
-        where: { bookingId_stage: { bookingId, stage: 'INSTALLATION_KIT' } },
-        data: { status: 'KIT_PAYMENT_PENDING', unlockedAt: new Date() },
-      });
-      await audit('STAGE_PAID', 'booking_stage', stage.id, { status: 'INITIATE_SURVEY', paymentId: payment.id });
-      await audit('KIT_UNLOCKED', 'booking_stage', kit.id, { status: 'KIT_PAYMENT_PENDING' });
-    } else {
-      await tx.bookingStage.update({ where: { id: stage.id }, data: { status: 'INITIATE_INSTALLATION', paidAt: capturedAt } });
-      await audit('STAGE_PAID', 'booking_stage', stage.id, { status: 'INITIATE_INSTALLATION', paymentId: payment.id });
-    }
-    await touchBooking(tx, bookingId);
-
-    await enqueueJob(tx, 'CREATE_INVOICE', payment.id);
-    // Fallback for the 30-minute rule: if the invoice is still not ready then, send "payment received".
-    await enqueueJob(tx, 'SEND_RECEIPT', payment.id, new Date(capturedAt.getTime() + 30 * 60 * 1000));
-    return 'captured';
+    await tx.auditLog.create({ data: { action: 'PAYMENT_CAPTURED', entityType: 'payment_request', entityId: req.id, after: { paymentId: payment.id, razorpayPaymentId: pay.id, amountPaise: pay.amount, method: pay.method ?? null, source } } });
+    const outcome = await applyAllocation(tx, { paymentId: payment.id, requestId: req.id, amountPaise: BigInt(pay.amount), capturedAt });
+    return outcome === 'applied' ? 'captured' : 'duplicate_stage_payment';
   });
+}
+
+/**
+ * Applies money from a captured payment to one payment request (Step 5i: a link payment has one
+ * allocation, a bulk payment one per request). Call inside the capture transaction with the booking's
+ * stages locked. Creates the allocation; if the stage was not paid yet: marks the request PAID, cancels
+ * the stage's other open requests (no email), moves the stage on (Survey -> INITIATE_SURVEY + kit unlocks;
+ * Kit -> INITIATE_INSTALLATION) and queues invoice and receipt jobs for this allocation.
+ * If the stage was already paid, the money stays on record (allocation without invoice) for a refund.
+ */
+export async function applyAllocation(
+  tx: Prisma.TransactionClient,
+  a: { paymentId: string; requestId: string; amountPaise: bigint; capturedAt: Date },
+): Promise<'applied' | 'stage_already_paid'> {
+  const req = await tx.paymentRequest.findUniqueOrThrow({ where: { id: a.requestId }, include: { bookingStage: true } });
+  const stage = req.bookingStage;
+  const bookingId = stage.bookingId;
+  const allocation = await tx.paymentAllocation.create({ data: { paymentId: a.paymentId, paymentRequestId: req.id, bookingStageId: stage.id, amountPaise: a.amountPaise } });
+  const audit = (action: string, entityType: string, entityId: string, after: Prisma.InputJsonValue) => tx.auditLog.create({ data: { action, entityType, entityId, after } });
+
+  if (stage.paidAt) {
+    // The stage was already paid through another request. Keep the money on record for a refund.
+    await audit('DUPLICATE_PAYMENT', 'booking_stage', stage.id, { paymentId: a.paymentId, allocationId: allocation.id, amountPaise: Number(a.amountPaise) });
+    await tx.paymentRequest.update({ where: { id: req.id }, data: { status: 'PAID' } });
+    return 'stage_already_paid';
+  }
+  if (a.amountPaise !== req.amountPaise) {
+    await audit('AMOUNT_MISMATCH', 'payment_request', req.id, { expectedPaise: toPaise(req.amountPaise), receivedPaise: Number(a.amountPaise) });
+  }
+
+  await tx.paymentRequest.update({ where: { id: req.id }, data: { status: 'PAID' } });
+  const others = await tx.paymentRequest.findMany({ where: { bookingStageId: stage.id, id: { not: req.id }, status: { in: [...OPEN_STATUSES] } }, select: { id: true } });
+  for (const o of others) await cancelRequestTx(tx, o.id, 'OTHER_REQUEST_PAID', null);
+
+  if (stage.stage === 'SURVEY') {
+    await tx.bookingStage.update({ where: { id: stage.id }, data: { status: 'INITIATE_SURVEY', paidAt: a.capturedAt } });
+    const kit = await tx.bookingStage.update({
+      where: { bookingId_stage: { bookingId, stage: 'INSTALLATION_KIT' } },
+      data: { status: 'KIT_PAYMENT_PENDING', unlockedAt: new Date() },
+    });
+    await audit('STAGE_PAID', 'booking_stage', stage.id, { status: 'INITIATE_SURVEY', paymentId: a.paymentId, allocationId: allocation.id });
+    await audit('KIT_UNLOCKED', 'booking_stage', kit.id, { status: 'KIT_PAYMENT_PENDING' });
+  } else {
+    await tx.bookingStage.update({ where: { id: stage.id }, data: { status: 'INITIATE_INSTALLATION', paidAt: a.capturedAt } });
+    await audit('STAGE_PAID', 'booking_stage', stage.id, { status: 'INITIATE_INSTALLATION', paymentId: a.paymentId, allocationId: allocation.id });
+  }
+  await touchBooking(tx, bookingId);
+
+  await enqueueJob(tx, 'CREATE_INVOICE', allocation.id);
+  // Fallback for the 30-minute rule: if the invoice is still not ready then, send "payment received".
+  await enqueueJob(tx, 'SEND_RECEIPT', allocation.id, new Date(a.capturedAt.getTime() + 30 * 60 * 1000));
+  return 'applied';
 }
 
 /** A failed attempt: record it, show it on the booking, and email a same-thread notice. */

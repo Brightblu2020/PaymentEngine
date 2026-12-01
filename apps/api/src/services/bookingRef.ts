@@ -64,8 +64,12 @@ export async function assertAccessTo(req: Request, kind: 'request' | 'payment' |
   // Unscoped lookup: the point is to tell "another OEM" (403) from "missing" (404).
   const oemId = await unscoped(async (): Promise<string | undefined> => {
     if (kind === 'request') return (await prisma.paymentRequest.findUnique({ where: { id }, select: { bookingStage: viaStage } }))?.bookingStage.booking.oemId;
-    if (kind === 'payment') return (await prisma.payment.findUnique({ where: { id }, select: { bookingStage: viaStage } }))?.bookingStage.booking.oemId;
-    if (kind === 'refund') return (await prisma.refund.findUnique({ where: { id }, select: { payment: { select: { bookingStage: viaStage } } } }))?.payment.bookingStage.booking.oemId;
+    // A bulk payment has no stage: its allocations give the OEM (one batch = one OEM).
+    const paymentOem = (p: { bookingStage: { booking: { oemId: string } } | null; allocations: { bookingStage: { booking: { oemId: string } } }[] } | null | undefined) =>
+      p?.bookingStage?.booking.oemId ?? p?.allocations[0]?.bookingStage.booking.oemId;
+    const paymentSel = { bookingStage: viaStage, allocations: { take: 1, select: { bookingStage: viaStage } } } as const;
+    if (kind === 'payment') return paymentOem(await prisma.payment.findUnique({ where: { id }, select: paymentSel }));
+    if (kind === 'refund') return paymentOem((await prisma.refund.findUnique({ where: { id }, select: { payment: { select: paymentSel } } }))?.payment);
     if (kind === 'invoice') return (await prisma.invoice.findUnique({ where: { id }, select: { oemId: true } }))?.oemId;
     return (await prisma.commissioning.findUnique({ where: { id }, select: { booking: { select: { oemId: true } } } }))?.booking.oemId;
   });

@@ -11,6 +11,11 @@ export type ZohoInvoiceInput = {
   sgstPaise: number;
   igstPaise: number;
   totalPaise: number;
+  /**
+   * The customer payment to record against this invoice (Step 5i). A bulk payment covers several invoices,
+   * so the amount is this invoice's allocation, not the whole Razorpay payment.
+   */
+  payment: { razorpayPaymentId: string; amountPaise: number; date: Date };
 };
 
 /**

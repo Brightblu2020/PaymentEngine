@@ -54,7 +54,8 @@ export async function periodBlocks(now = new Date(), oemIds: string[] | null = n
     sb AS (SELECT id FROM bookings WHERE ${scopeSql(oemIds, 'oem_id')}),
     ss AS (SELECT id FROM booking_stages WHERE booking_id IN (SELECT id FROM sb)),
     pr AS (SELECT * FROM payment_requests WHERE booking_stage_id IN (SELECT id FROM ss)),
-    pa AS (SELECT * FROM payments WHERE booking_stage_id IN (SELECT id FROM ss)),
+    -- Link payments by their stage; bulk payments (no stage) through their allocations.
+    pa AS (SELECT * FROM payments WHERE booking_stage_id IN (SELECT id FROM ss) OR id IN (SELECT payment_id FROM payment_allocations WHERE booking_stage_id IN (SELECT id FROM ss))),
     rf AS (SELECT * FROM refunds WHERE payment_id IN (SELECT id FROM pa)),
     bk AS (SELECT * FROM bookings WHERE id IN (SELECT id FROM sb)),
     ri AS (SELECT * FROM reconciliation_items WHERE ${oemIds ? Prisma.sql`booking_id IN (SELECT id FROM sb)` : Prisma.sql`TRUE`})

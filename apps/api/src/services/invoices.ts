@@ -16,27 +16,40 @@ import { zoho } from './zoho/index.js';
 const RECEIPT_GRACE_MS = 30 * 60 * 1000;
 const inr = (paise: number) => `Rs. ${new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(paise / 100)}`;
 
-/** Job CREATE_INVOICE (ref = payment id). Idempotent: one invoice per payment. */
-export async function createInvoiceForPayment(paymentId: string) {
+/**
+ * Jobs CREATE_INVOICE and SEND_RECEIPT take an allocation id (one paid request). Jobs queued before
+ * Step 5i carry a payment id: that payment's (single) allocation is used.
+ */
+export async function resolveAllocationId(ref: string, db: Pick<typeof prisma, 'paymentAllocation'> = prisma) {
+  const a = await db.paymentAllocation.findUnique({ where: { id: ref }, select: { id: true } });
+  if (a) return a.id;
+  const first = await db.paymentAllocation.findFirst({ where: { paymentId: ref }, orderBy: { createdAt: 'asc' }, select: { id: true } });
+  return first?.id ?? null;
+}
+
+/** Job CREATE_INVOICE (ref = allocation id). Idempotent: one invoice per allocation, from the booking's OEM series. */
+export async function createInvoiceForPayment(ref: string) {
+  const allocationId = await resolveAllocationId(ref);
+  if (!allocationId) return;
   const invoiceId = await prisma.$transaction(async (tx) => {
-    const existing = await tx.invoice.findUnique({ where: { paymentId } });
+    const existing = await tx.invoice.findUnique({ where: { allocationId } });
     if (existing) return existing.status === 'PENDING' && !existing.zohoInvoiceId ? existing.id : null;
-    const p = await tx.payment.findUniqueOrThrow({
-      where: { id: paymentId },
-      include: { paymentRequest: true, bookingStage: { include: { booking: { include: { dealer: true } } } } },
+    const a = await tx.paymentAllocation.findUniqueOrThrow({
+      where: { id: allocationId },
+      include: { payment: true, paymentRequest: true, bookingStage: { include: { booking: { include: { dealer: true } } } } },
     });
-    if (p.status === 'FAILED') return null;
-    const oemId = p.bookingStage.booking.oemId;
-    const total = toPaise(p.amountPaise);
-    const req = p.paymentRequest;
+    if (a.payment.status === 'FAILED') return null;
+    const oemId = a.bookingStage.booking.oemId;
+    const total = toPaise(a.amountPaise);
+    const req = a.paymentRequest;
     // Use the GST snapshot saved on the request; fall back to the stage settings.
     const taxable =
       req?.taxablePaise != null && toPaise(req.amountPaise) === total
         ? toPaise(req.taxablePaise)
-        : gstBreakdown(total, Number(req?.gstRate ?? p.bookingStage.gstRate), 'INCLUSIVE').taxablePaise;
-    const dealer = p.bookingStage.booking.dealer;
+        : gstBreakdown(total, Number(req?.gstRate ?? a.bookingStage.gstRate), 'INCLUSIVE').taxablePaise;
+    const dealer = a.bookingStage.booking.dealer;
     const split = splitGst(total - taxable, dealerStateCode(dealer), await companyStateCode(tx));
-    const num = await nextInvoiceNumber(tx, p.capturedAt ?? p.createdAt, oemId);
+    const num = await nextInvoiceNumber(tx, a.payment.capturedAt ?? a.payment.createdAt, oemId);
 
     const inv = await tx.invoice.create({
       data: {
@@ -44,8 +57,9 @@ export async function createInvoiceForPayment(paymentId: string) {
         oemId,
         fy: num.fy,
         seq: num.seq,
-        bookingStageId: p.bookingStageId,
-        paymentId,
+        bookingStageId: a.bookingStageId,
+        paymentId: a.paymentId,
+        allocationId,
         dealerId: dealer.id,
         taxablePaise: BigInt(taxable),
         cgstPaise: BigInt(split.cgstPaise),
@@ -56,7 +70,7 @@ export async function createInvoiceForPayment(paymentId: string) {
         formatVersion: num.formatVersion,
       },
     });
-    await tx.auditLog.create({ data: { action: 'INVOICE_CREATED', entityType: 'invoice', entityId: inv.id, after: { invoiceNumber: inv.invoiceNumber, paymentId, totalPaise: total, formatVersion: num.formatVersion } } });
+    await tx.auditLog.create({ data: { action: 'INVOICE_CREATED', entityType: 'invoice', entityId: inv.id, after: { invoiceNumber: inv.invoiceNumber, paymentId: a.paymentId, allocationId, totalPaise: total, formatVersion: num.formatVersion } } });
     await enqueueJob(tx, 'SAVE_PDF', inv.id);
     return inv.id;
   });
@@ -69,7 +83,7 @@ export const invoiceLineDescription = (stage: StageType, base: string, chargerSk
 
 /** Creates the invoice in Zoho Books through the adapter. Mock: no-op, invoice stays PENDING. */
 async function pushInvoiceToZoho(invoiceId: string) {
-  const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { oem: true, dealer: true, bookingStage: { include: { booking: { include: { chargerSku: true } } } } } });
+  const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { oem: true, dealer: true, payment: true, allocation: true, bookingStage: { include: { booking: { include: { chargerSku: true } } } } } });
   const { zohoInvoiceId } = await zoho().createInvoice({
     invoiceNumber: inv.invoiceNumber,
     date: inv.createdAt,
@@ -81,6 +95,7 @@ async function pushInvoiceToZoho(invoiceId: string) {
     sgstPaise: toPaise(inv.sgstPaise),
     igstPaise: toPaise(inv.igstPaise),
     totalPaise: toPaise(inv.totalPaise),
+    payment: { razorpayPaymentId: inv.payment.razorpayPaymentId, amountPaise: toPaise(inv.allocation.amountPaise), date: inv.payment.capturedAt ?? inv.payment.createdAt },
   });
   if (zohoInvoiceId) {
     await prisma.$transaction([
@@ -132,46 +147,49 @@ export async function saveInvoicePdf(invoiceId: string) {
   await prisma.$transaction(async (tx) => {
     await tx.invoice.update({ where: { id: invoiceId }, data: { pdfPath: relPath, pdfSha256: sha256, lastError: null } });
     await tx.auditLog.create({ data: { action: 'INVOICE_PDF_SAVED', entityType: 'invoice', entityId: invoiceId, after: { pdfPath: relPath, sha256, source: inv.zohoInvoiceId ? 'zoho' : 'placeholder' } } });
-    await enqueueJob(tx, 'SEND_RECEIPT', inv.paymentId);
+    await enqueueJob(tx, 'SEND_RECEIPT', inv.allocationId);
   });
 }
 
 /**
- * Job SEND_RECEIPT (ref = payment id). Queued twice per payment: right after the PDF is saved,
+ * Job SEND_RECEIPT (ref = allocation id). Queued twice per paid request: right after the PDF is saved,
  * and as a fallback 30 min after payment. Rules:
  * - invoice PDF ready, receipt not sent  -> reply in the booking's thread with the PDF;
  * - not ready, 30 min passed, nothing sent -> reply "payment received" (invoice follows later);
  * - otherwise do nothing.
- * An advisory lock per payment keeps the two jobs from both sending.
+ * An advisory lock per allocation keeps the two jobs from both sending. A bulk payment sends one receipt
+ * per request, each in its own booking's thread.
  */
-export async function sendReceipt(paymentId: string) {
+export async function sendReceipt(ref: string) {
+  const allocationId = await resolveAllocationId(ref);
+  if (!allocationId) return;
   await prisma.$transaction(
     async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`receipt:${paymentId}`}))`;
-      const p = await tx.payment.findUniqueOrThrow({
-        where: { id: paymentId },
-        include: { invoice: true, paymentRequest: true, bookingStage: { include: { booking: { include: { dealer: true } } } } },
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`receipt:${allocationId}`}))`;
+      const a = await tx.paymentAllocation.findUniqueOrThrow({
+        where: { id: allocationId },
+        include: { invoice: true, payment: true, paymentRequest: true, bookingStage: { include: { booking: { include: { dealer: true } } } } },
       });
-      const r = p.paymentRequest;
+      const r = a.paymentRequest;
       if (!r) return;
       const sent = await tx.emailLog.findMany({ where: { paymentRequestId: r.id, template: { in: ['RECEIPT', 'PAYMENT_RECEIVED'] }, status: 'SENT' }, select: { template: true } });
       if (sent.some((s) => s.template === 'RECEIPT')) return;
 
-      const b = p.bookingStage.booking;
-      const vars = { stage: STAGE_LABEL[p.bookingStage.stage], amount: formatInr(toPaise(p.amountPaise)), invoice_number: p.invoice?.invoiceNumber ?? '' };
-      const refs = { paymentRequestId: r.id, invoiceId: p.invoice?.id };
-      if (p.invoice?.pdfPath) {
-        const pdf = await readStored(p.invoice.pdfPath);
+      const b = a.bookingStage.booking;
+      const vars = { stage: STAGE_LABEL[a.bookingStage.stage], amount: formatInr(toPaise(a.amountPaise)), invoice_number: a.invoice?.invoiceNumber ?? '' };
+      const refs = { paymentRequestId: r.id, invoiceId: a.invoice?.id };
+      if (a.invoice?.pdfPath) {
+        const pdf = await readStored(a.invoice.pdfPath);
         await sendBookingEmail({
           bookingId: b.id,
           template: 'RECEIPT',
           vars,
           refs,
-          attachments: [{ filename: `${p.invoice.invoiceNumber.replace(/\//g, '-')}.pdf`, content: pdf, contentType: 'application/pdf' }],
+          attachments: [{ filename: `${a.invoice.invoiceNumber.replace(/\//g, '-')}.pdf`, content: pdf, contentType: 'application/pdf' }],
         });
         return;
       }
-      const paidAt = (p.capturedAt ?? p.createdAt).getTime();
+      const paidAt = (a.payment.capturedAt ?? a.payment.createdAt).getTime();
       if (Date.now() - paidAt >= RECEIPT_GRACE_MS && !sent.some((s) => s.template === 'PAYMENT_RECEIVED')) {
         await sendBookingEmail({ bookingId: b.id, template: 'PAYMENT_RECEIVED', vars, refs });
       }
@@ -185,6 +203,6 @@ export async function retryInvoice(invoiceId: string) {
   const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
   await prisma.$transaction(async (tx) => {
     await tx.invoice.update({ where: { id: invoiceId }, data: { status: 'PENDING', lastError: null } });
-    await enqueueJob(tx, inv.pdfPath ? 'SEND_RECEIPT' : 'SAVE_PDF', inv.pdfPath ? inv.paymentId : inv.id);
+    await enqueueJob(tx, inv.pdfPath ? 'SEND_RECEIPT' : 'SAVE_PDF', inv.pdfPath ? inv.allocationId : inv.id);
   });
 }

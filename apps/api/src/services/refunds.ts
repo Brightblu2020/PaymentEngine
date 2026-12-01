@@ -17,32 +17,57 @@ export const PARTIAL_REFUNDS_ENABLED = false;
 /** Refunds that still count against the payment's balance. */
 const ACTIVE = ['REQUESTED', 'APPROVED', 'PROCESSING', 'PROCESSED'] as const;
 
-export async function refundableBalance(paymentId: string) {
-  const p = await prisma.payment.findUniqueOrThrow({ where: { id: paymentId } });
-  const agg = await prisma.refund.aggregate({ where: { paymentId, status: { in: [...ACTIVE] } }, _sum: { amountPaise: true } });
-  return toPaise(p.amountPaise) - toPaise(agg._sum.amountPaise);
+type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+/**
+ * The allocation a refund on this payment is for (Step 5i: refunds are per paid request). A link payment
+ * has one allocation, used when none is given; a bulk payment needs `allocationId`.
+ */
+async function pickAllocation(db: Tx | typeof prisma, paymentId: string, allocationId?: string | null) {
+  const all = await db.paymentAllocation.findMany({ where: { paymentId }, include: { bookingStage: true }, orderBy: { createdAt: 'asc' } });
+  if (allocationId) {
+    const a = all.find((x) => x.id === allocationId);
+    if (!a) throw new HttpError(422, 'INVALID_ALLOCATION', 'This allocation does not belong to the payment');
+    return a;
+  }
+  if (all.length !== 1) throw new HttpError(422, 'ALLOCATION_REQUIRED', 'This payment covers several requests: choose which one to refund');
+  return all[0]!;
 }
 
-/** Admin, Manager or Ops raise a refund. Never more than the unrefunded balance. */
-export async function requestRefund(paymentId: string, amountPaise: number, reason: string, actor: { id: string; role: Role }, ip?: string | null) {
+/** Unrefunded balance of one allocation (active refunds count against it). */
+async function allocationBalance(db: Tx | typeof prisma, allocation: { id: string; amountPaise: bigint }) {
+  const agg = await db.refund.aggregate({ where: { allocationId: allocation.id, status: { in: [...ACTIVE] } }, _sum: { amountPaise: true } });
+  return toPaise(allocation.amountPaise) - toPaise(agg._sum.amountPaise);
+}
+
+export async function refundableBalance(paymentId: string, allocationId?: string | null) {
+  await prisma.payment.findUniqueOrThrow({ where: { id: paymentId } });
+  return allocationBalance(prisma, await pickAllocation(prisma, paymentId, allocationId));
+}
+
+/**
+ * Admin, Manager or Ops raise a refund for one allocation (one paid request). Never more than its
+ * unrefunded balance; on a bulk payment this becomes a partial Razorpay refund of that payment.
+ */
+export async function requestRefund(paymentId: string, amountPaise: number, reason: string, actor: { id: string; role: Role }, ip?: string | null, allocationId?: string | null) {
   return prisma.$transaction(async (tx) => {
     const rows = await tx.$queryRaw<{ status: string; amount_paise: bigint }[]>`SELECT status, amount_paise FROM payments WHERE id = ${paymentId}::uuid FOR UPDATE`;
     const p = rows[0];
     if (!p) throw new HttpError(404, 'NOT_FOUND', 'Payment not found');
     if (p.status !== 'CAPTURED' && p.status !== 'PARTIALLY_REFUNDED') throw new HttpError(409, 'NOT_REFUNDABLE', `A ${p.status.toLowerCase()} payment cannot be refunded`);
-    const agg = await tx.refund.aggregate({ where: { paymentId, status: { in: [...ACTIVE] } }, _sum: { amountPaise: true } });
-    const balance = toPaise(p.amount_paise) - toPaise(agg._sum.amountPaise);
+    const alloc = await pickAllocation(tx, paymentId, allocationId);
+    const balance = await allocationBalance(tx, alloc);
     if (amountPaise > balance) throw new HttpError(422, 'AMOUNT_TOO_HIGH', `Refund cannot exceed the unrefunded balance of ₹${(balance / 100).toLocaleString('en-IN')}`);
     if (!PARTIAL_REFUNDS_ENABLED && amountPaise !== balance) {
       throw new HttpError(422, 'PARTIAL_REFUND_PARKED', `Partial refunds are not available for now. Refund the full balance of ₹${(balance / 100).toLocaleString('en-IN')}.`);
     }
     // A survey refund while the kit is already paid is allowed, but flagged so the approver sees it.
-    const pay = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, include: { bookingStage: true } });
-    const kit = pay.bookingStage.stage === 'SURVEY' ? await tx.bookingStage.findUnique({ where: { bookingId_stage: { bookingId: pay.bookingStage.bookingId, stage: 'INSTALLATION_KIT' } } }) : null;
+    const stage = alloc.bookingStage;
+    const kit = stage.stage === 'SURVEY' ? await tx.bookingStage.findUnique({ where: { bookingId_stage: { bookingId: stage.bookingId, stage: 'INSTALLATION_KIT' } } }) : null;
     const kitAlreadyPaid = !!kit?.paidAt;
-    const refund = await tx.refund.create({ data: { paymentId, amountPaise: BigInt(amountPaise), reason, requestedById: actor.id, kitAlreadyPaid } });
+    const refund = await tx.refund.create({ data: { paymentId, allocationId: alloc.id, amountPaise: BigInt(amountPaise), reason, requestedById: actor.id, kitAlreadyPaid } });
     await tx.auditLog.create({
-      data: { actorId: actor.id, actorRole: actor.role, action: 'REFUND_REQUESTED', entityType: 'refund', entityId: refund.id, after: { paymentId, amountPaise, reason, kitAlreadyPaid, bookingId: pay.bookingStage.bookingId }, ip: ip ?? null },
+      data: { actorId: actor.id, actorRole: actor.role, action: 'REFUND_REQUESTED', entityType: 'refund', entityId: refund.id, after: { paymentId, allocationId: alloc.id, amountPaise, reason, kitAlreadyPaid, bookingId: stage.bookingId }, ip: ip ?? null },
     });
     return refund;
   });
@@ -104,13 +129,14 @@ export async function submitRefund(refundId: string, actor: Actor, ip?: string |
 }
 
 /**
- * Webhook result. On PROCESSED: add to the payment's refunded total. When a payment is fully
- * refunded, its stage goes back to unpaid; a fully refunded survey (kit not paid) locks the kit again
- * and cancels any open kit request.
+ * Webhook result. On PROCESSED: add to the allocation's and the payment's refunded totals. When an
+ * allocation is fully refunded and its stage has no other live money, the stage goes back to unpaid; a
+ * fully refunded survey (kit not paid) locks the kit again and cancels any open kit request.
+ * A refund without an allocation (bulk-payment excess) only changes the payment's totals.
  */
 export async function applyRefundResult(razorpayRefundId: string, processed: boolean, amountPaise: number): Promise<string> {
   return prisma.$transaction(async (tx) => {
-    const r = await tx.refund.findUnique({ where: { razorpayRefundId }, include: { payment: { include: { bookingStage: true } } } });
+    const r = await tx.refund.findUnique({ where: { razorpayRefundId }, include: { payment: true, allocation: { include: { bookingStage: true } } } });
     if (!r) throw new Error(`No refund for ${razorpayRefundId}`);
     if (r.status === 'PROCESSED' || (!processed && r.status === 'FAILED')) return 'duplicate';
 
@@ -120,19 +146,28 @@ export async function applyRefundResult(razorpayRefundId: string, processed: boo
       return 'refund_failed';
     }
 
-    const stage = r.payment.bookingStage;
-    await lockStages(tx, stage.bookingId);
+    const stage = r.allocation?.bookingStage ?? null;
+    if (stage) await lockStages(tx, stage.bookingId);
     const refunded = toPaise(r.payment.amountRefundedPaise) + amountPaise;
     const full = refunded >= toPaise(r.payment.amountPaise);
     await tx.refund.update({ where: { id: r.id }, data: { status: 'PROCESSED', processedAt: new Date() } });
     await tx.payment.update({ where: { id: r.paymentId }, data: { amountRefundedPaise: BigInt(refunded), status: full ? 'REFUNDED' : 'PARTIALLY_REFUNDED' } });
-    await tx.auditLog.create({ data: { action: 'REFUND_PROCESSED', entityType: 'refund', entityId: r.id, after: { amountPaise, totalRefundedPaise: refunded, full } } });
+    let allocationFull = false;
+    if (r.allocation) {
+      const allocRefunded = toPaise(r.allocation.amountRefundedPaise) + amountPaise;
+      allocationFull = allocRefunded >= toPaise(r.allocation.amountPaise);
+      await tx.paymentAllocation.update({ where: { id: r.allocation.id }, data: { amountRefundedPaise: BigInt(allocRefunded), version: { increment: 1 } } });
+    }
+    await tx.auditLog.create({ data: { action: 'REFUND_PROCESSED', entityType: 'refund', entityId: r.id, after: { amountPaise, totalRefundedPaise: refunded, full, allocationId: r.allocationId, allocationFull } } });
     // Credit note in Zoho through the adapter (mock: no-op until Step 4), and the dealer email.
     await enqueueJob(tx, 'CREATE_CREDIT_NOTE', r.id);
     await enqueueJob(tx, 'SEND_REFUND_PROCESSED', r.id);
+    if (!stage) return 'refund_processed';
 
-    const capturedLeft = await tx.payment.count({ where: { bookingStageId: stage.id, status: { in: ['CAPTURED', 'PARTIALLY_REFUNDED'] } } });
-    if (full && capturedLeft === 0 && stage.paidAt) {
+    // Other money still applied to this stage (another allocation not fully refunded)?
+    const live = await tx.paymentAllocation.findMany({ where: { bookingStageId: stage.id, payment: { status: { in: ['CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED'] } } }, select: { amountPaise: true, amountRefundedPaise: true } });
+    const liveLeft = live.filter((a) => a.amountRefundedPaise < a.amountPaise).length;
+    if (allocationFull && liveLeft === 0 && stage.paidAt) {
       const kit = await tx.bookingStage.findUniqueOrThrow({ where: { bookingId_stage: { bookingId: stage.bookingId, stage: 'INSTALLATION_KIT' } } });
       if (stage.stage === 'SURVEY' && !kit.paidAt) {
         await tx.bookingStage.update({ where: { id: stage.id }, data: { status: 'PAUSE', paidAt: null } });
