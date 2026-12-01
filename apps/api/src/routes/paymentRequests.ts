@@ -1,13 +1,12 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireRole } from '../auth/middleware.js';
+import {requirePermission } from '../auth/middleware.js';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { none, validate } from '../lib/validate.js';
 import { assertAccessTo, resolveBookingFor } from '../services/bookingRef.js';
 import { cancelRequest, createPaymentRequest, previewRequest, resendRequest } from '../services/paymentRequests.js';
 
-const WRITE = requireRole('ADMIN', 'MANAGER', 'OPERATIONS');
 const StageParams = z.object({ id: z.string().trim().min(1).max(40), stage: z.enum(['SURVEY', 'INSTALLATION_KIT']) });
 /** Payment link only. Any other channel (e.g. the removed RAZORPAY_QR) is rejected with 400. */
 const Channel = z.enum(['RAZORPAY_LINK']).default('RAZORPAY_LINK');
@@ -20,14 +19,14 @@ const CancelBody = z.object({ reason: z.string().trim().min(3, 'Give a reason').
 /** Mounted under /api/v1/bookings/:id/stages/:stage/requests */
 export const stageRequestRouter = Router({ mergeParams: true });
 
-stageRequestRouter.get('/preview', WRITE, validate({ params: StageParams, query: PreviewQuery }), async (req, res) => {
+stageRequestRouter.get('/preview', requirePermission('requests.send'), validate({ params: StageParams, query: PreviewQuery }), async (req, res) => {
   const { id, stage } = StageParams.parse(req.params);
   const q = PreviewQuery.parse(req.query);
   const b = await resolveBookingFor(req, id);
   res.json(await previewRequest(b.id, stage, q.channel, q.gst_mode));
 });
 
-stageRequestRouter.post('/', WRITE, validate({ params: StageParams, body: CreateBody, query: none }), async (req, res) => {
+stageRequestRouter.post('/', requirePermission('requests.send'), validate({ params: StageParams, body: CreateBody, query: none }), async (req, res) => {
   const { id, stage } = StageParams.parse(req.params);
   const body = req.body as z.infer<typeof CreateBody>;
   const b = await resolveBookingFor(req, id);
@@ -38,13 +37,13 @@ stageRequestRouter.post('/', WRITE, validate({ params: StageParams, body: Create
 /** Mounted under /api/v1/payment-requests */
 export const paymentRequestRouter = Router();
 
-paymentRequestRouter.post('/:id/resend', WRITE, validate({ params: IdParams, query: none }), async (req, res) => {
+paymentRequestRouter.post('/:id/resend', requirePermission('requests.send'), validate({ params: IdParams, query: none }), async (req, res) => {
   await assertAccessTo(req, 'request', String(req.params.id));
   await resendRequest(String(req.params.id), req.user!, req.ip);
   res.json({ ok: true });
 });
 
-paymentRequestRouter.post('/:id/cancel', WRITE, validate({ params: IdParams, body: CancelBody, query: none }), async (req, res) => {
+paymentRequestRouter.post('/:id/cancel', requirePermission('requests.cancel'), validate({ params: IdParams, body: CancelBody, query: none }), async (req, res) => {
   await assertAccessTo(req, 'request', String(req.params.id));
   const b = req.body as z.infer<typeof CancelBody>;
   await cancelRequest(String(req.params.id), b.reason, req.user!, req.ip, b.includeReasonInEmail);

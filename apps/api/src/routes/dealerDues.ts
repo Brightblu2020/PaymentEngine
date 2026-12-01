@@ -1,17 +1,16 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireRole } from '../auth/middleware.js';
+import {requirePermission } from '../auth/middleware.js';
 import { none, validate } from '../lib/validate.js';
 import { resolveBookingFor } from '../services/bookingRef.js';
 import { getOemScope } from '../services/oemScope.js';
 import { dealerDues, dealerDuesDetail, DuesFilters, FollowUpBody, logFollowUp } from '../services/dealerDues.js';
 
-const WRITE = requireRole('ADMIN', 'MANAGER', 'OPERATIONS');
 
 /** Mounted at /api/v1/dealer-dues (Admin, Manager, Ops). Accountant uses Reports > Dealer dues. */
 export const dealerDuesRouter = Router();
 
-dealerDuesRouter.get('/', WRITE, validate({ query: DuesFilters }), async (req, res) => {
+dealerDuesRouter.get('/', requirePermission('dealer_dues.view'), validate({ query: DuesFilters }), async (req, res) => {
   const f = DuesFilters.parse(req.query);
   const r = await dealerDues(f, { oemIds: (await getOemScope(req)).ids });
   res.json({ page: f.page, pageSize: 20, totalPages: Math.max(1, Math.ceil(r.total / 20)), ...r });
@@ -28,7 +27,7 @@ export const dealerDuesDetailHandler = [
 /** Mounted at /api/v1/follow-ups. */
 export const followUpRouter = Router();
 
-followUpRouter.post('/', WRITE, validate({ body: FollowUpBody, query: none }), async (req, res) => {
+followUpRouter.post('/', requirePermission('followups.create'), validate({ body: FollowUpBody, query: none }), async (req, res) => {
   const body = req.body as z.infer<typeof FollowUpBody>;
   if (body.bookingId) await resolveBookingFor(req, body.bookingId); // 403 outside the user's OEMs
   const f = await logFollowUp(body, req.user!, req.ip);

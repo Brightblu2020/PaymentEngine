@@ -54,8 +54,9 @@ authRouter.post('/login', loginLimiter, validate({ body: LoginBody, query: none 
   }
 });
 
+/** The signed-in user and their effective permissions (the UI hides what they cannot use; the API enforces it). */
 authRouter.get('/me', validate({ query: none }), requireAuth, (req, res) => {
-  res.json({ user: req.user });
+  res.json({ user: req.user, permissions: [...(req.permissions ?? [])].sort() });
 });
 
 authRouter.post('/logout', validate({ query: none }), requireAuth, async (req, res) => {

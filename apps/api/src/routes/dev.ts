@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireRole } from '../auth/middleware.js';
+import {requirePermission } from '../auth/middleware.js';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { toPaise } from '../lib/money.js';
@@ -52,7 +52,7 @@ export async function buildSimulatedEvent(input: z.infer<typeof Body>) {
 
 export const devRouter = Router();
 
-devRouter.post('/razorpay/simulate', requireRole('ADMIN', 'MANAGER', 'OPERATIONS'), validate({ body: Body, query: none }), async (req, res) => {
+devRouter.post('/razorpay/simulate', requirePermission('requests.send'), validate({ body: Body, query: none }), async (req, res) => {
   const event = await buildSimulatedEvent(req.body as z.infer<typeof Body>);
   const raw = Buffer.from(JSON.stringify(event));
   const result = await handleWebhook(raw, signWebhook(raw), `evt_${randomUUID().replace(/-/g, '').slice(0, 14)}`);

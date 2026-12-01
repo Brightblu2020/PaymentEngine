@@ -1,12 +1,12 @@
-import { Prisma } from '@prisma/client';
+import { Prisma, type Role } from '@prisma/client';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
-import { requireRole } from '../auth/middleware.js';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { none, validate } from '../lib/validate.js';
 import { assertOemAllowed, getOemScope } from '../services/oemScope.js';
 import { testPasswordHash, userView } from '../services/users.js';
+import { computePermissions, isAllowedFor, PERMISSION_KEYS, PERMISSIONS, ROLE_ORG, usersAdmins, type PermissionKey } from '../services/permissions.js';
 
 const OemBody = z.object({ oemId: z.string().uuid().nullable() }).strict();
 const IdParams = z.object({ id: z.string().uuid() }).strict();
@@ -52,7 +52,7 @@ meRouter.put('/oem', validate({ body: OemBody, query: none }), async (req, res) 
  * OEM users are managed under OEM settings → Users (/api/v1/oems/:id/users).
  */
 export const userRouter = Router();
-userRouter.use(requireRole('ADMIN'));
+// Mounted with requirePermission('settings.users') (Step 5i).
 
 const audit = (tx: Prisma.TransactionClient, req: Request, action: string, entityId: string, before: object | null, after: object | null) =>
   tx.auditLog.create({ data: { actorId: req.user!.id, actorRole: req.user!.role, action, entityType: 'user', entityId, before: (before ?? undefined) as Prisma.InputJsonObject | undefined, after: (after ?? undefined) as Prisma.InputJsonObject | undefined, ip: req.ip } });
@@ -61,9 +61,149 @@ async function assertOemsExist(oemIds: string[]) {
   if (oemIds.length && (await prisma.oem.count({ where: { id: { in: oemIds } } })) !== oemIds.length) throw new HttpError(422, 'INVALID_OEM', 'Unknown OEM');
 }
 
-userRouter.get('/', validate({ query: none }), async (_req, res) => {
-  const users = await prisma.user.findMany({ where: { orgType: 'BRIGHTBLU' }, orderBy: [{ active: 'desc' }, { role: 'asc' }, { name: 'asc' }], include: { oemAccess: { include: { oem: { select: { id: true, name: true } } } } } });
-  res.json({ items: users.map((u) => ({ ...userView(u), oems: u.oemAccess.map((a) => a.oem) })) });
+const ListQuery = z
+  .object({
+    orgType: z.enum(['BRIGHTBLU', 'OEM', 'DEALER', 'ALL']).default('BRIGHTBLU'),
+    oemId: z.string().uuid().optional(),
+    dealerId: z.string().uuid().optional(),
+    role: z.enum(['ADMIN', 'MANAGER', 'OPERATIONS', 'ACCOUNTANT', 'OEM_USER', 'OEM_ADMIN', 'DEALER_USER']).optional(),
+    q: z.string().trim().max(100).optional(),
+  })
+  .strict();
+
+/** Users of every org type (Settings → Users & access); defaults to BrightBlu users. */
+userRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
+  const f = ListQuery.parse(req.query);
+  const users = await prisma.user.findMany({
+    where: {
+      ...(f.orgType !== 'ALL' ? { orgType: f.orgType } : {}),
+      ...(f.oemId ? { OR: [{ oemId: f.oemId }, { oemAccess: { some: { oemId: f.oemId } } }] } : {}),
+      ...(f.dealerId ? { dealerId: f.dealerId } : {}),
+      ...(f.role ? { role: f.role } : {}),
+      ...(f.q ? { AND: [{ OR: [{ name: { contains: f.q, mode: 'insensitive' } }, { email: { contains: f.q, mode: 'insensitive' } }] }] } : {}),
+    },
+    orderBy: [{ active: 'desc' }, { orgType: 'asc' }, { role: 'asc' }, { name: 'asc' }],
+    include: { oemAccess: { include: { oem: { select: { id: true, name: true } } } }, oem: { select: { id: true, name: true } }, dealer: { select: { id: true, name: true, dealerCode: true } }, _count: { select: { permissionOverrides: true } } },
+  });
+  res.json({ items: users.map(({ _count, ...u }) => ({ ...userView(u), oems: u.oemAccess.map((a) => a.oem), oem: u.oem, dealer: u.dealer, overrides: _count.permissionOverrides })) });
+});
+
+/* ---------- access control (Step 5i) ---------- */
+
+const RoleParam = z.object({ role: z.enum(['ADMIN', 'MANAGER', 'OPERATIONS', 'ACCOUNTANT', 'OEM_USER', 'OEM_ADMIN', 'DEALER_USER']) }).strict();
+const KeyParams = z.object({ id: z.string().uuid(), key: z.enum(PERMISSION_KEYS as [PermissionKey, ...PermissionKey[]]) }).strict();
+const Reason = z.string().trim().min(5, 'Give a reason (5+ characters)').max(500);
+const OverrideBody = z.object({ effect: z.enum(['ALLOW', 'DENY']).nullable(), reason: Reason }).strict();
+const ReasonBody = z.object({ reason: Reason }).strict();
+const RoleBody = z.object({ keys: z.array(z.enum(PERMISSION_KEYS as [PermissionKey, ...PermissionKey[]])).max(100), reason: Reason, confirm: z.boolean().default(false) }).strict();
+
+/**
+ * Guardrails, checked on the state AFTER a change (inside its transaction, so a failure rolls it back):
+ * at least one active BrightBlu user keeps settings.users, and the acting Admin keeps their own.
+ */
+async function assertGuardrails(tx: Prisma.TransactionClient, req: Request) {
+  const admins = await usersAdmins(tx);
+  if (admins.length === 0) throw new HttpError(422, 'LAST_ADMIN', 'At least one active BrightBlu user must keep "Users and access" (settings.users)');
+  if (!admins.includes(req.user!.id)) throw new HttpError(422, 'SELF_LOCKOUT', 'You cannot remove your own "Users and access" permission');
+}
+
+/** One user's access: every permission with its role default, override, effective value and source. */
+userRouter.get('/:id/access', validate({ params: IdParams, query: none }), async (req, res) => {
+  const u = await prisma.user.findUnique({
+    where: { id: String(req.params.id) },
+    include: { oemAccess: { include: { oem: { select: { id: true, name: true } } } }, oem: { select: { id: true, name: true } }, dealer: { select: { id: true, name: true, dealerCode: true } }, permissionOverrides: { include: { setBy: { select: { name: true } } } } },
+  });
+  if (!u) throw new HttpError(404, 'NOT_FOUND', 'User not found');
+  const [roleRows, effective] = await Promise.all([prisma.rolePermission.findMany({ where: { role: u.role } }), computePermissions(u)]);
+  const roleKeys = new Set(roleRows.map((r) => r.permissionKey));
+  res.json({
+    user: { ...userView(u), oems: u.oemAccess.map((a) => a.oem), oem: u.oem, dealer: u.dealer },
+    permissions: PERMISSIONS.map((p) => {
+      const o = u.permissionOverrides.find((x) => x.permissionKey === p.key);
+      const allowedForOrg = isAllowedFor(p.key, u.orgType);
+      return {
+        key: p.key,
+        module: p.module,
+        description: p.description,
+        allowedForOrg,
+        roleDefault: roleKeys.has(p.key),
+        override: o ? { effect: o.effect, reason: o.reason, setBy: o.setBy.name, setAt: o.setAt } : null,
+        effective: effective.has(p.key),
+        source: o ? (o.effect === 'ALLOW' ? 'ALLOWED_BY_OVERRIDE' : 'DENIED_BY_OVERRIDE') : roleKeys.has(p.key) && allowedForOrg ? 'FROM_ROLE' : 'NONE',
+      };
+    }),
+    effective: [...effective].sort(),
+  });
+});
+
+/** Set (ALLOW / DENY) or remove (null) one override. A reason is required; audited with before/after. */
+userRouter.put('/:id/permissions/:key', validate({ params: KeyParams, body: OverrideBody, query: none }), async (req, res) => {
+  const { id, key } = KeyParams.parse(req.params);
+  const b = req.body as z.infer<typeof OverrideBody>;
+  await prisma.$transaction(async (tx) => {
+    const u = await tx.user.findUnique({ where: { id } });
+    if (!u) throw new HttpError(404, 'NOT_FOUND', 'User not found');
+    if (b.effect === 'ALLOW' && !isAllowedFor(key, u.orgType)) throw new HttpError(422, 'NOT_ALLOWED_FOR_ORG', `${key} cannot be given to a ${u.orgType.toLowerCase()} user`);
+    const before = await tx.userPermissionOverride.findUnique({ where: { userId_permissionKey: { userId: id, permissionKey: key } } });
+    const beforeEff = (await computePermissions(u, tx)).has(key);
+    if (b.effect) await tx.userPermissionOverride.upsert({ where: { userId_permissionKey: { userId: id, permissionKey: key } }, create: { userId: id, permissionKey: key, effect: b.effect, reason: b.reason, setById: req.user!.id }, update: { effect: b.effect, reason: b.reason, setById: req.user!.id, setAt: new Date() } });
+    else if (before) await tx.userPermissionOverride.delete({ where: { userId_permissionKey: { userId: id, permissionKey: key } } });
+    await tx.user.update({ where: { id }, data: { permissionsVersion: { increment: 1 } } });
+    await assertGuardrails(tx, req);
+    const afterEff = (await computePermissions(u, tx)).has(key);
+    await audit(tx, req, b.effect ? 'PERMISSION_OVERRIDE_SET' : 'PERMISSION_OVERRIDE_REMOVED', id, { key, override: before?.effect ?? null, effective: beforeEff }, { key, override: b.effect, effective: afterEff, reason: b.reason });
+  });
+  res.json({ ok: true });
+});
+
+/** Remove every override of a user (back to the role defaults). */
+userRouter.post('/:id/permissions/reset', validate({ params: IdParams, body: ReasonBody, query: none }), async (req, res) => {
+  const id = String(req.params.id);
+  const { reason } = req.body as z.infer<typeof ReasonBody>;
+  const removed = await prisma.$transaction(async (tx) => {
+    const u = await tx.user.findUnique({ where: { id }, include: { permissionOverrides: true } });
+    if (!u) throw new HttpError(404, 'NOT_FOUND', 'User not found');
+    await tx.userPermissionOverride.deleteMany({ where: { userId: id } });
+    await tx.user.update({ where: { id }, data: { permissionsVersion: { increment: 1 } } });
+    await assertGuardrails(tx, req);
+    await audit(tx, req, 'PERMISSIONS_RESET', id, { overrides: u.permissionOverrides.map((o) => ({ key: o.permissionKey, effect: o.effect })) }, { overrides: [], reason });
+    return u.permissionOverrides.length;
+  });
+  res.json({ ok: true, removed });
+});
+
+/** Default permissions of every role, and how many users have each role. */
+userRouter.get('/roles/permissions', validate({ query: none }), async (_req, res) => {
+  const [rows, counts] = await Promise.all([prisma.rolePermission.findMany(), prisma.user.groupBy({ by: ['role'], _count: true })]);
+  res.json({
+    catalog: PERMISSIONS.map((p) => ({ key: p.key, module: p.module, description: p.description, orgTypes: p.orgTypes })),
+    roles: (Object.keys(ROLE_ORG) as Role[]).map((role) => ({ role, orgType: ROLE_ORG[role], users: counts.find((c) => c.role === role)?._count ?? 0, keys: rows.filter((r) => r.role === role).map((r) => r.permissionKey).sort() })),
+  });
+});
+
+/**
+ * Replace a role's default permissions. Without confirm: a preview with the number of users affected.
+ * With confirm: applied (guardrails apply), every user of the role picks it up on their next request.
+ */
+userRouter.put('/roles/:role/permissions', validate({ params: RoleParam, body: RoleBody, query: none }), async (req, res) => {
+  const { role } = RoleParam.parse(req.params);
+  const b = req.body as z.infer<typeof RoleBody>;
+  const keys = [...new Set(b.keys)];
+  const bad = keys.filter((k) => !isAllowedFor(k, ROLE_ORG[role]));
+  if (bad.length) throw new HttpError(422, 'NOT_ALLOWED_FOR_ORG', `Not allowed for ${ROLE_ORG[role].toLowerCase()} users: ${bad.join(', ')}`, { keys: bad });
+  const current = (await prisma.rolePermission.findMany({ where: { role } })).map((r) => r.permissionKey);
+  const added = keys.filter((k) => !current.includes(k));
+  const removedKeys = current.filter((k) => !keys.includes(k as PermissionKey));
+  const affected = await prisma.user.count({ where: { role } });
+  if (!b.confirm) return res.json({ preview: true, role, affectedUsers: affected, added, removed: removedKeys });
+  await prisma.$transaction(async (tx) => {
+    await tx.rolePermission.deleteMany({ where: { role } });
+    if (keys.length) await tx.rolePermission.createMany({ data: keys.map((permissionKey) => ({ role, permissionKey })) });
+    await tx.user.updateMany({ where: { role }, data: { permissionsVersion: { increment: 1 } } });
+    await assertGuardrails(tx, req);
+    await tx.auditLog.create({ data: { actorId: req.user!.id, actorRole: req.user!.role, action: 'ROLE_PERMISSIONS_UPDATED', entityType: 'role', entityId: role, before: { keys: current.sort() }, after: { keys: keys.sort(), added, removed: removedKeys, affectedUsers: affected, reason: b.reason }, ip: req.ip } });
+  });
+  res.json({ ok: true, role, affectedUsers: affected, added, removed: removedKeys });
 });
 
 /** "Invite" in test mode = create the user; they sign in with TEST_USER_PASSWORD. */
@@ -94,7 +234,9 @@ userRouter.patch('/:id', validate({ params: IdParams, body: UserPatch, query: no
   const u = await prisma.$transaction(async (tx) => {
     const current = await tx.user.findFirst({ where: { id, orgType: 'BRIGHTBLU' } });
     if (!current) throw new HttpError(404, 'NOT_FOUND', 'User not found');
-    const updated = await tx.user.update({ where: { id }, data: b });
+    const roleOrActive = (b.role && b.role !== current.role) || (b.active !== undefined && b.active !== current.active);
+    const updated = await tx.user.update({ where: { id }, data: { ...b, ...(roleOrActive ? { permissionsVersion: { increment: 1 } } : {}) } });
+    if (roleOrActive) await assertGuardrails(tx, req);
     const keys = (['name', 'role', 'active'] as const).filter((k) => k in b && current[k] !== updated[k]);
     if (keys.length) {
       const action = keys.length === 1 && keys[0] === 'active' ? (updated.active ? 'USER_ACTIVATED' : 'USER_DEACTIVATED') : 'USER_UPDATED';

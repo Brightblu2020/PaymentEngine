@@ -3,6 +3,7 @@ import type { RequestHandler } from 'express';
 import { scopeStore } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { getOemScope } from '../services/oemScope.js';
+import { permissionsFor, type PermissionKey } from '../services/permissions.js';
 import { authProvider, AuthError, type AuthUser } from './index.js';
 
 export const SESSION_COOKIE = 'bb_session';
@@ -17,6 +18,8 @@ declare global {
   namespace Express {
     interface Request {
       user?: AuthUser;
+      /** Effective permissions of req.user (Step 5i), set by requireAuth. */
+      permissions?: Set<string>;
     }
   }
 }
@@ -41,6 +44,7 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
     return next(new HttpError(403, 'READ_ONLY', 'Your account can view data only'));
   }
   try {
+    req.permissions = await permissionsFor(req.user);
     // Every query in this request is limited to the OEMs (and, for dealer users, the dealer) this user may access (lib/db.ts).
     const { allowed } = await getOemScope(req);
     scopeStore.run({ oemIds: allowed, dealerId: req.user.orgType === 'DEALER' ? req.user.dealerId : null }, next);
@@ -58,3 +62,26 @@ export const requireRole =
     if (!roles.includes(req.user.role)) return next(new HttpError(403, 'FORBIDDEN', 'You do not have access to this'));
     next();
   };
+
+/** Marks a middleware as the route's access decision (the route-coverage test looks for it). */
+export const ACCESS_CHECK = Symbol('accessCheck');
+type Marked = RequestHandler & { [ACCESS_CHECK]?: string[] };
+
+/**
+ * Use after requireAuth: 403 unless the user holds at least one of the permissions (Step 5i). Replaces the
+ * fixed role lists; requireRole stays only where it means an org type (the dealer portal).
+ */
+export const requirePermission = (...keys: PermissionKey[]): RequestHandler => {
+  const fn: Marked = (req, _res, next) => {
+    if (!req.user) return next(new HttpError(401, 'UNAUTHENTICATED', 'Please sign in'));
+    if (!keys.some((k) => req.permissions?.has(k))) return next(new HttpError(403, 'FORBIDDEN', 'You do not have access to this', { required: keys }));
+    next();
+  };
+  fn[ACCESS_CHECK] = keys;
+  return fn;
+};
+
+/** An explicit decision that any signed-in user may call the route (e.g. the OEM switcher, own profile). */
+export const anySignedIn: RequestHandler = Object.assign(((_req, _res, next) => next()) as RequestHandler, { [ACCESS_CHECK]: ['*'] });
+
+export const can = (req: { permissions?: Set<string> }, key: PermissionKey) => !!req.permissions?.has(key);

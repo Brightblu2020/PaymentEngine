@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { requireRole } from '../auth/middleware.js';
+import {requirePermission } from '../auth/middleware.js';
 import { prisma } from '../lib/db.js';
 import { none, validate } from '../lib/validate.js';
 import { runDueJobs } from '../services/jobs.js';
@@ -8,7 +8,7 @@ import { pollOpenRequests } from '../services/poller.js';
 export const razorpayAdminRouter = Router();
 
 /** Run the missed-webhook poller now instead of waiting up to 15 minutes. */
-razorpayAdminRouter.post('/poll', requireRole('ADMIN', 'MANAGER'), validate({ query: none }), async (req, res) => {
+razorpayAdminRouter.post('/poll', requirePermission('reconciliation.run'), validate({ query: none }), async (req, res) => {
   const result = await pollOpenRequests();
   const jobsRun = result.captured ? await runDueJobs() : 0;
   await prisma.auditLog.create({

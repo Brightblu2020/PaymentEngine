@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { Router, type Response } from 'express';
 import PDFDocument from 'pdfkit';
 import { z } from 'zod';
-import { requireRole } from '../auth/middleware.js';
+import {requirePermission } from '../auth/middleware.js';
 import { prisma } from '../lib/db.js';
 import { getOemScope, scopeWhere } from '../services/oemScope.js';
 import { assertAccessTo } from '../services/bookingRef.js';
@@ -68,7 +68,7 @@ const view = (i: Row) => ({
 export const invoiceRouter = Router();
 
 /** All roles, including Accountant, can list and download. */
-invoiceRouter.get('/', validate({ query: Filters }), async (req, res) => {
+invoiceRouter.get('/', requirePermission('invoices.view'), validate({ query: Filters }), async (req, res) => {
   const f = Filters.parse(req.query);
   const scope = await getOemScope(req);
   const where = whereFrom(f, scope.ids);
@@ -103,7 +103,7 @@ async function allRows(f: z.infer<typeof Filters>, oemIds: string[] | null) {
   return (await prisma.invoice.findMany({ where: whereFrom(f, oemIds), include, orderBy: { createdAt: 'desc' }, take: 10_000 })).map(view);
 }
 
-invoiceRouter.get('/export.csv', validate({ query: Filters }), async (req, res) => {
+invoiceRouter.get('/export.csv', requirePermission('reports.export'), validate({ query: Filters }), async (req, res) => {
   const rows = await allRows(Filters.parse(req.query), (await getOemScope(req)).ids);
   const head = ['Invoice number', 'Date', 'Booking ID', 'OEM', 'Stage', 'Dealer', 'Dealer state', 'GSTIN', 'Taxable', 'CGST', 'SGST', 'IGST', 'Total', 'Zoho status'];
   const lines = rows.map((r) =>
@@ -114,7 +114,7 @@ invoiceRouter.get('/export.csv', validate({ query: Filters }), async (req, res) 
   res.type('text/csv').attachment('invoices.csv').send([head.join(','), ...lines].join('\n'));
 });
 
-invoiceRouter.get('/export.pdf', validate({ query: Filters }), async (req, res) => {
+invoiceRouter.get('/export.pdf', requirePermission('reports.export'), validate({ query: Filters }), async (req, res) => {
   const rows = await allRows(Filters.parse(req.query), (await getOemScope(req)).ids);
   res.type('application/pdf').attachment('invoices.pdf');
   streamListPdf(res, rows);
@@ -144,7 +144,7 @@ function streamListPdf(res: Response, rows: ReturnType<typeof view>[]) {
   doc.end();
 }
 
-invoiceRouter.get('/:id/pdf', validate({ params: IdParams, query: none }), async (req, res) => {
+invoiceRouter.get('/:id/pdf', requirePermission('invoices.download'), validate({ params: IdParams, query: none }), async (req, res) => {
   await assertAccessTo(req, 'invoice', String(req.params.id));
   const inv = await prisma.invoice.findUnique({ where: { id: String(req.params.id) } });
   if (!inv) throw new HttpError(404, 'NOT_FOUND', 'Invoice not found');
@@ -152,7 +152,7 @@ invoiceRouter.get('/:id/pdf', validate({ params: IdParams, query: none }), async
   res.type('application/pdf').attachment(`${inv.invoiceNumber.replace(/\//g, '-')}.pdf`).send(await readStored(inv.pdfPath));
 });
 
-invoiceRouter.post('/:id/retry', requireRole('ADMIN', 'MANAGER', 'OPERATIONS'), validate({ params: IdParams, query: none }), async (req, res) => {
+invoiceRouter.post('/:id/retry', requirePermission('invoices.retry'), validate({ params: IdParams, query: none }), async (req, res) => {
   await assertAccessTo(req, 'invoice', String(req.params.id));
   const id = String(req.params.id);
   await retryInvoice(id);

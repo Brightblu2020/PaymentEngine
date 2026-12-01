@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { requirePermission } from '../auth/middleware.js';
 import { z } from 'zod';
 import { prisma } from '../lib/db.js';
 import { validate } from '../lib/validate.js';
@@ -12,18 +13,18 @@ const ExportParams = z.object({ type: z.enum(REPORT_TYPES), format: z.enum(['csv
 /** All roles, including Accountant. */
 export const reportRouter = Router();
 
-reportRouter.get('/:type', validate({ params: TypeParams, query: ReportFilters }), async (req, res) => {
+reportRouter.get('/:type', requirePermission('reports.view'), validate({ params: TypeParams, query: ReportFilters }), async (req, res) => {
   const { type } = TypeParams.parse(req.params);
   res.json(await previewReport(type, { ...ReportFilters.parse(req.query), oemIds: (await getOemScope(req)).ids }));
 });
 
 /** Dealer list for the report filter (Accountant cannot call /dealers). */
-reportRouter.get('/meta/dealers', validate({ query: z.object({}).strict() }), async (req, res) => {
+reportRouter.get('/meta/dealers', requirePermission('reports.view'), validate({ query: z.object({}).strict() }), async (req, res) => {
   const { ids } = await getOemScope(req);
   res.json({ items: await prisma.dealer.findMany({ where: ids ? { oemId: { in: ids } } : {}, orderBy: { name: 'asc' }, select: { id: true, name: true } }) });
 });
 
-reportRouter.get('/:type/export.:format', validate({ params: ExportParams, query: ReportFilters }), async (req, res) => {
+reportRouter.get('/:type/export.:format', requirePermission('reports.export'), validate({ params: ExportParams, query: ReportFilters }), async (req, res) => {
   const { type, format } = ExportParams.parse(req.params);
   const scope = await getOemScope(req);
   const f = { ...ReportFilters.parse(req.query), oemIds: scope.ids };

@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireRole } from '../auth/middleware.js';
+import {requirePermission } from '../auth/middleware.js';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { none, validate } from '../lib/validate.js';
@@ -29,7 +29,7 @@ const UpdateBody = ChargerSkuData.omit({ skuCode: true })
 /** /api/v1/charger-skus. Any signed-in role can read (booking form, filters); only Admin can change. */
 export const chargerSkuRouter = Router();
 
-chargerSkuRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
+chargerSkuRouter.get('/', requirePermission('bookings.view', 'reports.view', 'settings.skus', 'settings.oems'), validate({ query: ListQuery }), async (req, res) => {
   const q = ListQuery.parse(req.query);
   const c = q.q ? { contains: q.q, mode: 'insensitive' as const } : null;
   const rows = await prisma.chargerSku.findMany({
@@ -46,14 +46,13 @@ chargerSkuRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
 });
 
 /** Existing values for the form comboboxes. */
-chargerSkuRouter.get('/options', validate({ query: none }), async (_req, res) => {
+chargerSkuRouter.get('/options', requirePermission('settings.skus'), validate({ query: none }), async (_req, res) => {
   const rows = await prisma.chargerSku.findMany({ select: { chargerType: true, connectors: true } });
   const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const connectors = rows.flatMap((r) => r.connectors as Connector[]);
   res.json({ chargerTypes: uniq(rows.map((r) => r.chargerType)), connectorStandards: uniq(connectors.map((x) => x.standard)), connectorTypes: uniq(connectors.map((x) => x.type)) });
 });
 
-const ADMIN = requireRole('ADMIN');
 const duplicate = (code: string): never => {
   throw new HttpError(409, 'DUPLICATE_SKU', `SKU code ${code} already exists`);
 };
@@ -71,7 +70,7 @@ const audit = (tx: Prisma.TransactionClient, req: { user?: { id: string; role: P
     },
   });
 
-chargerSkuRouter.post('/', ADMIN, validate({ body: CreateBody, query: none }), async (req, res) => {
+chargerSkuRouter.post('/', requirePermission('settings.skus'), validate({ body: CreateBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof CreateBody>;
   try {
     const sku = await prisma.$transaction(async (tx) => {
@@ -87,7 +86,7 @@ chargerSkuRouter.post('/', ADMIN, validate({ body: CreateBody, query: none }), a
 });
 
 /** Edit, activate or deactivate. Audited with the changed fields only (before/after). */
-chargerSkuRouter.patch('/:id', ADMIN, validate({ params: IdParams, body: UpdateBody, query: none }), async (req, res) => {
+chargerSkuRouter.patch('/:id', requirePermission('settings.skus'), validate({ params: IdParams, body: UpdateBody, query: none }), async (req, res) => {
   const id = String(req.params.id);
   const b = req.body as z.infer<typeof UpdateBody>;
   const sku = await prisma.$transaction(async (tx) => {
@@ -109,7 +108,7 @@ chargerSkuRouter.patch('/:id', ADMIN, validate({ params: IdParams, body: UpdateB
 });
 
 /** Delete an unused SKU. A SKU used by any booking cannot be deleted: deactivate it instead. */
-chargerSkuRouter.delete('/:id', ADMIN, validate({ params: IdParams, query: none }), async (req, res) => {
+chargerSkuRouter.delete('/:id', requirePermission('settings.skus'), validate({ params: IdParams, query: none }), async (req, res) => {
   const id = String(req.params.id);
   await prisma.$transaction(async (tx) => {
     const [locked] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM charger_skus WHERE id = ${id}::uuid FOR UPDATE`;

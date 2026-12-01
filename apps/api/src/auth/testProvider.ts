@@ -9,7 +9,7 @@ export const SESSION_TTL_SECONDS = 8 * 60 * 60;
 // Used to keep timing similar when the email does not exist.
 const DUMMY_HASH = bcrypt.hashSync('timing-equalizer', 10);
 
-const toAuthUser = (u: { id: string; email: string; name: string; role: AuthUser['role']; orgType: AuthUser['orgType']; oemId: string | null; dealerId: string | null }): AuthUser => ({
+const toAuthUser = (u: { id: string; email: string; name: string; role: AuthUser['role']; orgType: AuthUser['orgType']; oemId: string | null; dealerId: string | null; permissionsVersion?: number }): AuthUser => ({
   id: u.id,
   email: u.email,
   name: u.name,
@@ -17,6 +17,7 @@ const toAuthUser = (u: { id: string; email: string; name: string; role: AuthUser
   orgType: u.orgType,
   oemId: u.oemId,
   dealerId: u.dealerId,
+  permissionsVersion: u.permissionsVersion ?? 1,
 });
 
 export const testAuthProvider: AuthProvider = {

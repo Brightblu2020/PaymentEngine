@@ -1,7 +1,9 @@
 import type { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
+import { can } from '../auth/middleware.js';
 import { prisma } from '../lib/db.js';
+import { canSeePii } from '../services/pii.js';
 import { getOemScope, scopeWhere } from '../services/oemScope.js';
 import { toPaise } from '../lib/money.js';
 import { validate } from '../lib/validate.js';
@@ -19,7 +21,10 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
   const { q, limit } = Query.parse(req.query);
   const c = { contains: q, mode: 'insensitive' as const };
   const digits = q.replace(/\D/g, '');
-  const accountantOnly = req.user!.role === 'ACCOUNTANT';
+  // Sections follow permissions (Step 5i): bookings and dealers need bookings.view, invoices invoices.view.
+  const noBookings = !can(req, 'bookings.view');
+  const noInvoices = !can(req, 'invoices.view');
+  const pii = canSeePii(req);
   const { ids } = await getOemScope(req);
 
   const bookingWhere: Prisma.BookingWhereInput = {
@@ -46,28 +51,28 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
   };
 
   const [bookings, bookingCount, invoices, invoiceCount, dealers, dealerCount] = await Promise.all([
-    accountantOnly ? [] : prisma.booking.findMany({ where: bookingWhere, take: limit, orderBy: { updatedAt: 'desc' }, include: { dealer: { select: { name: true } }, chargerSku: { select: { skuCode: true } } } }),
-    accountantOnly ? 0 : prisma.booking.count({ where: bookingWhere }),
-    prisma.invoice.findMany({ where: invoiceWhere, take: limit, orderBy: { createdAt: 'desc' }, include: { dealer: { select: { name: true } }, bookingStage: { select: { stage: true, booking: { select: { oemBookingId: true, publicId: true } } } } } }),
-    prisma.invoice.count({ where: invoiceWhere }),
-    accountantOnly ? [] : prisma.dealer.findMany({ where: dealerWhere, take: limit, orderBy: { name: 'asc' }, include: { oem: { select: { name: true } } } }),
-    accountantOnly ? 0 : prisma.dealer.count({ where: dealerWhere }),
+    noBookings ? [] : prisma.booking.findMany({ where: bookingWhere, take: limit, orderBy: { updatedAt: 'desc' }, include: { dealer: { select: { name: true } }, chargerSku: { select: { skuCode: true } } } }),
+    noBookings ? 0 : prisma.booking.count({ where: bookingWhere }),
+    noInvoices ? [] : prisma.invoice.findMany({ where: invoiceWhere, take: limit, orderBy: { createdAt: 'desc' }, include: { dealer: { select: { name: true } }, bookingStage: { select: { stage: true, booking: { select: { oemBookingId: true, publicId: true } } } } } }),
+    noInvoices ? 0 : prisma.invoice.count({ where: invoiceWhere }),
+    noBookings ? [] : prisma.dealer.findMany({ where: dealerWhere, take: limit, orderBy: { name: 'asc' }, include: { oem: { select: { name: true } } } }),
+    noBookings ? 0 : prisma.dealer.count({ where: dealerWhere }),
   ]);
 
   res.json({
     q,
     groups: [
-      ...(accountantOnly
+      ...(noBookings
         ? []
         : [
             {
               key: 'bookings',
               label: 'Bookings',
               total: bookingCount,
-              items: bookings.map((b) => ({ id: b.publicId, title: b.oemBookingId, subtitle: [b.customerName, b.phone, b.dealer.name, b.chargerSku.skuCode].filter(Boolean).join(' • '), href: `/bookings/${encodeURIComponent(b.publicId)}` })),
+              items: bookings.map((b) => ({ id: b.publicId, title: b.oemBookingId, subtitle: [b.customerName, pii ? b.phone : null, b.dealer.name, b.chargerSku.skuCode].filter(Boolean).join(' • '), href: `/bookings/${encodeURIComponent(b.publicId)}` })),
             },
           ]),
-      {
+      ...(noInvoices ? [] : [{
         key: 'invoices',
         label: 'Invoices',
         total: invoiceCount,
@@ -77,8 +82,8 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
           subtitle: `${i.bookingStage.booking.oemBookingId} • ${i.dealer.name} • ₹${(toPaise(i.totalPaise) / 100).toLocaleString('en-IN')}`,
           href: `/invoices?q=${encodeURIComponent(i.invoiceNumber)}`,
         })),
-      },
-      ...(accountantOnly
+      }]),
+      ...(noBookings
         ? []
         : [
             {

@@ -4,6 +4,7 @@ import { registerAllJobHandlers } from './services/jobHandlers.js';
 import { startJobRunner } from './services/jobs.js';
 import { startPoller } from './services/poller.js';
 import { startNightlyReconciliation } from './services/scheduler.js';
+import { ensurePermissionCatalog } from './services/permissions.js';
 
 registerAllJobHandlers();
 if (env.JOBS_ENABLED === 'true') {
@@ -12,6 +13,9 @@ if (env.JOBS_ENABLED === 'true') {
   if (env.RAZORPAY_MODE !== 'mock') startPoller();
   startNightlyReconciliation();
 }
+
+// Permission catalog in line with the code; role defaults inserted only the first time (Step 5i).
+await ensurePermissionCatalog();
 
 createApp().listen(env.PORT, () => {
   console.log(`API listening on http://localhost:${env.PORT} (auth: ${env.AUTH_MODE}, razorpay: ${env.RAZORPAY_MODE}, jobs: ${env.JOBS_ENABLED})`);

@@ -80,7 +80,10 @@ export async function requestRefund(paymentId: string, amountPaise: number, reas
  * Ops and Accountant never.
  */
 export const canDecideRefund = (actor: { id: string; role: Role }, requestedById: string) =>
-  (actor.role === 'MANAGER' && requestedById !== actor.id) || (actor.role === 'ADMIN' && requestedById === actor.id);
+  // Callers check the refunds.approve permission first (Step 5i). Maker-checker stays: an Admin decides only
+  // the requests they raised (self-approved); anyone else (a Manager, or a user granted refunds.approve)
+  // decides only other people's requests.
+  actor.role === 'ADMIN' ? requestedById === actor.id : requestedById !== actor.id;
 
 export async function decideRefund(refundId: string, approve: boolean, note: string | null, actor: { id: string; role: Role }, ip?: string | null) {
   const refund = await prisma.$transaction(async (tx) => {
@@ -88,9 +91,8 @@ export async function decideRefund(refundId: string, approve: boolean, note: str
     const r = rows[0];
     if (!r) throw new HttpError(404, 'NOT_FOUND', 'Refund not found');
     if (!canDecideRefund(actor, r.requested_by)) {
-      if (actor.role === 'MANAGER') throw new HttpError(403, 'SELF_APPROVAL', 'You cannot approve or reject your own refund request');
       if (actor.role === 'ADMIN') throw new HttpError(403, 'NOT_YOUR_REFUND', 'An Admin can only decide refund requests they raised; a Manager decides the rest');
-      throw new HttpError(403, 'FORBIDDEN', 'You cannot approve or reject refunds');
+      throw new HttpError(403, 'SELF_APPROVAL', 'You cannot approve or reject your own refund request');
     }
     const selfApproved = approve && r.requested_by === actor.id;
     if (r.status !== 'REQUESTED') throw new HttpError(409, 'ALREADY_DECIDED', `This refund is already ${r.status.toLowerCase()}`);

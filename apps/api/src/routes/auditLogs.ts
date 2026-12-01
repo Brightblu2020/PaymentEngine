@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireRole } from '../auth/middleware.js';
+import {requirePermission } from '../auth/middleware.js';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { getOemScope } from '../services/oemScope.js';
@@ -40,7 +40,7 @@ auditLogRouter.use(async (req, _res, next) => {
 });
 
 /** Read-only view of the append-only audit trail. ADMIN and MANAGER only. Rows with no actor are "system". */
-auditLogRouter.get('/', requireRole('ADMIN', 'MANAGER'), validate({ query: Query }), async (req, res) => {
+auditLogRouter.get('/', requirePermission('audit.view'), validate({ query: Query }), async (req, res) => {
   const f = Query.parse(req.query);
   const where: Prisma.AuditLogWhereInput = {
     ...(f.actorId === 'system' ? { actorId: null } : f.actorId ? { actorId: f.actorId } : {}),

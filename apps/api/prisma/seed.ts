@@ -10,6 +10,7 @@ import { PrismaClient, type GstMode, type Role } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { importChargerSkus, parseExport } from '../src/services/chargerSkuImport.js';
 import { DEFAULT_TEMPLATES } from '../src/services/email.js';
+import { ensurePermissionCatalog } from '../src/services/permissions.js';
 
 const prisma = new PrismaClient();
 const DAY = 24 * 60 * 60 * 1000;
@@ -130,6 +131,9 @@ async function main() {
   const password = process.env.TEST_USER_PASSWORD;
   if (!password || password.length < 8) throw new Error('TEST_USER_PASSWORD must be set in .env (min 8 characters).');
   const passwordHash = await bcrypt.hash(password, 12);
+
+  // Permission catalog and the first role defaults (Step 5i).
+  await ensurePermissionCatalog(prisma);
 
   // Global settings: only the GST rate is global for prices.
   await prisma.setting.upsert({ where: { key: 'gst_rate' }, update: {}, create: { key: 'gst_rate', value: 18 } });

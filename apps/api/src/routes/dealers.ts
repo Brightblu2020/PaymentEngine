@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { requirePermission } from '../auth/middleware.js';
 import { z } from 'zod';
 import { prisma } from '../lib/db.js';
 import { validate } from '../lib/validate.js';
@@ -13,7 +14,7 @@ export const dealerRouter = Router();
  * Dealers for dropdowns: active dealers of the OEM (?oemId, else the top-bar OEM), or of every OEM in
  * the user's scope with "All OEMs". Dealers are OEM-owned, so `dealerCode` is that OEM's code.
  */
-dealerRouter.get('/', validate({ query: Query }), async (req, res) => {
+dealerRouter.get('/', requirePermission('bookings.view', 'reports.view', 'dealer_dues.view', 'invoices.view'), validate({ query: Query }), async (req, res) => {
   const q = Query.parse(req.query);
   const scope = await getOemScope(req);
   const oemId = q.oemId ?? scope.selected;
@@ -29,4 +30,4 @@ dealerRouter.get('/', validate({ query: Query }), async (req, res) => {
 });
 
 /** Dealer Dues drill-down. */
-dealerRouter.get('/:id/dues', ...dealerDuesDetailHandler);
+dealerRouter.get('/:id/dues', requirePermission('dealer_dues.view'), ...dealerDuesDetailHandler);

@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireRole } from '../auth/middleware.js';
+import {requirePermission } from '../auth/middleware.js';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { none, validate } from '../lib/validate.js';
@@ -10,10 +10,10 @@ import { sendTestThread, SUBJECT_WARNING } from '../services/emailThread.js';
 import { financialYear } from '../services/invoiceNumber.js';
 import { deriveFromGstin, getCompany, getGstRules } from '../services/company.js';
 import { getGstRate } from '../services/settings.js';
+import { SETTINGS_KEYS } from '../services/permissions.js';
 import { COMMISSIONING_CONFIG_KEY, CommissioningConfigSchema, getCommissioningConfig } from '../services/commissioning.js';
 import { DEFAULTS, getSettings, saveSettings } from '../services/settingsStore.js';
 
-const ADMIN = requireRole('ADMIN');
 
 const Sac = z.string().trim().regex(/^\d{4,8}$/, 'SAC/HSN must be 4-8 digits');
 const GstBody = z
@@ -58,9 +58,9 @@ const ReadSourceBody = z.object({ readSource: z.enum(['POSTGRES', 'FIREBASE']) }
 const TestEmailBody = z.object({ template: z.enum(TEMPLATE_KEYS), to: z.string().email().optional() }).strict();
 
 export const settingsRouter = Router();
-settingsRouter.use(ADMIN); // the whole Settings area is Admin-only
+// Each settings route checks its own settings.* permission (Step 5i).
 
-settingsRouter.get('/', validate({ query: none }), async (_req, res) => {
+settingsRouter.get('/', requirePermission(...SETTINGS_KEYS), validate({ query: none }), async (_req, res) => {
   const [gstRate, other, history, templates, company, gstRules, commissioning] = await Promise.all([
     getGstRate(),
     getSettings(Object.keys(DEFAULTS)),
@@ -96,7 +96,7 @@ settingsRouter.get('/', validate({ query: none }), async (_req, res) => {
 });
 
 /** GST rules. Apply to new requests and new invoices only. */
-settingsRouter.put('/gst', validate({ body: GstBody, query: none }), async (req, res) => {
+settingsRouter.put('/gst', requirePermission('settings.company'), validate({ body: GstBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof GstBody>;
   const changed = await prisma.$transaction((tx) =>
     saveSettings(
@@ -111,7 +111,7 @@ settingsRouter.put('/gst', validate({ body: GstBody, query: none }), async (req,
 });
 
 /** Company details. PAN and state are derived from the GSTIN (read-only on screen). */
-settingsRouter.put('/company', validate({ body: CompanyBody, query: none }), async (req, res) => {
+settingsRouter.put('/company', requirePermission('settings.company'), validate({ body: CompanyBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof CompanyBody>;
   const d = deriveFromGstin(b.gstin)!;
   const company = { ...b, pan: d.pan, stateCode: d.stateCode, stateName: d.stateName };
@@ -120,7 +120,7 @@ settingsRouter.put('/company', validate({ body: CompanyBody, query: none }), asy
 });
 
 /** Default templates (copied into each new OEM; never used to send). Unknown placeholders are rejected. */
-settingsRouter.put('/email', validate({ body: EmailBody, query: none }), async (req, res) => {
+settingsRouter.put('/email', requirePermission('settings.email_templates'), validate({ body: EmailBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof EmailBody>;
   const problems: Record<string, string[]> = {};
   for (const [k, tpl] of Object.entries(b.templates)) {
@@ -141,14 +141,14 @@ settingsRouter.put('/email', validate({ body: EmailBody, query: none }), async (
 });
 
 /** Mobile commissioning app config (served at GET /api/v1/mobile/commissioning/config). */
-settingsRouter.put('/commissioning-config', validate({ body: CommissioningConfigSchema, query: none }), async (req, res) => {
+settingsRouter.put('/commissioning-config', requirePermission('settings.system'), validate({ body: CommissioningConfigSchema, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof CommissioningConfigSchema>;
   const changed = await prisma.$transaction((tx) => saveSettings(tx, { [COMMISSIONING_CONFIG_KEY]: b }, req.user!, req.ip, 'commissioning_config'));
   res.json({ changed });
 });
 
 /** Stored only. Reads stay on PostgreSQL until Step 6. */
-settingsRouter.put('/read-source', validate({ body: ReadSourceBody, query: none }), async (req, res) => {
+settingsRouter.put('/read-source', requirePermission('settings.system'), validate({ body: ReadSourceBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof ReadSourceBody>;
   if (b.readSource !== 'POSTGRES') throw new HttpError(409, 'NOT_AVAILABLE', 'Available after Firebase backup is set up (Step 6)');
   const changed = await prisma.$transaction((tx) => saveSettings(tx, { read_source: b.readSource }, req.user!, req.ip, 'read_source'));
@@ -156,7 +156,7 @@ settingsRouter.put('/read-source', validate({ body: ReadSourceBody, query: none 
 });
 
 /** Test email of a DEFAULT template (to Mailpit in dev) as a 2-email thread demo. */
-settingsRouter.post('/email/test', validate({ body: TestEmailBody, query: none }), async (req, res) => {
+settingsRouter.post('/email/test', requirePermission('settings.email_templates'), validate({ body: TestEmailBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof TestEmailBody>;
   res.json(await sendTestThread({ templates: await loadTemplates(), template: b.template, to: b.to ?? req.user!.email, gstRate: await getGstRate() }));
 });

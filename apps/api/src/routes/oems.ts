@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
-import { requireRole } from '../auth/middleware.js';
+import { anySignedIn, requirePermission } from '../auth/middleware.js';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { none, validate } from '../lib/validate.js';
@@ -113,7 +113,13 @@ const isUnique = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestErr
 
 /** /api/v1/oems. Any signed-in role can list OEMs and see logos (OEM switcher); everything else is Admin only. */
 export const oemRouter = Router();
-const ADMIN = requireRole('ADMIN');
+// Each OEM settings area has its own permission (Step 5i); the OEM list and logos are for every signed-in user.
+const OEMS = requirePermission('settings.oems');
+const PRICING = requirePermission('settings.pricing');
+const INVOICE = requirePermission('settings.invoice_format');
+const EMAIL = requirePermission('settings.email_templates');
+const USERS = requirePermission('settings.users');
+const DEALERS = requirePermission('settings.dealers');
 
 // Every /oems/:id/... route: 403 OEM_FORBIDDEN for an OEM outside the user's access (OEM scope).
 // A plain path middleware (not router.param): an async param callback sometimes left the request hanging.
@@ -128,13 +134,13 @@ oemRouter.use('/:id', async (req, _res, next) => {
   }
 });
 
-oemRouter.get('/', validate({ query: none }), async (req, res) => {
+oemRouter.get('/', anySignedIn, validate({ query: none }), async (req, res) => {
   const { allowed } = await getOemScope(req);
   const rows = await prisma.oem.findMany({ where: allowed ? { id: { in: allowed } } : {}, orderBy: [{ status: 'asc' }, { name: 'asc' }], include: { _count: { select: { bookings: true } } } });
   res.json({ items: rows.map((o) => ({ ...oemView(o), bookingCount: o._count.bookings })) });
 });
 
-oemRouter.get('/:id/logo', validate({ params: IdParams, query: none }), async (req, res) => {
+oemRouter.get('/:id/logo', anySignedIn, validate({ params: IdParams, query: none }), async (req, res) => {
   const o = await loadOem(String(req.params.id));
   if (!o.logoPath) throw new HttpError(404, 'NOT_FOUND', 'No logo');
   const ext = o.logoPath.split('.').pop();
@@ -142,7 +148,7 @@ oemRouter.get('/:id/logo', validate({ params: IdParams, query: none }), async (r
 });
 
 /** Setup page: the OEM, its pricing, the unlock checklist and counts. */
-oemRouter.get('/:id', ADMIN, validate({ params: IdParams, query: none }), async (req, res) => {
+oemRouter.get('/:id', OEMS, validate({ params: IdParams, query: none }), async (req, res) => {
   const o = await loadOem(String(req.params.id));
   const [pricing, checklist, bookings, invoices, openRequests] = await Promise.all([
     prisma.oemPricing.findUnique({ where: { oemId: o.id } }),
@@ -165,7 +171,7 @@ oemRouter.get('/:id', ADMIN, validate({ params: IdParams, query: none }), async 
   });
 });
 
-oemRouter.post('/', ADMIN, validate({ body: CreateBody, query: none }), async (req, res) => {
+oemRouter.post('/', OEMS, validate({ body: CreateBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof CreateBody>;
   try {
     const o = await prisma.$transaction(async (tx) => {
@@ -183,7 +189,7 @@ oemRouter.post('/', ADMIN, validate({ body: CreateBody, query: none }), async (r
   }
 });
 
-oemRouter.patch('/:id', ADMIN, validate({ params: IdParams, body: UpdateBody, query: none }), async (req, res) => {
+oemRouter.patch('/:id', OEMS, validate({ params: IdParams, body: UpdateBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof UpdateBody>;
   try {
     const o = await prisma.$transaction(async (tx) => {
@@ -213,7 +219,7 @@ oemRouter.patch('/:id', ADMIN, validate({ params: IdParams, body: UpdateBody, qu
 });
 
 /** DRAFT or SUSPENDED -> ACTIVE, only when the checklist passes. */
-oemRouter.post('/:id/unlock', ADMIN, validate({ params: IdParams, body: none, query: none }), async (req, res) => {
+oemRouter.post('/:id/unlock', OEMS, validate({ params: IdParams, body: none, query: none }), async (req, res) => {
   const o = await prisma.$transaction(async (tx) => {
     const current = await loadOem(String(req.params.id), tx);
     if (current.status === 'ACTIVE') return current;
@@ -227,7 +233,7 @@ oemRouter.post('/:id/unlock', ADMIN, validate({ params: IdParams, body: none, qu
 });
 
 /** ACTIVE -> SUSPENDED: no new bookings or requests; open links, payments and refunds still complete. */
-oemRouter.post('/:id/suspend', ADMIN, validate({ params: IdParams, body: SuspendBody, query: none }), async (req, res) => {
+oemRouter.post('/:id/suspend', OEMS, validate({ params: IdParams, body: SuspendBody, query: none }), async (req, res) => {
   const o = await prisma.$transaction(async (tx) => {
     const current = await loadOem(String(req.params.id), tx);
     if (current.status !== 'ACTIVE') throw new HttpError(409, 'NOT_ACTIVE', 'Only an ACTIVE OEM can be suspended');
@@ -240,7 +246,7 @@ oemRouter.post('/:id/suspend', ADMIN, validate({ params: IdParams, body: Suspend
 });
 
 /** Only an OEM without bookings can be deleted (with its dealers, SKU links, settings and upload history). */
-oemRouter.delete('/:id', ADMIN, validate({ params: IdParams, query: none }), async (req, res) => {
+oemRouter.delete('/:id', OEMS, validate({ params: IdParams, query: none }), async (req, res) => {
   await prisma.$transaction(async (tx) => {
     const current = await loadOem(String(req.params.id), tx);
     const bookings = await tx.booking.count({ where: { oemId: current.id } });
@@ -259,7 +265,7 @@ oemRouter.delete('/:id', ADMIN, validate({ params: IdParams, query: none }), asy
   res.json({ ok: true });
 });
 
-oemRouter.post('/:id/logo', ADMIN, validate({ params: IdParams, body: LogoBody, query: none }), async (req, res) => {
+oemRouter.post('/:id/logo', OEMS, validate({ params: IdParams, body: LogoBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof LogoBody>;
   const current = await loadOem(String(req.params.id));
   const buf = Buffer.from(b.contentBase64, 'base64');
@@ -277,7 +283,7 @@ oemRouter.post('/:id/logo', ADMIN, validate({ params: IdParams, body: LogoBody, 
 });
 
 /** The OEM's Survey/Kit prices and GST mode (required to unlock; no global amounts). Versioned with history. */
-oemRouter.put('/:id/pricing', ADMIN, validate({ params: IdParams, body: PricingBody, query: none }), async (req, res) => {
+oemRouter.put('/:id/pricing', PRICING, validate({ params: IdParams, body: PricingBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof PricingBody>;
   const oemId = String(req.params.id);
   await loadOem(oemId);
@@ -319,7 +325,7 @@ async function invoiceSettingsView(oemId: string) {
   };
 }
 
-oemRouter.get('/:id/invoice-settings', ADMIN, validate({ params: IdParams, query: none }), async (req, res) => {
+oemRouter.get('/:id/invoice-settings', INVOICE, validate({ params: IdParams, query: none }), async (req, res) => {
   res.json(await invoiceSettingsView(String(req.params.id)));
 });
 
@@ -328,7 +334,7 @@ oemRouter.get('/:id/invoice-settings', ADMIN, validate({ params: IdParams, query
  * another OEM's number. Applies to new invoices only (the version is stored on each invoice); the
  * (OEM, FY) counter never resets.
  */
-oemRouter.put('/:id/invoice-settings', ADMIN, validate({ params: IdParams, body: InvoiceSettingsBody, query: none }), async (req, res) => {
+oemRouter.put('/:id/invoice-settings', INVOICE, validate({ params: IdParams, body: InvoiceSettingsBody, query: none }), async (req, res) => {
   const { pattern } = req.body as z.infer<typeof InvoiceSettingsBody>;
   const oemId = String(req.params.id);
   await prisma.$transaction(async (tx) => {
@@ -348,7 +354,7 @@ oemRouter.put('/:id/invoice-settings', ADMIN, validate({ params: IdParams, body:
 
 /* ---------- email templates of an OEM ---------- */
 
-oemRouter.get('/:id/email', ADMIN, validate({ params: IdParams, query: none }), async (req, res) => {
+oemRouter.get('/:id/email', EMAIL, validate({ params: IdParams, query: none }), async (req, res) => {
   const o = await loadOem(String(req.params.id));
   const e = await loadOemTemplates(o.id);
   res.json({
@@ -368,7 +374,7 @@ oemRouter.get('/:id/email', ADMIN, validate({ params: IdParams, query: none }), 
 });
 
 /** The OEM's templates, sender display name and logo switch. Every changed template is versioned and audited. */
-oemRouter.put('/:id/email', ADMIN, validate({ params: IdParams, body: OemEmailBody, query: none }), async (req, res) => {
+oemRouter.put('/:id/email', EMAIL, validate({ params: IdParams, body: OemEmailBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof OemEmailBody>;
   const problems: Record<string, string[]> = {};
   for (const [k, tpl] of Object.entries(b.templates)) {
@@ -401,7 +407,7 @@ oemRouter.put('/:id/email', ADMIN, validate({ params: IdParams, body: OemEmailBo
 });
 
 /** 2-email test thread with this OEM's templates, sender name and logo (Mailpit in dev). */
-oemRouter.post('/:id/email/test', ADMIN, validate({ params: IdParams, body: OemTestEmailBody, query: none }), async (req, res) => {
+oemRouter.post('/:id/email/test', EMAIL, validate({ params: IdParams, body: OemTestEmailBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof OemTestEmailBody>;
   const o = await loadOem(String(req.params.id));
   const email = await loadOemTemplates(o.id);
@@ -410,14 +416,14 @@ oemRouter.post('/:id/email/test', ADMIN, validate({ params: IdParams, body: OemT
 
 /* ---------- users of an OEM (OEM_USER; managed only by the BrightBlu ADMIN) ---------- */
 
-oemRouter.get('/:id/users', ADMIN, validate({ params: IdParams, query: none }), async (req, res) => {
+oemRouter.get('/:id/users', USERS, validate({ params: IdParams, query: none }), async (req, res) => {
   const o = await loadOem(String(req.params.id));
   const users = await prisma.user.findMany({ where: { oemId: o.id, orgType: 'OEM' }, orderBy: [{ active: 'desc' }, { name: 'asc' }] });
   res.json({ items: users.map(userView) });
 });
 
 /** "Invite" in test mode = create the user; they sign in with TEST_USER_PASSWORD. OEM_ADMIN is on hold. */
-oemRouter.post('/:id/users', ADMIN, validate({ params: IdParams, body: NewOemUserBody, query: none }), async (req, res) => {
+oemRouter.post('/:id/users', USERS, validate({ params: IdParams, body: NewOemUserBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof NewOemUserBody>;
   const o = await loadOem(String(req.params.id));
   const passwordHash = await testPasswordHash();
@@ -434,7 +440,7 @@ oemRouter.post('/:id/users', ADMIN, validate({ params: IdParams, body: NewOemUse
   }
 });
 
-oemRouter.patch('/:id/users/:userId', ADMIN, validate({ params: UserParams, body: OemUserPatch, query: none }), async (req, res) => {
+oemRouter.patch('/:id/users/:userId', USERS, validate({ params: UserParams, body: OemUserPatch, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof OemUserPatch>;
   const oemId = String(req.params.id);
   const u = await prisma.$transaction(async (tx) => {
@@ -459,14 +465,14 @@ async function loadOemDealer(oemId: string, dealerId: string) {
   return d;
 }
 
-oemRouter.get('/:id/dealers/:dealerId/users', ADMIN, validate({ params: DealerParams, query: none }), async (req, res) => {
+oemRouter.get('/:id/dealers/:dealerId/users', USERS, validate({ params: DealerParams, query: none }), async (req, res) => {
   const d = await loadOemDealer(String(req.params.id), String(req.params.dealerId));
   const users = await prisma.user.findMany({ where: { dealerId: d.id, orgType: 'DEALER' }, orderBy: [{ active: 'desc' }, { name: 'asc' }] });
   res.json({ dealer: { id: d.id, name: d.name, dealerCode: d.dealerCode }, items: users.map(userView) });
 });
 
 /** Test-mode "invite" = create the user; they sign in with TEST_USER_PASSWORD and see only this dealer. */
-oemRouter.post('/:id/dealers/:dealerId/users', ADMIN, validate({ params: DealerParams, body: NewOemUserBody, query: none }), async (req, res) => {
+oemRouter.post('/:id/dealers/:dealerId/users', USERS, validate({ params: DealerParams, body: NewOemUserBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof NewOemUserBody>;
   const d = await loadOemDealer(String(req.params.id), String(req.params.dealerId));
   const passwordHash = await testPasswordHash();
@@ -483,7 +489,7 @@ oemRouter.post('/:id/dealers/:dealerId/users', ADMIN, validate({ params: DealerP
   }
 });
 
-oemRouter.patch('/:id/dealers/:dealerId/users/:userId', ADMIN, validate({ params: DealerUserParams, body: OemUserPatch, query: none }), async (req, res) => {
+oemRouter.patch('/:id/dealers/:dealerId/users/:userId', USERS, validate({ params: DealerUserParams, body: OemUserPatch, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof OemUserPatch>;
   const d = await loadOemDealer(String(req.params.id), String(req.params.dealerId));
   const u = await prisma.$transaction(async (tx) => {
@@ -502,7 +508,7 @@ oemRouter.patch('/:id/dealers/:dealerId/users/:userId', ADMIN, validate({ params
 
 /* ---------- dealers of an OEM (OEM-owned; add one via POST /dealer-master or upload) ---------- */
 
-oemRouter.get('/:id/dealers', ADMIN, validate({ params: IdParams, query: DealerListQuery }), async (req, res) => {
+oemRouter.get('/:id/dealers', DEALERS, validate({ params: IdParams, query: DealerListQuery }), async (req, res) => {
   const q = DealerListQuery.parse(req.query);
   const oemId = String(req.params.id);
   const c = q.q ? { contains: q.q, mode: 'insensitive' as const } : undefined;
@@ -520,7 +526,7 @@ oemRouter.get('/:id/dealers', ADMIN, validate({ params: IdParams, query: DealerL
 });
 
 /** Activate/deactivate one of the OEM's dealers or change its code. */
-oemRouter.patch('/:id/dealers/:linkId', ADMIN, validate({ params: LinkParams, body: DealerLinkBody, query: none }), async (req, res) => {
+oemRouter.patch('/:id/dealers/:linkId', DEALERS, validate({ params: LinkParams, body: DealerLinkBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof DealerLinkBody>;
   try {
     const dealer = await prisma.$transaction(async (tx) => {
@@ -544,13 +550,13 @@ oemRouter.patch('/:id/dealers/:linkId', ADMIN, validate({ params: LinkParams, bo
 /* ---------- charger SKUs of an OEM ---------- */
 
 /** Every SKU in the master with whether (and how) it is enabled for this OEM. */
-oemRouter.get('/:id/charger-skus', ADMIN, validate({ params: IdParams, query: none }), async (req, res) => {
+oemRouter.get('/:id/charger-skus', OEMS, validate({ params: IdParams, query: none }), async (req, res) => {
   const oemId = String(req.params.id);
   const skus = await prisma.chargerSku.findMany({ orderBy: [{ active: 'desc' }, { skuCode: 'asc' }], include: { oemLinks: { where: { oemId } } } });
   res.json({ items: skus.map(({ oemLinks, ...s }) => ({ ...skuView(s), linkId: oemLinks[0]?.id ?? null, linked: !!oemLinks[0], linkActive: oemLinks[0]?.active ?? false })) });
 });
 
-oemRouter.post('/:id/charger-skus', ADMIN, validate({ params: IdParams, body: AddSkusBody, query: none }), async (req, res) => {
+oemRouter.post('/:id/charger-skus', OEMS, validate({ params: IdParams, body: AddSkusBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof AddSkusBody>;
   const oemId = String(req.params.id);
   await loadOem(oemId);
@@ -570,7 +576,7 @@ oemRouter.post('/:id/charger-skus', ADMIN, validate({ params: IdParams, body: Ad
   res.status(201).json({ linked: n });
 });
 
-oemRouter.patch('/:id/charger-skus/:linkId', ADMIN, validate({ params: LinkParams, body: SkuLinkBody, query: none }), async (req, res) => {
+oemRouter.patch('/:id/charger-skus/:linkId', OEMS, validate({ params: LinkParams, body: SkuLinkBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof SkuLinkBody>;
   const link = await prisma.$transaction(async (tx) => {
     const current = await tx.oemChargerSku.findFirst({ where: { id: String(req.params.linkId), oemId: String(req.params.id) } });

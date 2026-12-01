@@ -1,6 +1,7 @@
 import type { Prisma, Role } from '@prisma/client';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../src/lib/db.js';
+import { ensurePermissionCatalog } from '../src/services/permissions.js';
 
 /** Wipes every table. Refuses to run unless connected to a *_test database. */
 export async function resetDb() {
@@ -14,6 +15,8 @@ export async function resetDb() {
   // The example charger SKU that migration 20261130120000 seeds.
   await prisma.chargerSku.create({ data: { id: EXAMPLE_SKU_ID, skuCode: 'JOLT-LITE', modelName: 'BrightBlu Jolt Lite', chargerType: 'JOLTHOME', warrantyPeriodDays: 365, connectors: [{ standard: 'Type 2', type: 'Socket' }] } });
   await prisma.oemChargerSku.create({ data: { oemId: HONDA_OEM_ID, chargerSkuId: EXAMPLE_SKU_ID } });
+  // Permission catalog and role defaults (Step 5i): every role starts with its default permissions.
+  await ensurePermissionCatalog(prisma);
 }
 
 export const HONDA_OEM_ID = '00000000-0000-4000-8000-000000000001';

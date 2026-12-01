@@ -39,6 +39,9 @@ vi.mock('../src/lib/db.js', async () => {
       bookingStage: { groupBy: vi.fn(async () => []) },
       userOemAccess: { findMany: vi.fn(async () => []) },
       paymentBatch: { findMany: vi.fn(async () => []) },
+      // Step 5i: role defaults straight from the code, no overrides.
+      rolePermission: { findMany: vi.fn(async ({ where }: { where: { role: string } }) => ((await import('../src/services/permissions.js')).ROLE_DEFAULTS as Record<string, string[]>)[where.role]!.map((permissionKey) => ({ permissionKey }))) },
+      userPermissionOverride: { findMany: vi.fn(async () => []) },
       refund: { aggregate: vi.fn(async () => ({ _count: 0, _sum: { amountPaise: null } })) },
     },
   };

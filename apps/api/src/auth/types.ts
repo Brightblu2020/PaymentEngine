@@ -10,6 +10,8 @@ export type AuthUser = {
   oemId: string | null;
   /** The dealer a dealer user belongs to (Step 5i); null for everyone else. */
   dealerId: string | null;
+  /** Bumped when this user's permissions change; the effective-permission cache key (Step 5i). */
+  permissionsVersion: number;
 };
 
 /** Roles that exist in the schema but cannot log in yet (OEM_ADMIN is on hold). */

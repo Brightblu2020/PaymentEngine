@@ -183,45 +183,49 @@ enum SerialSource {
 }
 
 model User {
-  id           String    @id @default(uuid()) @db.Uuid
-  publicId     String    @unique @default(dbgenerated("gen_public_id('usr'::text)")) @map("public_id")
-  email        String    @unique
-  name         String
-  orgType      OrgType   @default(BRIGHTBLU) @map("org_type")
+  id                 String    @id @default(uuid()) @db.Uuid
+  publicId           String    @unique @default(dbgenerated("gen_public_id('usr'::text)")) @map("public_id")
+  email              String    @unique
+  name               String
+  orgType            OrgType   @default(BRIGHTBLU) @map("org_type")
+  /// Bumped on every change to this user's effective permissions (cache key, Step 5i).
+  permissionsVersion Int       @default(1) @map("permissions_version")
   /// Required for OEM and DEALER users: the OEM they belong to.
-  oemId        String?   @map("oem_id") @db.Uuid
+  oemId              String?   @map("oem_id") @db.Uuid
   /// Required for DEALER users.
-  dealerId     String?   @map("dealer_id") @db.Uuid
-  role         Role
-  passwordHash String?   @map("password_hash")
-  active       Boolean   @default(true)
-  lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz(6)
-  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  dealerId           String?   @map("dealer_id") @db.Uuid
+  role               Role
+  passwordHash       String?   @map("password_hash")
+  active             Boolean   @default(true)
+  lastLoginAt        DateTime? @map("last_login_at") @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   oem    Oem?    @relation("OemUsers", fields: [oemId], references: [id], onDelete: Restrict)
   dealer Dealer? @relation("DealerUsers", fields: [dealerId], references: [id], onDelete: Restrict)
 
-  bookingsCreated    Booking[]
-  requestsCreated    PaymentRequest[]     @relation("RequestCreatedBy")
-  requestsCancelled  PaymentRequest[]     @relation("RequestCancelledBy")
-  settingsUpdated    Setting[]
-  refundsRequested   Refund[]             @relation("RefundRequestedBy")
-  paymentBatches     PaymentBatch[]
-  refundsDecided     Refund[]             @relation("RefundDecidedBy")
-  reconRuns          ReconciliationRun[]
-  reconResolved      ReconciliationItem[]
-  settingsChanged    SettingsHistory[]
-  dealerImports      DealerImport[]
-  followUps          FollowUp[]
-  chargerSkusCreated ChargerSku[]         @relation("ChargerSkuCreatedBy")
-  chargerSkusUpdated ChargerSku[]         @relation("ChargerSkuUpdatedBy")
+  bookingsCreated        Booking[]
+  requestsCreated        PaymentRequest[]         @relation("RequestCreatedBy")
+  requestsCancelled      PaymentRequest[]         @relation("RequestCancelledBy")
+  settingsUpdated        Setting[]
+  refundsRequested       Refund[]                 @relation("RefundRequestedBy")
+  paymentBatches         PaymentBatch[]
+  permissionOverrides    UserPermissionOverride[] @relation("PermissionOverrides")
+  permissionOverridesSet UserPermissionOverride[] @relation("PermissionOverridesSetBy")
+  refundsDecided         Refund[]                 @relation("RefundDecidedBy")
+  reconRuns              ReconciliationRun[]
+  reconResolved          ReconciliationItem[]
+  settingsChanged        SettingsHistory[]
+  dealerImports          DealerImport[]
+  followUps              FollowUp[]
+  chargerSkusCreated     ChargerSku[]             @relation("ChargerSkuCreatedBy")
+  chargerSkusUpdated     ChargerSku[]             @relation("ChargerSkuUpdatedBy")
   /// OEM picked in the top bar switcher (null = all OEMs).
-  preferredOemId     String?              @map("preferred_oem_id") @db.Uuid
-  preferredOem       Oem?                 @relation("UserPreferredOem", fields: [preferredOemId], references: [id], onDelete: SetNull)
-  oemAccess          UserOemAccess[]      @relation("UserOemAccessUser")
-  oemsCreated        Oem[]                @relation("OemCreatedBy")
-  apiClientsCreated  ApiClient[]
+  preferredOemId         String?                  @map("preferred_oem_id") @db.Uuid
+  preferredOem           Oem?                     @relation("UserPreferredOem", fields: [preferredOemId], references: [id], onDelete: SetNull)
+  oemAccess              UserOemAccess[]          @relation("UserOemAccessUser")
+  oemsCreated            Oem[]                    @relation("OemCreatedBy")
+  apiClientsCreated      ApiClient[]
 
   @@map("users")
 }
@@ -1140,4 +1144,52 @@ model ChargerSku {
   @@index([skuCode(ops: raw("gin_trgm_ops"))], type: Gin, map: "charger_skus_sku_code_trgm")
   @@index([modelName(ops: raw("gin_trgm_ops"))], type: Gin, map: "charger_skus_model_name_trgm")
   @@map("charger_skus")
+}
+
+/// Per-user access control (Step 5i): the permission catalog (kept in line with services/permissions.ts).
+model Permission {
+  key             String    @id
+  module          String
+  description     String
+  /// Org types that may hold this permission at all (e.g. refunds.approve: BrightBlu only).
+  allowedOrgTypes OrgType[] @map("allowed_org_types")
+  sortOrder       Int       @default(0) @map("sort_order")
+
+  roles     RolePermission[]
+  overrides UserPermissionOverride[]
+
+  @@map("permissions")
+}
+
+/// Default permissions per role (editable by the Admin; seeded once to the pre-5i behaviour).
+model RolePermission {
+  role          Role
+  permissionKey String @map("permission_key")
+
+  permission Permission @relation(fields: [permissionKey], references: [key], onDelete: Cascade)
+
+  @@id([role, permissionKey])
+  @@map("role_permissions")
+}
+
+enum PermissionEffect {
+  ALLOW
+  DENY
+}
+
+/// One user's exception to the role defaults. DENY wins over the role and over ALLOW.
+model UserPermissionOverride {
+  userId        String           @map("user_id") @db.Uuid
+  permissionKey String           @map("permission_key")
+  effect        PermissionEffect
+  reason        String
+  setById       String           @map("set_by") @db.Uuid
+  setAt         DateTime         @default(now()) @map("set_at") @db.Timestamptz(6)
+
+  user       User       @relation("PermissionOverrides", fields: [userId], references: [id], onDelete: Cascade)
+  setBy      User       @relation("PermissionOverridesSetBy", fields: [setById], references: [id], onDelete: Restrict)
+  permission Permission @relation(fields: [permissionKey], references: [key], onDelete: Cascade)
+
+  @@id([userId, permissionKey])
+  @@map("user_permission_overrides")
 }

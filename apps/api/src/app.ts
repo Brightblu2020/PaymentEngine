@@ -2,7 +2,7 @@ import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
-import { requireAuth, requireRole } from './auth/middleware.js';
+import { anySignedIn, requireAuth, requirePermission, requireRole } from './auth/middleware.js';
 import { authRouter } from './auth/routes.js';
 import { env } from './env.js';
 import { errorHandler, notFound } from './lib/errors.js';
@@ -41,7 +41,7 @@ export function createApp() {
   // Webhooks need the raw body for the signature check, so they mount before the JSON parser.
   app.use('/api/v1/webhooks', webhookRouter);
   // Dealer master uploads send the file as base64 JSON, so this route gets a bigger body limit.
-  app.use('/api/v1/dealer-master', requireAuth, requireRole('ADMIN'), express.json({ limit: '8mb' }), dealerMasterRouter);
+  app.use('/api/v1/dealer-master', requireAuth, requirePermission('settings.dealers'), express.json({ limit: '8mb' }), dealerMasterRouter);
   // OEM logo uploads come as base64 JSON (up to 300 KB), so this router gets a larger body limit.
   app.use('/api/v1/oems', requireAuth, express.json({ limit: '1mb' }), oemRouter);
   app.use(express.json({ limit: '100kb' }));
@@ -50,34 +50,33 @@ export function createApp() {
     res.json({ ok: true });
   });
   app.use('/api/v1/auth', authRouter);
-  app.use('/api/v1/dashboard', requireAuth, dashboardRouter);
-  app.use('/api/v1/audit-logs', requireAuth, auditLogRouter);
-  // Bookings and dealers: everyone except ACCOUNTANT.
-  const bookingRoles = requireRole('ADMIN', 'MANAGER', 'OPERATIONS');
-  // OEM users can read their OEM's bookings (requireAuth makes them read-only and OEM-scoped).
-  const bookingReadRoles = requireRole('ADMIN', 'MANAGER', 'OPERATIONS', 'OEM_USER');
-  app.use('/api/v1/bookings/:id/stages/:stage/requests', requireAuth, bookingRoles, stageRequestRouter);
-  app.use('/api/v1/bookings', requireAuth, bookingReadRoles, bookingRouter);
+  // Access (Step 5i): every route checks a permission (requirePermission) or is explicitly open to any
+  // signed-in user (anySignedIn). A router with one permission for all its routes gets it here; mixed
+  // routers check per route. test/step5iPermissions.test.ts fails if a route has no access check.
+  app.use('/api/v1/dashboard', requireAuth, requirePermission('dashboard.view'), dashboardRouter);
+  app.use('/api/v1/audit-logs', requireAuth, requirePermission('audit.view'), auditLogRouter);
+  app.use('/api/v1/bookings/:id/stages/:stage/requests', requireAuth, requirePermission('requests.send'), stageRequestRouter);
+  app.use('/api/v1/bookings', requireAuth, requirePermission('bookings.view'), bookingRouter);
   app.use('/api/v1/payment-requests', requireAuth, paymentRequestRouter);
-  app.use('/api/v1/payments', requireAuth, paymentRefundRouter);
+  app.use('/api/v1/payments', requireAuth, requirePermission('refunds.request'), paymentRefundRouter);
   app.use('/api/v1/refunds', requireAuth, refundRouter);
   app.use('/api/v1/invoices', requireAuth, invoiceRouter);
-  app.use('/api/v1/razorpay', requireAuth, razorpayAdminRouter);
-  app.use('/api/v1/reconciliation', requireAuth, requireRole('ADMIN', 'MANAGER'), reconciliationRouter);
+  app.use('/api/v1/razorpay', requireAuth, requirePermission('reconciliation.run'), razorpayAdminRouter);
+  app.use('/api/v1/reconciliation', requireAuth, reconciliationRouter);
   app.use('/api/v1/reports', requireAuth, reportRouter);
-  app.use('/api/v1/search', requireAuth, searchRouter);
-  app.use('/api/v1/dealer-dues', requireAuth, dealerDuesRouter);
-  app.use('/api/v1/follow-ups', requireAuth, followUpRouter);
+  app.use('/api/v1/search', requireAuth, anySignedIn, searchRouter);
+  app.use('/api/v1/dealer-dues', requireAuth, requirePermission('dealer_dues.view'), dealerDuesRouter);
+  app.use('/api/v1/follow-ups', requireAuth, requirePermission('followups.create'), followUpRouter);
   app.use('/api/v1/settings', requireAuth, settingsRouter);
   if (env.devToolsEnabled) app.use('/api/v1/dev', requireAuth, devRouter);
-  app.use('/api/v1/dealers', requireAuth, bookingReadRoles, dealerRouter);
-  // Dealer portal (Step 5i): dealer users only, scoped to their dealer.
+  app.use('/api/v1/dealers', requireAuth, dealerRouter);
+  // Dealer portal: dealer users only (an org-type rule), scoped to their dealer; per-route permissions inside.
   app.use('/api/v1/dealer', requireAuth, requireRole('DEALER_USER'), dealerPortalRouter);
-  app.use('/api/v1/payment-batches', requireAuth, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), paymentBatchRouter);
+  app.use('/api/v1/payment-batches', requireAuth, requirePermission('batches.view'), paymentBatchRouter);
   app.use('/api/v1/charger-skus', requireAuth, chargerSkuRouter);
-  app.use('/api/v1/me', requireAuth, meRouter);
-  app.use('/api/v1/users', requireAuth, userRouter);
-  app.use('/api/v1/commissionings', requireAuth, bookingReadRoles, commissioningRouter);
+  app.use('/api/v1/me', requireAuth, anySignedIn, meRouter);
+  app.use('/api/v1/users', requireAuth, requirePermission('settings.users'), userRouter);
+  app.use('/api/v1/commissionings', requireAuth, requirePermission('bookings.view'), commissioningRouter);
   // Commissioning mobile app: no user session. mobileAppAuth (app key + device headers) runs inside.
   app.use('/api/v1/mobile/commissioning', createMobileCommissioningRouter());
 

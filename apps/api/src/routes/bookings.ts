@@ -1,5 +1,6 @@
 import { Prisma, type StageStatus } from '@prisma/client';
 import { Router } from 'express';
+import {can, requirePermission } from '../auth/middleware.js';
 import { z } from 'zod';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
@@ -13,6 +14,7 @@ import { assertOemAllowed, getOemScope, scopeWhere } from '../services/oemScope.
 import { resolveChargerSku } from '../services/chargerSkus.js';
 import { canRequestPayment } from '../services/interlock.js';
 import { canDecideRefund } from '../services/refunds.js';
+import { canSeePii, maskPii, PII_FIELDS } from '../services/pii.js';
 import { getPricing } from '../services/settings.js';
 
 const PAGE_SIZE = 20;
@@ -158,7 +160,7 @@ export const bookingRouter = Router();
 
 /** Pricing preview for the New Booking form. */
 const PricingQuery = z.object({ oemId: z.string().uuid() }).strict();
-bookingRouter.get('/pricing', validate({ query: PricingQuery }), async (req, res) => {
+bookingRouter.get('/pricing', requirePermission('bookings.create', 'bookings.edit'), validate({ query: PricingQuery }), async (req, res) => {
   const { oemId } = PricingQuery.parse(req.query);
   assertOemAllowed(await getOemScope(req), oemId);
   const p = await getPricing(undefined, oemId);
@@ -170,14 +172,14 @@ bookingRouter.get('/pricing', validate({ query: PricingQuery }), async (req, res
 
 /** Car models already used for an OEM: suggestions for the booking form (free text, no fixed list). */
 const CarModelQuery = z.object({ oemId: z.string().uuid() }).strict();
-bookingRouter.get('/meta/car-models', validate({ query: CarModelQuery }), async (req, res) => {
+bookingRouter.get('/meta/car-models', requirePermission('bookings.view'), validate({ query: CarModelQuery }), async (req, res) => {
   const { oemId } = CarModelQuery.parse(req.query);
   assertOemAllowed(await getOemScope(req), oemId);
   const rows = await prisma.booking.findMany({ where: { oemId, carModel: { not: null } }, distinct: ['carModel'], select: { carModel: true }, orderBy: { carModel: 'asc' }, take: 100 });
   res.json({ items: rows.map((r) => r.carModel!) });
 });
 
-bookingRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
+bookingRouter.get('/', requirePermission('bookings.view'), validate({ query: ListQuery }), async (req, res) => {
   const f = ListQuery.parse(req.query);
   const scope = await getOemScope(req);
   const and: Prisma.BookingWhereInput[] = [scopeWhere.booking(scope.ids)];
@@ -240,7 +242,7 @@ bookingRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
     items: rows.map((b) => {
       const survey = b.stages.find((s) => s.stage === 'SURVEY');
       const kit = b.stages.find((s) => s.stage === 'INSTALLATION_KIT');
-      return {
+      return maskPii(req, {
         id: b.id,
         publicId: b.publicId,
         oemBookingId: b.oemBookingId,
@@ -260,12 +262,12 @@ bookingRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
         detailsComplete: detailsComplete(b),
         createdAt: b.createdAt,
         updatedAt: b.updatedAt,
-      };
+      });
     }),
   });
 });
 
-bookingRouter.post('/', validate({ body: CreateBookingBody, query: none }), async (req, res) => {
+bookingRouter.post('/', requirePermission('bookings.create'), validate({ body: CreateBookingBody, query: none }), async (req, res) => {
   const body = req.body as z.infer<typeof CreateBookingBody>;
   const actor = req.user!;
 
@@ -328,7 +330,7 @@ bookingRouter.post('/', validate({ body: CreateBookingBody, query: none }), asyn
   }
 });
 
-bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (req, res) => {
+bookingRouter.get('/:id', requirePermission('bookings.view'), validate({ params: IdParams, query: none }), async (req, res) => {
   const { id } = await resolveBookingFor(req, String(req.params.id));
   const b = await prisma.booking.findUnique({
     where: { id },
@@ -480,7 +482,7 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
                 approvedBy: r.approvedBy?.name ?? null,
                 requestedById: r.requestedBy.id,
                 // Manager (not their own) or the Admin who raised it; the API enforces this too.
-                canDecide: r.status === 'REQUESTED' && canDecideRefund(req.user!, r.requestedBy.id),
+                canDecide: r.status === 'REQUESTED' && can(req, 'refunds.approve') && canDecideRefund(req.user!, r.requestedBy.id),
               })),
             };
           }),
@@ -510,7 +512,7 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
   );
 
   res.json({
-    booking: {
+    booking: maskPii(req, {
       id: b.id,
       publicId: b.publicId,
       oemBookingId: b.oemBookingId,
@@ -529,7 +531,7 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
       createdAt: b.createdAt,
       updatedAt: b.updatedAt,
       createdBy: b.createdBy?.name ?? null,
-    },
+    }),
     oem: b.oem,
     dealer: { id: b.dealer.id, name: b.dealer.name, dealerCode: b.dealer.dealerCode, state: b.dealer.state, gstin: b.dealer.gstin, active: b.dealer.active },
     stages,
@@ -537,7 +539,13 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
   });
 });
 
-bookingRouter.patch('/:id', validate({ params: IdParams, body: UpdateBookingBody, query: none }), async (req, res) => {
+/** A user without customer_pii.view only ever saw masked values: drop PII fields before validation. */
+const stripHiddenPii: import('express').RequestHandler = (req, _res, next) => {
+  if (!canSeePii(req) && req.body && typeof req.body === 'object') for (const k of PII_FIELDS) delete (req.body as Record<string, unknown>)[k];
+  next();
+};
+
+bookingRouter.patch('/:id', requirePermission('bookings.edit'), stripHiddenPii, validate({ params: IdParams, body: UpdateBookingBody, query: none }), async (req, res) => {
   const { id, publicId } = await resolveBookingFor(req, String(req.params.id));
   const patch = req.body as z.infer<typeof UpdateBookingBody>;
   const actor = req.user!;
@@ -564,6 +572,8 @@ bookingRouter.patch('/:id', validate({ params: IdParams, body: UpdateBookingBody
     }
     for (const k of BOOKING_FIELDS) {
       if (!(k in patch)) continue;
+      // Without customer_pii.view the form only had masked values: never write them back.
+      if (!canSeePii(req) && (PII_FIELDS as readonly string[]).includes(k)) continue;
       const next = patch[k] ?? null;
       if (next !== current[k]) {
         before[k] = current[k];

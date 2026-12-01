@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { requirePermission } from '../auth/middleware.js';
 import { z } from 'zod';
 import { prisma } from '../lib/db.js';
 import { getOemScope } from '../services/oemScope.js';
@@ -20,7 +21,7 @@ const IdParams = z.object({ id: z.string().uuid() });
 /** Mounted with requireRole('ADMIN', 'MANAGER'). */
 export const reconciliationRouter = Router();
 
-reconciliationRouter.get('/runs', validate({ query: RunsQuery }), async (req, res) => {
+reconciliationRouter.get('/runs', requirePermission('reconciliation.view'), validate({ query: RunsQuery }), async (req, res) => {
   const { page } = RunsQuery.parse(req.query);
   const [total, items, openCount, byKind] = await Promise.all([
     prisma.reconciliationRun.count(),
@@ -37,7 +38,7 @@ reconciliationRouter.get('/runs', validate({ query: RunsQuery }), async (req, re
   });
 });
 
-reconciliationRouter.get('/items', validate({ query: ItemsQuery }), async (req, res) => {
+reconciliationRouter.get('/items', requirePermission('reconciliation.view'), validate({ query: ItemsQuery }), async (req, res) => {
   const q = ItemsQuery.parse(req.query);
   // In an OEM scope only items about that OEM's bookings are listed (items without a booking show for "All OEMs").
   const { ids: oemIds } = await getOemScope(req);
@@ -58,14 +59,14 @@ reconciliationRouter.get('/items', validate({ query: ItemsQuery }), async (req, 
   });
 });
 
-reconciliationRouter.post('/run', validate({ body: RunBody, query: none }), async (req, res) => {
+reconciliationRouter.post('/run', requirePermission('reconciliation.run'), validate({ body: RunBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof RunBody>;
   const d = defaultPeriod();
   const run = await runReconciliation({ type: 'MANUAL', from: b.from ? new Date(b.from) : d.from, to: b.to ? new Date(b.to) : d.to, actor: req.user!, ip: req.ip });
   res.status(201).json(run);
 });
 
-reconciliationRouter.post('/items/:id/resolve', validate({ params: IdParams, body: ResolveBody, query: none }), async (req, res) => {
+reconciliationRouter.post('/items/:id/resolve', requirePermission('reconciliation.run'), validate({ params: IdParams, body: ResolveBody, query: none }), async (req, res) => {
   const item = await resolveItem(String(req.params.id), (req.body as z.infer<typeof ResolveBody>).note, req.user!, req.ip);
   res.json(item);
 });

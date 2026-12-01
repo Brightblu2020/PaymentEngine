@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireRole } from '../auth/middleware.js';
+import {can, requirePermission } from '../auth/middleware.js';
 import { HttpError } from '../lib/errors.js';
 import { prisma } from '../lib/db.js';
 import { getOemScope, scopeWhere } from '../services/oemScope.js';
@@ -10,9 +10,7 @@ import { toPaise } from '../lib/money.js';
 import { none, validate } from '../lib/validate.js';
 import { canDecideRefund, decideRefund, refundableBalance, requestRefund, submitRefund } from '../services/refunds.js';
 
-const REQUESTERS = requireRole('ADMIN', 'MANAGER', 'OPERATIONS');
 /** Manager (not own) or Admin (own only); decideRefund checks the rest. */
-const DECIDERS = requireRole('ADMIN', 'MANAGER');
 const IdParams = z.object({ id: z.string().uuid() });
 const RequestBody = z
   .object({
@@ -35,12 +33,12 @@ const ListQuery = z
 /** Mounted under /api/v1/payments */
 export const paymentRefundRouter = Router();
 
-paymentRefundRouter.get('/:id/refundable', REQUESTERS, validate({ params: IdParams, query: RefundableQuery }), async (req, res) => {
+paymentRefundRouter.get('/:id/refundable', requirePermission('refunds.request'), validate({ params: IdParams, query: RefundableQuery }), async (req, res) => {
   await assertAccessTo(req, 'payment', String(req.params.id));
   res.json({ balancePaise: await refundableBalance(String(req.params.id), RefundableQuery.parse(req.query).allocationId) });
 });
 
-paymentRefundRouter.post('/:id/refunds', REQUESTERS, validate({ params: IdParams, body: RequestBody, query: none }), async (req, res) => {
+paymentRefundRouter.post('/:id/refunds', requirePermission('refunds.request'), validate({ params: IdParams, body: RequestBody, query: none }), async (req, res) => {
   await assertAccessTo(req, 'payment', String(req.params.id));
   const b = req.body as z.infer<typeof RequestBody>;
   const r = await requestRefund(String(req.params.id), b.amountPaise, b.reason, req.user!, req.ip, b.allocationId);
@@ -48,20 +46,20 @@ paymentRefundRouter.post('/:id/refunds', REQUESTERS, validate({ params: IdParams
 });
 
 /** "Awaiting my approval": a Manager sees others' requests, an Admin sees their own. */
-const awaitingFor = (me: { id: string; role: string }): Prisma.RefundWhereInput =>
-  me.role === 'ADMIN' ? { requestedById: me.id } : me.role === 'MANAGER' ? { requestedById: { not: me.id } } : { id: { in: [] } };
+const awaitingFor = (me: { id: string; role: string }, canApprove: boolean): Prisma.RefundWhereInput =>
+  !canApprove ? { id: { in: [] } } : me.role === 'ADMIN' ? { requestedById: me.id } : { requestedById: { not: me.id } };
 
 /** Mounted under /api/v1/refunds */
 export const refundRouter = Router();
 
-refundRouter.get('/', requireRole('ADMIN', 'MANAGER', 'OPERATIONS', 'OEM_USER'), validate({ query: ListQuery }), async (req, res) => {
+refundRouter.get('/', requirePermission('refunds.view'), validate({ query: ListQuery }), async (req, res) => {
   const q = ListQuery.parse(req.query);
   const me = req.user!;
   const scope = await getOemScope(req);
   const inScope = scopeWhere.refund(scope.ids);
   const tabWhere: Prisma.RefundWhereInput =
     q.tab === 'awaiting'
-      ? { status: 'REQUESTED', ...awaitingFor(me) }
+      ? { status: 'REQUESTED', ...awaitingFor(me, can(req, 'refunds.approve')) }
       : q.tab === 'closed'
         ? { status: { in: ['PROCESSED', 'REJECTED'] } }
         : q.status
@@ -86,7 +84,7 @@ refundRouter.get('/', requireRole('ADMIN', 'MANAGER', 'OPERATIONS', 'OEM_USER'),
     prisma.refund.groupBy({ by: ['status'], where: inScope, _count: true, _sum: { amountPaise: true } }),
     prisma.refund.aggregate({ where: { status: 'PROCESSED', ...inScope }, _sum: { amountPaise: true }, _count: true }),
   ]);
-  const awaitingMine = me.role === 'MANAGER' || me.role === 'ADMIN' ? await prisma.refund.count({ where: { AND: [{ status: 'REQUESTED', ...awaitingFor(me) }, inScope] } }) : 0;
+  const awaitingMine = can(req, 'refunds.approve') ? await prisma.refund.count({ where: { AND: [{ status: 'REQUESTED', ...awaitingFor(me, true) }, inScope] } }) : 0;
   const c = (s: string) => counts.find((x) => x.status === s);
   res.json({
     page: q.page,
@@ -126,25 +124,25 @@ refundRouter.get('/', requireRole('ADMIN', 'MANAGER', 'OPERATIONS', 'OEM_USER'),
       customerName: r.allocation?.bookingStage.booking.customerName ?? null,
       dealerName: r.allocation?.bookingStage.booking.dealer.name ?? null,
       selfApproved: r.selfApproved,
-      canDecide: r.status === 'REQUESTED' && canDecideRefund(me, r.requestedById),
+      canDecide: r.status === 'REQUESTED' && can(req, 'refunds.approve') && canDecideRefund(me, r.requestedById),
     })),
   });
 });
 
-refundRouter.post('/:id/approve', DECIDERS, validate({ params: IdParams, body: DecisionBody, query: none }), async (req, res) => {
+refundRouter.post('/:id/approve', requirePermission('refunds.approve'), validate({ params: IdParams, body: DecisionBody, query: none }), async (req, res) => {
   await assertAccessTo(req, 'refund', String(req.params.id));
   const r = await decideRefund(String(req.params.id), true, (req.body as z.infer<typeof DecisionBody>).note ?? null, req.user!, req.ip);
   res.json({ id: r.id, status: r.status });
 });
 
-refundRouter.post('/:id/reject', DECIDERS, validate({ params: IdParams, body: DecisionBody, query: none }), async (req, res) => {
+refundRouter.post('/:id/reject', requirePermission('refunds.approve'), validate({ params: IdParams, body: DecisionBody, query: none }), async (req, res) => {
   await assertAccessTo(req, 'refund', String(req.params.id));
   const r = await decideRefund(String(req.params.id), false, (req.body as z.infer<typeof DecisionBody>).note ?? null, req.user!, req.ip);
   res.json({ id: r.id, status: r.status });
 });
 
 /** Retry a FAILED refund. Same people as approval (a Manager, or the Admin who raised it). */
-refundRouter.post('/:id/retry', DECIDERS, validate({ params: IdParams, query: none }), async (req, res) => {
+refundRouter.post('/:id/retry', requirePermission('refunds.approve'), validate({ params: IdParams, query: none }), async (req, res) => {
   await assertAccessTo(req, 'refund', String(req.params.id));
   const existing = await prisma.refund.findUnique({ where: { id: String(req.params.id) }, select: { requestedById: true } });
   if (!existing) throw new HttpError(404, 'NOT_FOUND', 'Refund not found');

@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { Router } from 'express';
+import { requirePermission } from '../auth/middleware.js';
 import { z } from 'zod';
 import { env } from '../env.js';
 import { prisma } from '../lib/db.js';
@@ -10,6 +11,7 @@ import { captureBatch, createBatch, MAX_BATCH_ITEMS } from '../services/paymentB
 import { mockPaymentId } from '../services/razorpay/mock.js';
 import { previewReport, ReportFilters, streamCsv, streamPdf } from '../services/reports.js';
 import { readStored } from '../services/storage.js';
+import { maskPii } from '../services/pii.js';
 
 const IdParams = z.object({ id: z.string().uuid() }).strict();
 const CreateBody = z
@@ -43,7 +45,7 @@ const batchView = (b: { id: string; publicId: string; status: string; totalPaise
 });
 
 /** Start a bulk payment: returns the Razorpay order for Standard Checkout (mock mode: use /simulate). */
-dealerPortalRouter.post('/payment-batches', validate({ body: CreateBody, query: none }), async (req, res) => {
+dealerPortalRouter.post('/payment-batches', requirePermission('dealer_portal.pay'), validate({ body: CreateBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof CreateBody>;
   const batch = await createBatch(req.user!, b.items, req.ip);
   const dealer = await prisma.dealer.findUniqueOrThrow({ where: { id: batch.dealerId }, select: { name: true } });
@@ -65,7 +67,7 @@ dealerPortalRouter.post('/payment-batches', validate({ body: CreateBody, query: 
 });
 
 /** Status of a batch (the portal polls it after Checkout: confirmation comes only from Razorpay). */
-dealerPortalRouter.get('/payment-batches/:id', validate({ params: IdParams, query: none }), async (req, res) => {
+dealerPortalRouter.get('/payment-batches/:id', requirePermission('dealer_portal.pay', 'payments.view'), validate({ params: IdParams, query: none }), async (req, res) => {
   const batch = await prisma.paymentBatch.findUnique({
     where: { id: String(req.params.id) },
     include: { items: { include: { paymentRequest: { include: { bookingStage: { include: { booking: { select: { publicId: true, oemBookingId: true } } } } } }, allocation: { include: { invoice: { select: { id: true, invoiceNumber: true } } } } } } },
@@ -86,7 +88,7 @@ dealerPortalRouter.get('/payment-batches/:id', validate({ params: IdParams, quer
 });
 
 /** Mock mode only: stands in for Razorpay Checkout + the order.paid webhook. */
-dealerPortalRouter.post('/payment-batches/:id/simulate', validate({ params: IdParams, body: SimulateBody, query: none }), async (req, res) => {
+dealerPortalRouter.post('/payment-batches/:id/simulate', requirePermission('dealer_portal.pay'), validate({ params: IdParams, body: SimulateBody, query: none }), async (req, res) => {
   if (env.RAZORPAY_MODE !== 'mock') throw new HttpError(404, 'NOT_FOUND', 'Not available');
   const batch = await prisma.paymentBatch.findUnique({ where: { id: String(req.params.id) } });
   if (!batch?.razorpayOrderId) throw new HttpError(404, 'NOT_FOUND', 'Payment not found');
@@ -117,7 +119,7 @@ const PAGE_SIZE = 20;
 const OPEN_REQUEST: Prisma.PaymentRequestWhereInput = { status: 'SENT', bookingStage: { paidAt: null } };
 const activeItemNow = (): Prisma.PaymentBatchItemWhereInput => ({ status: 'PENDING', batch: { status: 'CREATED', expiresAt: { gt: new Date() } } });
 
-dealerPortalRouter.get('/dashboard', validate({ query: none }), async (_req, res) => {
+dealerPortalRouter.get('/dashboard', requirePermission('dashboard.view'), validate({ query: none }), async (_req, res) => {
   const { dayStart, monthStart } = istBounds();
   const [open, today, month, lastPayment, inProgress] = await Promise.all([
     prisma.paymentRequest.findMany({ where: OPEN_REQUEST, select: { amountPaise: true, createdAt: true, bookingStage: { select: { stage: true } } } }),
@@ -150,7 +152,7 @@ dealerPortalRouter.get('/dashboard', validate({ query: none }), async (_req, res
 });
 
 const BookingsQuery = z.object({ q: z.string().trim().max(60).optional(), page: Page }).strict();
-dealerPortalRouter.get('/bookings', validate({ query: BookingsQuery }), async (req, res) => {
+dealerPortalRouter.get('/bookings', requirePermission('bookings.view'), validate({ query: BookingsQuery }), async (req, res) => {
   const q = BookingsQuery.parse(req.query);
   const where: Prisma.BookingWhereInput = q.q ? { OR: [{ oemBookingId: { contains: q.q, mode: 'insensitive' } }, { publicId: { contains: q.q, mode: 'insensitive' } }, { customerName: { contains: q.q, mode: 'insensitive' } }] } : {};
   const [total, rows] = await Promise.all([
@@ -174,7 +176,7 @@ dealerPortalRouter.get('/bookings', validate({ query: BookingsQuery }), async (r
 });
 
 /** One booking for the dealer: stages, its requests and payments, and a dealer-facing timeline (no internal audit data). */
-dealerPortalRouter.get('/bookings/:ref', validate({ params: z.object({ ref: z.string().min(1).max(60) }).strict(), query: none }), async (req, res) => {
+dealerPortalRouter.get('/bookings/:ref', requirePermission('bookings.view'), validate({ params: z.object({ ref: z.string().min(1).max(60) }).strict(), query: none }), async (req, res) => {
   const ref = String(req.params.ref);
   const b = await prisma.booking.findFirst({
     where: { OR: [{ publicId: ref.toUpperCase() }, { oemBookingId: ref.toUpperCase() }, ...(/^[0-9a-f-]{36}$/i.test(ref) ? [{ id: ref }] : [])] },
@@ -204,7 +206,7 @@ dealerPortalRouter.get('/bookings/:ref', validate({ params: z.object({ ref: z.st
     }
   }
   res.json({
-    booking: { id: b.id, publicId: b.publicId, oemBookingId: b.oemBookingId, customerName: b.customerName, phone: b.phone, email: b.email, address: b.address, city: b.city, state: b.state, pincode: b.pincode, carModel: b.carModel, chargerSku: b.chargerSku, createdAt: b.createdAt },
+    booking: maskPii(req, { id: b.id, publicId: b.publicId, oemBookingId: b.oemBookingId, customerName: b.customerName, phone: b.phone, email: b.email, address: b.address, city: b.city, state: b.state, pincode: b.pincode, carModel: b.carModel, chargerSku: b.chargerSku, createdAt: b.createdAt }),
     stages: b.stages.map((s) => ({
       stage: s.stage,
       status: s.status,
@@ -226,7 +228,7 @@ dealerPortalRouter.get('/bookings/:ref', validate({ params: z.object({ ref: z.st
 });
 
 /** Open payment requests the dealer can pay, with GST breakdown, age and "payment in progress". */
-dealerPortalRouter.get('/pending', validate({ query: none }), async (_req, res) => {
+dealerPortalRouter.get('/pending', requirePermission('dealer_portal.pay', 'payments.view'), validate({ query: none }), async (_req, res) => {
   const rows = await prisma.paymentRequest.findMany({
     where: OPEN_REQUEST,
     orderBy: { createdAt: 'asc' },
@@ -253,7 +255,7 @@ dealerPortalRouter.get('/pending', validate({ query: none }), async (_req, res) 
   });
 });
 
-dealerPortalRouter.get('/payments', validate({ query: z.object({ page: Page }).strict() }), async (req, res) => {
+dealerPortalRouter.get('/payments', requirePermission('payments.view'), validate({ query: z.object({ page: Page }).strict() }), async (req, res) => {
   const { page } = z.object({ page: Page }).parse(req.query);
   const where: Prisma.PaymentWhereInput = { status: { not: 'FAILED' } };
   const [total, rows] = await Promise.all([
@@ -294,7 +296,7 @@ const InvoiceQuery = z
     page: Page,
   })
   .strict();
-dealerPortalRouter.get('/invoices', validate({ query: InvoiceQuery }), async (req, res) => {
+dealerPortalRouter.get('/invoices', requirePermission('invoices.view'), validate({ query: InvoiceQuery }), async (req, res) => {
   const q = InvoiceQuery.parse(req.query);
   const where: Prisma.InvoiceWhereInput = {
     ...(q.from || q.to ? { createdAt: { ...(q.from ? { gte: new Date(Date.parse(`${q.from}T00:00:00Z`) - IST_MS) } : {}), ...(q.to ? { lt: new Date(Date.parse(`${q.to}T00:00:00Z`) - IST_MS + DAY_MS) } : {}) } } : {}),
@@ -324,14 +326,14 @@ dealerPortalRouter.get('/invoices', validate({ query: InvoiceQuery }), async (re
   });
 });
 
-dealerPortalRouter.get('/invoices/:id/pdf', validate({ params: IdParams, query: none }), async (req, res) => {
+dealerPortalRouter.get('/invoices/:id/pdf', requirePermission('invoices.download'), validate({ params: IdParams, query: none }), async (req, res) => {
   const inv = await prisma.invoice.findUnique({ where: { id: String(req.params.id) } }); // dealer-scoped: another dealer's invoice is not found
   if (!inv) throw new HttpError(404, 'NOT_FOUND', 'Invoice not found');
   if (!inv.pdfPath) throw new HttpError(409, 'PDF_NOT_READY', 'The PDF is not ready yet');
   res.type('application/pdf').attachment(`${inv.invoiceNumber.replace(/\//g, '-')}.pdf`).send(await readStored(inv.pdfPath));
 });
 
-dealerPortalRouter.get('/refunds', validate({ query: z.object({ page: Page }).strict() }), async (req, res) => {
+dealerPortalRouter.get('/refunds', requirePermission('refunds.view'), validate({ query: z.object({ page: Page }).strict() }), async (req, res) => {
   const { page } = z.object({ page: Page }).parse(req.query);
   const [total, rows] = await Promise.all([
     prisma.refund.count(),
@@ -361,7 +363,7 @@ const EXCESS_REASON_DEALER = 'Already paid via link: the extra amount of a bulk 
 
 const StatementQuery = ReportFilters.pick({ from: true, to: true, stage: true }).extend({ format: z.enum(['json', 'csv', 'pdf']).default('json') }).strict();
 /** Dealer statement: payments, invoices, refunds in the period and open requests now (JSON, CSV or PDF). */
-dealerPortalRouter.get('/statement', validate({ query: StatementQuery }), async (req, res) => {
+dealerPortalRouter.get('/statement', requirePermission('reports.view'), validate({ query: StatementQuery }), async (req, res) => {
   const q = StatementQuery.parse(req.query);
   const dealer = await prisma.dealer.findUniqueOrThrow({ where: { id: req.user!.dealerId! }, include: { oem: { select: { name: true } } } });
   const f = { from: q.from, to: q.to, stage: q.stage, dealerId: dealer.id, oemIds: [dealer.oemId] };

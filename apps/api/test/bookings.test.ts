@@ -96,9 +96,9 @@ describe('POST /api/v1/bookings', () => {
 });
 
 describe('roles', () => {
-  it('gives the Accountant 403 on /bookings and /dealers', async () => {
+  it('gives the Accountant 403 on /bookings; the dealer dropdown is open for their invoice filter (Step 5i)', async () => {
     expect((await request(app).get('/api/v1/bookings').set('Cookie', cookies.ACCOUNTANT!)).status).toBe(403);
-    expect((await request(app).get('/api/v1/dealers').set('Cookie', cookies.ACCOUNTANT!)).status).toBe(403);
+    expect((await request(app).get('/api/v1/dealers').set('Cookie', cookies.ACCOUNTANT!)).status).toBe(200);
     expect((await request(app).post('/api/v1/bookings').set('Cookie', cookies.ACCOUNTANT!).send(validBooking('HND-T-3001'))).status).toBe(403);
   });
 });

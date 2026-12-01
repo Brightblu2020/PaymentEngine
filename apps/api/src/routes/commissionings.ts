@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { Router } from 'express';
+import { requirePermission } from '../auth/middleware.js';
 import { z } from 'zod';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
@@ -87,7 +88,7 @@ commissioningRouter.get('/:id/report.pdf', validate({ params: IdParams, query: n
   res.type('application/pdf').attachment(reportFileName(c.booking.oemBookingId)).send(await readStored(c.reportPdfPath));
 });
 
-commissioningRouter.post('/:id/release', validate({ params: IdParams, body: ReleaseBody, query: none }), async (req, res) => {
+commissioningRouter.post('/:id/release', requirePermission('bookings.edit'), validate({ params: IdParams, body: ReleaseBody, query: none }), async (req, res) => {
   await assertAccessTo(req, 'commissioning', String(req.params.id));
   const b = req.body as z.infer<typeof ReleaseBody>;
   res.json(await releaseDraft(String(req.params.id), req.user!, req.ip ?? null, b.reason));
