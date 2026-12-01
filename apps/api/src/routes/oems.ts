@@ -7,6 +7,7 @@ import { HttpError } from '../lib/errors.js';
 import { none, validate } from '../lib/validate.js';
 import { skuView } from '../services/chargerSkus.js';
 import { INVOICE_CLIENT_CODE_RE, oemChecklist, oemView, openRequestCount } from '../services/oems.js';
+import { getOemScope } from '../services/oemScope.js';
 import { readStored, saveFile } from '../services/storage.js';
 
 const IdParams = z.object({ id: z.string().uuid() }).strict();
@@ -91,8 +92,9 @@ const isUnique = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestErr
 export const oemRouter = Router();
 const ADMIN = requireRole('ADMIN');
 
-oemRouter.get('/', validate({ query: none }), async (_req, res) => {
-  const rows = await prisma.oem.findMany({ orderBy: [{ status: 'asc' }, { name: 'asc' }], include: { _count: { select: { bookings: true } } } });
+oemRouter.get('/', validate({ query: none }), async (req, res) => {
+  const { allowed } = await getOemScope(req);
+  const rows = await prisma.oem.findMany({ where: allowed ? { id: { in: allowed } } : {}, orderBy: [{ status: 'asc' }, { name: 'asc' }], include: { _count: { select: { bookings: true } } } });
   res.json({ items: rows.map((o) => ({ ...oemView(o), bookingCount: o._count.bookings })) });
 });
 

@@ -17,10 +17,10 @@ export type CleanDealer = { dealerCode: string; name: string; gstin: string; ema
 export type PreviewRow = { rowNumber: number; values: RawRow; action: 'ADD' | 'LINK' | 'UPDATE' | 'UNCHANGED' | 'REJECT'; errors: string[]; dealer?: CleanDealer; dealerId?: string; linkId?: string };
 
 const EXAMPLE: RawRow = {
-  dealer_code: 'HND-BLR-02',
-  dealer_name: 'Example Honda Bengaluru',
+  dealer_code: 'BLR-02',
+  dealer_name: 'Example Motors Bengaluru',
   gstin: '29ABCDE1234F1Z5',
-  emails: 'accounts@example-honda.in; ops@example-honda.in',
+  emails: 'accounts@example-motors.in; ops@example-motors.in',
   phone: '9845000000',
   billing_address: '12 MG Road, Bengaluru',
   city: 'Bengaluru',

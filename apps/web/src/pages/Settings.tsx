@@ -3,6 +3,7 @@ import { Button, Card, Icon, PageHeader, StatusChip, cx } from '../components/ui
 import { api, ApiError, type Gst } from '../lib/api';
 import { DealerMaster } from './DealerMaster';
 import { Oems } from './Oems';
+import { UserAccess } from './UserAccess';
 import { ChargerSkus } from './ChargerSkus';
 import { EmailSettings, type EmailData } from './EmailSettings';
 import { GstCompany, type CompanyData } from './GstCompany';
@@ -24,6 +25,7 @@ const TABS = [
   { key: 'database', label: 'Read source', icon: 'database' },
   { key: 'email', label: 'Email', icon: 'mail' },
   { key: 'oems', label: 'OEMs', icon: 'factory' },
+  { key: 'access', label: 'Users access', icon: 'manage_accounts' },
   { key: 'dealers', label: 'Dealer master', icon: 'storefront' },
   { key: 'skus', label: 'Charger SKUs', icon: 'ev_station' },
 ] as const;
@@ -275,11 +277,12 @@ export function Settings() {
       {tab === 'email' && <EmailSettings email={data.email} onSaved={load} />}
 
       {tab === 'oems' && <Oems globalPricing={data.pricing} />}
+      {tab === 'access' && <UserAccess />}
       {tab === 'dealers' && <DealerMaster />}
       {tab === 'skus' && <ChargerSkus />}
       {tab === 'gst' && <GstCompany data={data} onSaved={load} />}
 
-      <Card className={cx('p-space-lg', (tab === 'dealers' || tab === 'skus' || tab === 'oems') && 'hidden')}>
+      <Card className={cx('p-space-lg', (tab === 'dealers' || tab === 'skus' || tab === 'oems' || tab === 'access') && 'hidden')}>
         <span className="font-label-caps text-label-caps text-on-surface-variant">RECENT CHANGES (ALL SETTINGS)</span>
         {data.history.length === 0 ? (
           <p className="font-body-sm text-body-sm text-outline mt-1">No changes yet.</p>

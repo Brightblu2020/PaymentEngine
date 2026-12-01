@@ -4,6 +4,8 @@ import PDFDocument from 'pdfkit';
 import { z } from 'zod';
 import { requireRole } from '../auth/middleware.js';
 import { prisma } from '../lib/db.js';
+import { getOemScope, scopeWhere } from '../services/oemScope.js';
+import { assertAccessTo } from '../services/bookingRef.js';
 import { HttpError } from '../lib/errors.js';
 import { toPaise } from '../lib/money.js';
 import { none, validate } from '../lib/validate.js';
@@ -27,8 +29,8 @@ const Filters = z
 const IdParams = z.object({ id: z.string().uuid() });
 const istDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - IST_OFFSET_MS);
 
-function whereFrom(f: z.infer<typeof Filters>): Prisma.InvoiceWhereInput {
-  const and: Prisma.InvoiceWhereInput[] = [];
+function whereFrom(f: z.infer<typeof Filters>, oemIds: string[] | null): Prisma.InvoiceWhereInput {
+  const and: Prisma.InvoiceWhereInput[] = [scopeWhere.invoice(oemIds)];
   if (f.q) {
     const c = { contains: f.q, mode: 'insensitive' as const };
     and.push({ OR: [{ invoiceNumber: c }, { bookingStage: { booking: { OR: [{ oemBookingId: c }, { publicId: c }] } } }, { dealer: { name: c } }] });
@@ -39,16 +41,17 @@ function whereFrom(f: z.infer<typeof Filters>): Prisma.InvoiceWhereInput {
   if (f.tax === 'INTRA') and.push({ igstPaise: 0 });
   if (f.from) and.push({ createdAt: { gte: istDay(f.from) } });
   if (f.to) and.push({ createdAt: { lt: new Date(istDay(f.to).getTime() + 86_400_000) } });
-  return and.length ? { AND: and } : {};
+  return { AND: and };
 }
 
-const include = { dealer: { select: { name: true, state: true, gstin: true } }, bookingStage: { select: { stage: true, booking: { select: { publicId: true, oemBookingId: true } } } } } as const;
+const include = { oem: { select: { id: true, name: true, code: true } }, dealer: { select: { name: true, state: true, gstin: true } }, bookingStage: { select: { stage: true, booking: { select: { publicId: true, oemBookingId: true } } } } } as const;
 type Row = Prisma.InvoiceGetPayload<{ include: typeof include }>;
 const view = (i: Row) => ({
   id: i.id,
   invoiceNumber: i.invoiceNumber,
   bookingId: i.bookingStage.booking.oemBookingId,
   publicId: i.bookingStage.booking.publicId,
+  oem: i.oem,
   stage: i.bookingStage.stage,
   dealer: i.dealer,
   taxablePaise: toPaise(i.taxablePaise),
@@ -67,13 +70,14 @@ export const invoiceRouter = Router();
 /** All roles, including Accountant, can list and download. */
 invoiceRouter.get('/', validate({ query: Filters }), async (req, res) => {
   const f = Filters.parse(req.query);
-  const where = whereFrom(f);
+  const scope = await getOemScope(req);
+  const where = whereFrom(f, scope.ids);
   const [total, rows, sums] = await Promise.all([
     prisma.invoice.count({ where }),
     prisma.invoice.findMany({ where, include, orderBy: { createdAt: 'desc' }, skip: (f.page - 1) * PAGE_SIZE, take: PAGE_SIZE }),
     prisma.invoice.aggregate({ where, _sum: { totalPaise: true, cgstPaise: true, sgstPaise: true, igstPaise: true }, _count: true }),
   ]);
-  const failed = await prisma.invoice.count({ where: { status: 'FAILED' } });
+  const failed = await prisma.invoice.count({ where: { status: 'FAILED', ...scopeWhere.invoice(scope.ids) } });
   res.json({
     page: f.page,
     pageSize: PAGE_SIZE,
@@ -95,15 +99,15 @@ const csvCell = (v: unknown) => {
 };
 const rupees = (p: number) => (p / 100).toFixed(2);
 
-async function allRows(f: z.infer<typeof Filters>) {
-  return (await prisma.invoice.findMany({ where: whereFrom(f), include, orderBy: { createdAt: 'desc' }, take: 10_000 })).map(view);
+async function allRows(f: z.infer<typeof Filters>, oemIds: string[] | null) {
+  return (await prisma.invoice.findMany({ where: whereFrom(f, oemIds), include, orderBy: { createdAt: 'desc' }, take: 10_000 })).map(view);
 }
 
 invoiceRouter.get('/export.csv', validate({ query: Filters }), async (req, res) => {
-  const rows = await allRows(Filters.parse(req.query));
-  const head = ['Invoice number', 'Date', 'Booking ID', 'Stage', 'Dealer', 'Dealer state', 'GSTIN', 'Taxable', 'CGST', 'SGST', 'IGST', 'Total', 'Zoho status'];
+  const rows = await allRows(Filters.parse(req.query), (await getOemScope(req)).ids);
+  const head = ['Invoice number', 'Date', 'Booking ID', 'OEM', 'Stage', 'Dealer', 'Dealer state', 'GSTIN', 'Taxable', 'CGST', 'SGST', 'IGST', 'Total', 'Zoho status'];
   const lines = rows.map((r) =>
-    [r.invoiceNumber, r.createdAt.toISOString().slice(0, 10), r.bookingId, r.stage, r.dealer.name, r.dealer.state, r.dealer.gstin, rupees(r.taxablePaise), rupees(r.cgstPaise), rupees(r.sgstPaise), rupees(r.igstPaise), rupees(r.totalPaise), r.status]
+    [r.invoiceNumber, r.createdAt.toISOString().slice(0, 10), r.bookingId, r.oem.name, r.stage, r.dealer.name, r.dealer.state, r.dealer.gstin, rupees(r.taxablePaise), rupees(r.cgstPaise), rupees(r.sgstPaise), rupees(r.igstPaise), rupees(r.totalPaise), r.status]
       .map(csvCell)
       .join(','),
   );
@@ -111,7 +115,7 @@ invoiceRouter.get('/export.csv', validate({ query: Filters }), async (req, res) 
 });
 
 invoiceRouter.get('/export.pdf', validate({ query: Filters }), async (req, res) => {
-  const rows = await allRows(Filters.parse(req.query));
+  const rows = await allRows(Filters.parse(req.query), (await getOemScope(req)).ids);
   res.type('application/pdf').attachment('invoices.pdf');
   streamListPdf(res, rows);
 });
@@ -141,6 +145,7 @@ function streamListPdf(res: Response, rows: ReturnType<typeof view>[]) {
 }
 
 invoiceRouter.get('/:id/pdf', validate({ params: IdParams, query: none }), async (req, res) => {
+  await assertAccessTo(req, 'invoice', String(req.params.id));
   const inv = await prisma.invoice.findUnique({ where: { id: String(req.params.id) } });
   if (!inv) throw new HttpError(404, 'NOT_FOUND', 'Invoice not found');
   if (!inv.pdfPath) throw new HttpError(409, 'PDF_NOT_READY', 'The PDF is not ready yet');
@@ -148,6 +153,7 @@ invoiceRouter.get('/:id/pdf', validate({ params: IdParams, query: none }), async
 });
 
 invoiceRouter.post('/:id/retry', requireRole('ADMIN', 'MANAGER', 'OPERATIONS'), validate({ params: IdParams, query: none }), async (req, res) => {
+  await assertAccessTo(req, 'invoice', String(req.params.id));
   const id = String(req.params.id);
   await retryInvoice(id);
   await prisma.auditLog.create({ data: { actorId: req.user!.id, actorRole: req.user!.role, action: 'INVOICE_RETRY', entityType: 'invoice', entityId: id, ip: req.ip } });

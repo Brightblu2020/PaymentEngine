@@ -4,7 +4,8 @@ import { DealerPicker } from '../components/booking';
 import { Button, Card, EmptyState, Icon, Input, PageHeader, Select, TextArea, cx } from '../components/ui';
 import { api, ApiError, type BookingDetail, type BookingInput, type BookingSku, type ChargerSku, type Gst } from '../lib/api';
 import { formatINR } from '../lib/format';
-import { CAR_MODELS, INDIAN_STATES } from '../lib/status';
+import { INDIAN_STATES } from '../lib/status';
+import { useOem } from '../lib/oem';
 
 type Errors = Partial<Record<keyof BookingInput, string>>;
 
@@ -94,20 +95,42 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
   const [skus, setSkus] = useState<ChargerSku[]>([]);
   /** The booking's current SKU on edit; kept in the list even if it was deactivated since. */
   const [currentSku, setCurrentSku] = useState<BookingSku | null>(null);
+  // OEM first: it decides the dealers, SKUs, prices and the booking-ID uniqueness.
+  const { oems, selectedOem } = useOem();
+  const activeOems = oems.filter((o) => o.status === 'ACTIVE');
+  const [oemId, setOemId] = useState('');
+  const [oemError, setOemError] = useState<string | null>(null);
+  const [carModels, setCarModels] = useState<string[]>([]);
+  const oemName = oems.find((o) => o.id === oemId)?.name ?? '';
+
+  // Default for a new booking: the OEM picked in the top bar, or the only ACTIVE one.
+  useEffect(() => {
+    if (isEdit || oemId) return;
+    if (selectedOem?.status === 'ACTIVE') setOemId(selectedOem.id);
+    else if (activeOems.length === 1) setOemId(activeOems[0]!.id);
+  }, [isEdit, oemId, selectedOem, activeOems]);
 
   useEffect(() => {
-    api<{ items: ChargerSku[] }>('/charger-skus?active=true')
-      .then((r) => setSkus(r.items))
-      .catch(() => setSkus([]));
-  }, []);
-
-  useEffect(() => {
-    if (!isEdit) {
-      api<{ survey: Gst; kit: Gst }>('/bookings/pricing')
-        .then(setPricing)
-        .catch(() => setPricing(null));
+    if (!oemId) {
+      setSkus([]);
+      setCarModels([]);
       return;
     }
+    api<{ items: ChargerSku[] }>(`/charger-skus?active=true&oemId=${oemId}`)
+      .then((r) => setSkus(r.items))
+      .catch(() => setSkus([]));
+    api<{ items: string[] }>(`/bookings/meta/car-models?oemId=${oemId}`)
+      .then((r) => setCarModels(r.items))
+      .catch(() => setCarModels([]));
+    if (!isEdit) {
+      api<{ survey: Gst; kit: Gst }>(`/bookings/pricing?oemId=${oemId}`)
+        .then(setPricing)
+        .catch(() => setPricing(null));
+    }
+  }, [oemId, isEdit]);
+
+  useEffect(() => {
+    if (!isEdit) return;
     api<BookingDetail>(`/bookings/${encodeURIComponent(id!)}`)
       .then((d) => {
         const b = d.booking;
@@ -126,6 +149,7 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
           remarks: b.remarks ?? '',
         });
         setCurrentSku(b.chargerSku);
+        setOemId(d.oem.id);
         setDealerLabel(`${d.dealer.name} (${d.dealer.dealerCode})`);
       })
       .catch((e: Error) => setLoadError(e.message));
@@ -149,8 +173,9 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
     setFormError(null);
     const v = validate(values, isEdit);
     setErrors(v);
+    setOemError(!isEdit && !oemId ? 'Select the OEM first' : null);
     if (v.phone || v.email || v.pincode) setShowDetails(true);
-    if (Object.keys(v).length) return;
+    if (Object.keys(v).length || (!isEdit && !oemId)) return;
 
     setBusy(true);
     try {
@@ -174,17 +199,19 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
         await api(`/bookings/${encodeURIComponent(id!)}`, { method: 'PATCH', body: JSON.stringify(payload) });
         navigate(`/bookings/${encodeURIComponent(id!)}`);
       } else {
-        const r = await api<{ bookingId: string }>('/bookings', { method: 'POST', body: JSON.stringify({ bookingId, ...payload }) });
-        navigate(`/bookings/${encodeURIComponent(r.bookingId)}`);
+        const r = await api<{ publicId: string }>('/bookings', { method: 'POST', body: JSON.stringify({ bookingId, oemId, ...payload }) });
+        navigate(`/bookings/${encodeURIComponent(r.publicId)}`);
       }
     } catch (ex) {
       if (ex instanceof ApiError && ex.code === 'DUPLICATE_BOOKING') {
-        setDuplicateId(String(ex.details?.existingBookingId ?? values.bookingId.toUpperCase()));
+        setDuplicateId(String(ex.details?.existingPublicId ?? ex.details?.existingBookingId ?? values.bookingId.toUpperCase()));
       } else if (ex instanceof ApiError && ex.code === 'VALIDATION_ERROR' && ex.details) {
         const fe: Errors = {};
         for (const [k, msgs] of Object.entries(ex.details)) fe[k as keyof BookingInput] = (msgs as string[])[0];
         setErrors(fe);
-      } else if (ex instanceof ApiError && (ex.code === 'UNKNOWN_SKU' || ex.code === 'INACTIVE_SKU')) {
+      } else if (ex instanceof ApiError && (ex.code === 'OEM_NOT_ACTIVE' || ex.code === 'OEM_REQUIRED' || ex.code === 'OEM_FORBIDDEN')) {
+        setOemError(ex.message);
+      } else if (ex instanceof ApiError && (ex.code === 'UNKNOWN_SKU' || ex.code === 'INACTIVE_SKU' || ex.code === 'SKU_NOT_FOR_OEM')) {
         setErrors((x) => ({ ...x, chargerSku: ex.message }));
       } else if (ex instanceof ApiError && ex.code === 'INVALID_DEALER') {
         setErrors((x) => ({ ...x, dealerId: ex.message }));
@@ -223,7 +250,7 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
             <span className="text-secondary font-semibold">{isEdit ? `EDIT ${id}` : 'NEW BOOKING'}</span>
           </>
         }
-        title={isEdit ? 'Edit Booking' : 'Create New Honda EV Booking'}
+        title={isEdit ? 'Edit Booking' : `Create New ${oemName ? `${oemName} ` : ''}EV Booking`}
         subtitle={
           isEdit ? (
             'Booking ID and stage statuses cannot be changed. Every change is saved in the audit log.'
@@ -255,8 +282,8 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
             <div>
               <p className="font-label-ui text-label-ui text-on-surface uppercase tracking-wider">Booking already exists</p>
               <p className="font-body-sm text-body-sm text-on-surface-variant mt-0.5">
-                Booking ID <span className="font-data-mono text-data-mono text-on-surface bg-surface-container-lowest px-1.5 py-0.5 rounded">{duplicateId}</span> is already in the
-                system. Duplicate bookings are blocked to prevent double invoicing.
+                {oemName || 'This OEM'} already has a booking with this ID (<span className="font-data-mono text-data-mono text-on-surface bg-surface-container-lowest px-1.5 py-0.5 rounded">{duplicateId}</span>).
+                Duplicate bookings are blocked to prevent double invoicing. The same ID is allowed for a different OEM.
               </p>
             </div>
           </div>
@@ -280,9 +307,38 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
         {/* Vehicle & dealer */}
         <Card className="lg:col-span-5 p-space-lg flex flex-col gap-space-md overflow-visible">
           <SectionTitle icon="directions_car" title="Vehicle & Dealer" step="STEP 01" />
+          {isEdit ? (
+            <Input id="oemId" label="OEM" value={oemName} readOnly />
+          ) : activeOems.length > 1 ? (
+            <Select
+              id="oemId"
+              label="OEM"
+              required
+              value={oemId}
+              onChange={(e) => {
+                // A different OEM has its own dealers and SKUs: clear those choices.
+                setOemId(e.target.value);
+                setOemError(null);
+                setDealerLabel(undefined);
+                setValues((v) => ({ ...v, dealerId: '', chargerSku: '' }));
+              }}
+              error={oemError ?? undefined}
+            >
+              <option value="">Select the OEM</option>
+              {activeOems.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name}
+                </option>
+              ))}
+            </Select>
+          ) : (
+            <>
+              <Input id="oemId" label="OEM" value={oemName || 'No active OEM'} readOnly error={oemError ?? undefined} />
+            </>
+          )}
           <Input
             id="bookingId"
-            label="Honda Booking ID"
+            label={`${oemName || 'OEM'} booking ID`}
             required
             value={values.bookingId}
             onChange={(e) => set('bookingId')(e.target.value)}
@@ -294,6 +350,7 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
           />
           <DealerPicker
             id="dealerId"
+            oemId={oemId || undefined}
             value={values.dealerId}
             initialLabel={dealerLabel}
             onChange={(d) => {
@@ -302,14 +359,12 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
             }}
             error={err('dealerId')}
           />
-          <Select id="carModel" label="Car model" value={values.carModel} onChange={(e) => set('carModel')(e.target.value)} onBlur={blur('carModel')} error={err('carModel')}>
-            <option value="">Select a model</option>
-            {[...new Set([...CAR_MODELS, values.carModel].filter(Boolean))].map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
+          <Input id="carModel" label="Car model" list="car-models" value={values.carModel} onChange={(e) => set('carModel')(e.target.value)} onBlur={blur('carModel')} error={err('carModel')} placeholder="Type or pick a model" />
+          <datalist id="car-models">
+            {carModels.map((m) => (
+              <option key={m} value={m} />
             ))}
-          </Select>
+          </datalist>
           <Select
             id="chargerSku"
             label="Charger model (SKU)"
@@ -319,7 +374,7 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
             onBlur={blur('chargerSku')}
             error={err('chargerSku')}
           >
-            <option value="">{skus.length || currentSku ? 'Select a charger model' : 'No active SKUs. Ask an Admin to add one.'}</option>
+            <option value="">{!oemId ? 'Select the OEM first' : skus.length || currentSku ? 'Select a charger model' : `No SKUs enabled for ${oemName}. Ask an Admin.`}</option>
             {currentSku && !currentSku.active && (
               <option value={currentSku.id}>
                 {currentSku.modelCode} – {currentSku.modelName} • inactive

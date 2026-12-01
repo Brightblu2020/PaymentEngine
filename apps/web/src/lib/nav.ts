@@ -7,7 +7,7 @@ const ALL: Role[] = ['ADMIN', 'MANAGER', 'OPERATIONS', 'ACCOUNTANT'];
 /** Which roles see which screen (see the role table in CLAUDE.md). Accountant: Dashboard, Invoices, Reports only. */
 export const NAV_ITEMS: NavItem[] = [
   { path: '/dashboard', label: 'Dashboard', icon: 'dashboard', roles: ALL },
-  { path: '/bookings', label: 'Bookings', icon: 'electric_bolt', roles: ['ADMIN', 'MANAGER', 'OPERATIONS'], badge: 'HONDA EV' },
+  { path: '/bookings', label: 'Bookings', icon: 'electric_bolt', roles: ['ADMIN', 'MANAGER', 'OPERATIONS'] },
   { path: '/dealer-dues', label: 'Dealer Dues', icon: 'account_balance_wallet', roles: ['ADMIN', 'MANAGER', 'OPERATIONS'] },
   { path: '/invoices', label: 'Invoices', icon: 'receipt_long', roles: ALL },
   { path: '/refunds', label: 'Refunds', icon: 'currency_exchange', roles: ['ADMIN', 'MANAGER', 'OPERATIONS'] },

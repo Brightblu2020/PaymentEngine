@@ -9,6 +9,7 @@ import { api, ApiError, type BookingDetail as Detail, type CommissioningView } f
 import { useAuth } from '../lib/auth';
 import { formatDate } from '../lib/format';
 import { BOOKING_ROLES } from '../lib/nav';
+import { OemBadge, useOem } from '../lib/oem';
 
 function MetaTile({ icon, iconClass, label, title, sub }: { icon: string; iconClass: string; label: string; title: string | null; sub?: string | null }) {
   return (
@@ -26,6 +27,7 @@ function MetaTile({ icon, iconClass, label, title, sub }: { icon: string; iconCl
 export function BookingDetail() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
+  const { oems } = useOem();
   const { user } = useAuth();
   const [data, setData] = useState<Detail | null>(null);
   const [error, setError] = useState<{ status: number; message: string } | null>(null);
@@ -122,6 +124,9 @@ export function BookingDetail() {
                   <h1 className="font-headline-lg text-headline-lg text-on-surface tracking-tight">{b.oemBookingId}</h1>
                   <span className="font-data-mono text-data-mono text-outline" title="Booking reference">
                     {b.publicId}
+                  </span>
+                  <span className="px-space-xs py-0.5 rounded bg-surface-container-high" title={`OEM: ${data.oem.name} (${data.oem.status.toLowerCase()})`}>
+                    <OemBadge oem={oems.find((x) => x.id === data.oem.id) ?? data.oem} />
                   </span>
                   <StageStatusChip status={survey?.status ?? null} />
                   <StageStatusChip status={kit?.status ?? null} />

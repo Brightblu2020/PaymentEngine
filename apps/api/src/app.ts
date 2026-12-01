@@ -27,6 +27,7 @@ import { createMobileCommissioningRouter } from './routes/mobileCommissioning.js
 import { commissioningRouter } from './routes/commissionings.js';
 import { chargerSkuRouter } from './routes/chargerSkus.js';
 import { oemRouter } from './routes/oems.js';
+import { meRouter, userRouter } from './routes/users.js';
 
 export function createApp() {
   const app = express();
@@ -67,6 +68,8 @@ export function createApp() {
   if (env.devToolsEnabled) app.use('/api/v1/dev', requireAuth, devRouter);
   app.use('/api/v1/dealers', requireAuth, bookingRoles, dealerRouter);
   app.use('/api/v1/charger-skus', requireAuth, chargerSkuRouter);
+  app.use('/api/v1/me', requireAuth, meRouter);
+  app.use('/api/v1/users', requireAuth, userRouter);
   app.use('/api/v1/commissionings', requireAuth, bookingRoles, commissioningRouter);
   // Commissioning mobile app: no user session. mobileAppAuth (app key + device headers) runs inside.
   app.use('/api/v1/mobile/commissioning', createMobileCommissioningRouter());

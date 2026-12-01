@@ -3,8 +3,10 @@ import { useAuth } from '../lib/auth';
 import { initials } from '../lib/format';
 import { BOOKING_ROLES, navFor } from '../lib/nav';
 import { Icon, RoleBadge } from './ui';
+import { useOem } from '../lib/oem';
 
 export function Sidebar() {
+  const { selectedOem } = useOem();
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   if (!user) return null;
@@ -21,7 +23,7 @@ export function Sidebar() {
           <img alt="BrightBlu" src="/brightblu-mark.svg" className="h-8 w-8" />
           <div className="flex flex-col min-w-0">
             <span className="font-label-ui text-label-ui uppercase tracking-wider text-primary truncate">Payment Engine</span>
-            <span className="font-label-caps text-label-caps text-secondary-container truncate">HONDA EV OPERATIONS</span>
+            <span className="font-label-caps text-label-caps text-secondary-container truncate">{selectedOem ? `${selectedOem.name} EV` : 'EV CHARGING'} OPERATIONS</span>
           </div>
         </div>
         {BOOKING_ROLES.includes(user.role) && (

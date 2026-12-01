@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/db.js';
+import { getOemScope } from '../services/oemScope.js';
 import { none, validate } from '../lib/validate.js';
 import { defaultPeriod, MISMATCH_KINDS, resolveItem, runReconciliation } from '../services/reconciliation.js';
 
@@ -38,7 +39,10 @@ reconciliationRouter.get('/runs', validate({ query: RunsQuery }), async (req, re
 
 reconciliationRouter.get('/items', validate({ query: ItemsQuery }), async (req, res) => {
   const q = ItemsQuery.parse(req.query);
-  const where = { ...(q.status ? { status: q.status } : {}), ...(q.kind ? { kind: q.kind } : {}), ...(q.runId ? { runId: q.runId } : {}) };
+  // In an OEM scope only items about that OEM's bookings are listed (items without a booking show for "All OEMs").
+  const { ids: oemIds } = await getOemScope(req);
+  const scopedBookings = oemIds ? (await prisma.booking.findMany({ where: { oemId: { in: oemIds } }, select: { id: true } })).map((b) => b.id) : null;
+  const where = { ...(q.status ? { status: q.status } : {}), ...(q.kind ? { kind: q.kind } : {}), ...(q.runId ? { runId: q.runId } : {}), ...(scopedBookings ? { bookingId: { in: scopedBookings } } : {}) };
   const [total, items] = await Promise.all([
     prisma.reconciliationItem.count({ where }),
     prisma.reconciliationItem.findMany({ where, orderBy: [{ status: 'asc' }, { createdAt: 'desc' }], skip: (q.page - 1) * 20, take: 20, include: { resolvedBy: { select: { name: true } } } }),

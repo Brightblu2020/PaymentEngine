@@ -117,6 +117,8 @@ export const IN_THREAD_SUBJECT = 'Re: {thread_subject}';
 
 export const PLACEHOLDERS = [
   'booking_id',
+  'oem_name',
+  'oem_booking_id',
   'dealer_name',
   'customer_name',
   'stage',
@@ -244,12 +246,13 @@ function payBlock(c: RequestBlock) {
 const para = (text: string) => text.split(/\n{2,}/).map((p) => `<p style="font-size:14px;line-height:20px">${esc(p).replace(/\n/g, '<br/>')}</p>`).join('');
 
 /** Wraps template text in the BrightBlu email layout. `block` adds the amount table + pay button. */
-export function renderEmail(bodyText: string, opts: { dealerName: string; supportContact: string; block?: RequestBlock }) {
+/** `brand` is the OEM name shown in the header (e.g. Honda); without it the header says EV CHARGING. */
+export function renderEmail(bodyText: string, opts: { dealerName: string; supportContact: string; block?: RequestBlock; brand?: string }) {
   const greeting = `Dear ${opts.dealerName} team,`;
   const html = `<!doctype html><html><body style="margin:0;background:#f4f6fb;font-family:Arial,Helvetica,sans-serif;color:#0e1220">
 <table width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px">
 <table width="560" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:12px;overflow:hidden">
-<tr><td style="background:#101a45;color:#ffffff;padding:16px 24px;font-weight:bold;letter-spacing:1px">BRIGHTBLU <span style="color:#01c1e3">HONDA EV</span></td></tr>
+<tr><td style="background:#101a45;color:#ffffff;padding:16px 24px;font-weight:bold;letter-spacing:1px">BRIGHTBLU <span style="color:#01c1e3">${esc((opts.brand ? `${opts.brand} EV` : 'EV CHARGING').toUpperCase())}</span></td></tr>
 <tr><td style="padding:24px"><h2 style="margin:0 0 12px;font-size:18px">${esc(greeting)}</h2>${para(bodyText)}${opts.block ? amountTable(opts.block) + payBlock(opts.block) : ''}</td></tr>
 <tr><td style="padding:12px 24px;background:#f4f6fb;color:#6b7280;font-size:12px">This is an automated message from a no-reply address. Please do not reply. Questions: ${esc(opts.supportContact)}</td></tr>
 </table></td></tr></table></body></html>`;

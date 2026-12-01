@@ -147,7 +147,8 @@ describe('reports', () => {
     const total = lines[lines.length - 1]!.split(',');
     const db = await prisma.payment.aggregate({ where: { status: { not: 'FAILED' } }, _sum: { amountPaise: true } });
     expect(total[0]).toBe('TOTAL');
-    expect(total[7]).toBe((Number(db._sum.amountPaise) / 100).toFixed(2));
+    const amountCol = lines[0]!.replace(/^\uFEFF/, '').split(',').findIndex((h) => h.includes('Amount'));
+    expect(total[amountCol]).toBe((Number(db._sum.amountPaise) / 100).toFixed(2));
     expect(await prisma.auditLog.count({ where: { action: 'REPORT_EXPORTED', entityId: 'collections' } })).toBe(1);
 
     const preview = await request(app).get('/api/v1/reports/invoices').set('Cookie', accountant.cookie);

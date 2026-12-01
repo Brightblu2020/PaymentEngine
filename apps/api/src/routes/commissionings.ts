@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { none, validate } from '../lib/validate.js';
-import { resolveBooking } from '../services/bookingRef.js';
+import { assertAccessTo, resolveBookingFor } from '../services/bookingRef.js';
 import { releaseDraft, reportFileName } from '../services/commissioningFlow.js';
 import { readStored } from '../services/storage.js';
 
@@ -19,7 +19,7 @@ const num = (d: Prisma.Decimal | null) => (d == null ? null : Number(d));
 export const commissioningRouter = Router();
 
 commissioningRouter.get('/by-booking/:bookingId', validate({ params: BookingParams, query: none }), async (req, res) => {
-  const { id: bookingId } = await resolveBooking(String(req.params.bookingId));
+  const { id: bookingId } = await resolveBookingFor(req, String(req.params.bookingId));
   const [kit, rows] = await Promise.all([
     prisma.bookingStage.findUnique({ where: { bookingId_stage: { bookingId, stage: 'INSTALLATION_KIT' } }, select: { status: true } }),
     prisma.commissioning.findMany({ where: { bookingId }, orderBy: { createdAt: 'desc' }, include: { photos: { orderBy: [{ type: 'asc' }, { uploadedAt: 'asc' }] } } }),
@@ -73,12 +73,14 @@ commissioningRouter.get('/by-booking/:bookingId', validate({ params: BookingPara
 });
 
 commissioningRouter.get('/:id/photos/:photoId', validate({ params: PhotoParams, query: none }), async (req, res) => {
+  await assertAccessTo(req, 'commissioning', String(req.params.id));
   const p = await prisma.commissioningPhoto.findFirst({ where: { id: String(req.params.photoId), commissioningId: String(req.params.id) } });
   if (!p) throw new HttpError(404, 'NOT_FOUND', 'Photo not found');
   res.type(p.mime).set('Cache-Control', 'private, max-age=3600').send(await readStored(p.filePath));
 });
 
 commissioningRouter.get('/:id/report.pdf', validate({ params: IdParams, query: none }), async (req, res) => {
+  await assertAccessTo(req, 'commissioning', String(req.params.id));
   const c = await prisma.commissioning.findUnique({ where: { id: String(req.params.id) }, include: { booking: { select: { oemBookingId: true } } } });
   if (!c) throw new HttpError(404, 'NOT_FOUND', 'Commissioning not found');
   if (!c.reportPdfPath) throw new HttpError(409, 'REPORT_NOT_READY', 'The report is not ready yet');
@@ -86,6 +88,7 @@ commissioningRouter.get('/:id/report.pdf', validate({ params: IdParams, query: n
 });
 
 commissioningRouter.post('/:id/release', validate({ params: IdParams, body: ReleaseBody, query: none }), async (req, res) => {
+  await assertAccessTo(req, 'commissioning', String(req.params.id));
   const b = req.body as z.infer<typeof ReleaseBody>;
   res.json(await releaseDraft(String(req.params.id), req.user!, req.ip ?? null, b.reason));
 });

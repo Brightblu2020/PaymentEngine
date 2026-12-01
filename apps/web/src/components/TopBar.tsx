@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import { useAuth } from '../lib/auth';
+import { useOem } from '../lib/oem';
 import { initials } from '../lib/format';
 import { GlobalSearch } from './GlobalSearch';
 
@@ -9,6 +11,7 @@ export function TopBar() {
     <header className="fixed top-0 left-64 right-0 h-16 bg-surface-container-low/90 backdrop-blur-xl z-40 flex items-center justify-between px-space-lg shadow-[0_1px_8px_rgba(0,0,0,0.25)]">
       <GlobalSearch />
       <div className="flex items-center gap-space-md">
+        <OemSwitcher />
         <div className="flex items-center px-space-sm py-1 rounded bg-surface-container-high">
           <span className="font-data-mono text-data-mono text-secondary">INR (₹)</span>
         </div>
@@ -25,5 +28,41 @@ export function TopBar() {
         </div>
       </div>
     </header>
+  );
+}
+
+/** "All OEMs" or one OEM. Remembered per user on the server; every list, dashboard and report follows it. */
+function OemSwitcher() {
+  const { oems, selected, setSelected } = useOem();
+  const [busy, setBusy] = useState(false);
+  if (oems.length < 2) return null;
+  return (
+    <label className="flex items-center gap-1.5 bg-surface-container-high rounded px-space-sm py-1">
+      <span className="material-symbols-outlined text-secondary text-base" aria-hidden>
+        factory
+      </span>
+      <select
+        aria-label="OEM"
+        disabled={busy}
+        value={selected ?? ''}
+        onChange={async (e) => {
+          setBusy(true);
+          try {
+            await setSelected(e.target.value || null);
+          } finally {
+            setBusy(false);
+          }
+        }}
+        className="bg-transparent text-on-surface font-label-ui text-label-ui outline-none cursor-pointer"
+      >
+        <option value="">All OEMs</option>
+        {oems.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.name}
+            {o.status !== 'ACTIVE' ? ` (${o.status.toLowerCase()})` : ''}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }

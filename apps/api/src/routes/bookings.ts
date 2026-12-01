@@ -7,8 +7,9 @@ import { toPaise } from '../lib/money.js';
 import { none, validate } from '../lib/validate.js';
 import { gstBreakdown } from '../services/gst.js';
 import { bookingSkuView } from '../services/charger-sku.mapper.js';
-import { defaultOemId, resolveBooking } from '../services/bookingRef.js';
+import { defaultOemId, resolveBookingFor } from '../services/bookingRef.js';
 import { assertOemTakesBookings } from '../services/oems.js';
+import { assertOemAllowed, getOemScope, scopeWhere } from '../services/oemScope.js';
 import { resolveChargerSku } from '../services/chargerSkus.js';
 import { canRequestPayment } from '../services/interlock.js';
 import { canDecideRefund } from '../services/refunds.js';
@@ -166,9 +167,19 @@ bookingRouter.get('/pricing', validate({ query: PricingQuery }), async (req, res
   });
 });
 
+/** Car models already used for an OEM: suggestions for the booking form (free text, no fixed list). */
+const CarModelQuery = z.object({ oemId: z.string().uuid() }).strict();
+bookingRouter.get('/meta/car-models', validate({ query: CarModelQuery }), async (req, res) => {
+  const { oemId } = CarModelQuery.parse(req.query);
+  assertOemAllowed(await getOemScope(req), oemId);
+  const rows = await prisma.booking.findMany({ where: { oemId, carModel: { not: null } }, distinct: ['carModel'], select: { carModel: true }, orderBy: { carModel: 'asc' }, take: 100 });
+  res.json({ items: rows.map((r) => r.carModel!) });
+});
+
 bookingRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
   const f = ListQuery.parse(req.query);
-  const and: Prisma.BookingWhereInput[] = [];
+  const scope = await getOemScope(req);
+  const and: Prisma.BookingWhereInput[] = [scopeWhere.booking(scope.ids)];
 
   if (f.q) {
     const contains = { contains: f.q, mode: 'insensitive' as const };
@@ -192,7 +203,7 @@ bookingRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
   if (f.from) and.push({ createdAt: { gte: istDayStart(f.from) } });
   if (f.to) and.push({ createdAt: { lt: new Date(istDayStart(f.to).getTime() + 24 * 60 * 60 * 1000) } });
 
-  const where: Prisma.BookingWhereInput = and.length ? { AND: and } : {};
+  const where: Prisma.BookingWhereInput = { AND: and };
   const [total, rows, stageCounts, allBookings] = await Promise.all([
     prisma.booking.count({ where }),
     prisma.booking.findMany({
@@ -208,8 +219,8 @@ bookingRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
         stages: { select: { stage: true, status: true, amountPaise: true, paidAt: true } },
       },
     }),
-    prisma.bookingStage.groupBy({ by: ['stage', 'status'], _count: true }),
-    prisma.booking.count(),
+    prisma.bookingStage.groupBy({ by: ['stage', 'status'], where: scopeWhere.stage(scope.ids), _count: true }),
+    prisma.booking.count({ where: scopeWhere.booking(scope.ids) }),
   ]);
 
   const countOf = (stage: string, status: string) => stageCounts.find((c) => c.stage === stage && c.status === status)?._count ?? 0;
@@ -260,7 +271,9 @@ bookingRouter.post('/', validate({ body: CreateBookingBody, query: none }), asyn
 
   try {
     const booking = await prisma.$transaction(async (tx) => {
-      const oemId = body.oemId ?? (await defaultOemId(tx));
+      const scope = await getOemScope(req);
+      const oemId = body.oemId ?? (await defaultOemId(tx, scope.allowed));
+      assertOemAllowed(scope, oemId);
       const existing = await tx.booking.findUnique({ where: { oemId_oemBookingId: { oemId, oemBookingId: body.bookingId } }, select: { oemBookingId: true, publicId: true } });
       if (existing) duplicate(existing.oemBookingId, existing.publicId);
       await assertOemTakesBookings(oemId, tx);
@@ -316,7 +329,7 @@ bookingRouter.post('/', validate({ body: CreateBookingBody, query: none }), asyn
 });
 
 bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (req, res) => {
-  const { id } = await resolveBooking(String(req.params.id));
+  const { id } = await resolveBookingFor(req, String(req.params.id));
   const b = await prisma.booking.findUnique({
     where: { id },
     include: {
@@ -489,7 +502,7 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
 });
 
 bookingRouter.patch('/:id', validate({ params: IdParams, body: UpdateBookingBody, query: none }), async (req, res) => {
-  const { id, publicId } = await resolveBooking(String(req.params.id));
+  const { id, publicId } = await resolveBookingFor(req, String(req.params.id));
   const patch = req.body as z.infer<typeof UpdateBookingBody>;
   const actor = req.user!;
 

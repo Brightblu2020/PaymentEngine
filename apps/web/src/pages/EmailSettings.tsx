@@ -26,7 +26,9 @@ export type EmailData = {
 
 const SAMPLE: Record<string, string> = {
   booking_id: 'HND-2026-0001',
-  dealer_name: 'Arya Honda Mumbai',
+  dealer_name: 'Arya Motors Mumbai',
+  oem_name: 'Honda',
+  oem_booking_id: 'HND-2026-0001',
   customer_name: 'Neha Kulkarni',
   stage: 'Site Survey',
   amount: '₹1,770',

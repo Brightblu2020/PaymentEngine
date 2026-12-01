@@ -1,6 +1,8 @@
 import type { Prisma } from '@prisma/client';
+import type { Request } from 'express';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
+import { assertOemAllowed, getOemScope } from './oemScope.js';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -12,7 +14,7 @@ export const BOOKING_PUBLIC_ID_RE = /^BK-\d{2}-\d{6,}$/i;
  * booking ID. An OEM booking ID used by more than one OEM gives 409 AMBIGUOUS_BOOKING_ID.
  * Returns the booking's uuid and display references; callers use `id` for every query.
  */
-export async function resolveBooking(ref: string, db: Db = prisma, opts: { oemId?: string } = {}) {
+export async function resolveBooking(ref: string, db: Db = prisma, opts: { oemId?: string; oemIds?: string[] | null } = {}) {
   const v = ref.trim();
   const select = { id: true, publicId: true, oemBookingId: true, oemId: true } as const;
   if (UUID_RE.test(v)) {
@@ -23,7 +25,7 @@ export async function resolveBooking(ref: string, db: Db = prisma, opts: { oemId
     const b = await db.booking.findUnique({ where: { publicId: v.toUpperCase() }, select });
     if (b) return b;
   }
-  const rows = await db.booking.findMany({ where: { oemBookingId: v.toUpperCase(), ...(opts.oemId ? { oemId: opts.oemId } : {}) }, select: { ...select, oem: { select: { name: true } } }, take: 10 });
+  const rows = await db.booking.findMany({ where: { oemBookingId: v.toUpperCase(), ...(opts.oemId ? { oemId: opts.oemId } : opts.oemIds ? { oemId: { in: opts.oemIds } } : {}) }, select: { ...select, oem: { select: { name: true } } }, take: 10 });
   if (rows.length === 0) throw new HttpError(404, 'NOT_FOUND', 'Booking not found');
   if (rows.length > 1) {
     throw new HttpError(409, 'AMBIGUOUS_BOOKING_ID', `Booking ID ${v.toUpperCase()} exists for more than one OEM. Use the booking reference (BK-…).`, {
@@ -34,9 +36,35 @@ export async function resolveBooking(ref: string, db: Db = prisma, opts: { oemId
   return b;
 }
 
-/** The single OEM new bookings default to when none is given: the only ACTIVE OEM. */
-export async function defaultOemId(db: Db = prisma) {
-  const active = await db.oem.findMany({ where: { status: 'ACTIVE' }, select: { id: true }, take: 2 });
+/** The single OEM new bookings default to when none is given: the only ACTIVE OEM (among `allowed`, if restricted). */
+export async function defaultOemId(db: Db = prisma, allowed: string[] | null = null) {
+  const active = await db.oem.findMany({ where: { status: 'ACTIVE', ...(allowed ? { id: { in: allowed } } : {}) }, select: { id: true }, take: 2 });
   if (active.length !== 1) throw new HttpError(422, 'OEM_REQUIRED', active.length ? 'Select the OEM for this booking' : 'No active OEM. An Admin must unlock one first.');
   return active[0]!.id;
+}
+
+/** resolveBooking for a staff request: only among the user's allowed OEMs, and 403 outside them. */
+export async function resolveBookingFor(req: Request, ref: string, db: Db = prisma) {
+  const scope = await getOemScope(req);
+  const b = await resolveBooking(ref, db, { oemIds: scope.allowed });
+  assertOemAllowed(scope, b.oemId);
+  return b;
+}
+
+/** 403 unless the record's booking belongs to an OEM the user may access. */
+export async function assertBookingAccess(req: Request, bookingId: string, db: Db = prisma) {
+  const b = await db.booking.findUnique({ where: { id: bookingId }, select: { oemId: true } });
+  if (b) assertOemAllowed(await getOemScope(req), b.oemId);
+}
+
+/** 403 unless the record (by id) belongs to an OEM the user may access. Missing records pass (the route 404s). */
+export async function assertAccessTo(req: Request, kind: 'request' | 'payment' | 'refund' | 'invoice' | 'commissioning', id: string) {
+  const viaStage = { select: { booking: { select: { oemId: true } } } } as const;
+  let oemId: string | undefined;
+  if (kind === 'request') oemId = (await prisma.paymentRequest.findUnique({ where: { id }, select: { bookingStage: viaStage } }))?.bookingStage.booking.oemId;
+  else if (kind === 'payment') oemId = (await prisma.payment.findUnique({ where: { id }, select: { bookingStage: viaStage } }))?.bookingStage.booking.oemId;
+  else if (kind === 'refund') oemId = (await prisma.refund.findUnique({ where: { id }, select: { payment: { select: { bookingStage: viaStage } } } }))?.payment.bookingStage.booking.oemId;
+  else if (kind === 'invoice') oemId = (await prisma.invoice.findUnique({ where: { id }, select: { oemId: true } }))?.oemId;
+  else oemId = (await prisma.commissioning.findUnique({ where: { id }, select: { booking: { select: { oemId: true } } } }))?.booking.oemId;
+  if (oemId) assertOemAllowed(await getOemScope(req), oemId);
 }

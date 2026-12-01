@@ -7,10 +7,13 @@ import { api, getConfig, type RefundList, type RefundRow } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { formatDateTime, formatINR, initials } from '../lib/format';
 import { REFUND_STATUS } from '../lib/status';
+import { useOem } from '../lib/oem';
 
 type Tab = 'all' | 'awaiting' | 'closed';
 
 export function Refunds() {
+  // With "All OEMs" selected, lists show which OEM each row belongs to.
+  const showOem = !useOem().selected;
   const { user } = useAuth();
   const isManager = user?.role === 'MANAGER';
   /** Managers approve others' requests; an Admin approves the requests they raised. */
@@ -146,6 +149,7 @@ export function Refunds() {
             <>
               <Th>Refund / payment</Th>
               <Th>Booking &amp; customer</Th>
+              {showOem && <Th>OEM</Th>}
               <Th>Dealer</Th>
               <Th align="right">Amount</Th>
               <Th>Reason</Th>
@@ -184,6 +188,7 @@ export function Refunds() {
                       </Link>
                     </div>
                   </Td>
+                  {showOem && <Td className="font-label-ui text-label-ui text-on-surface whitespace-nowrap">{r.oemName}</Td>}
                   <Td className="font-label-ui text-label-ui">{r.dealerName}</Td>
                   <Td align="right">
                     <div className="flex flex-col items-end">

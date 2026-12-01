@@ -2,6 +2,8 @@
 export type ZohoInvoiceInput = {
   invoiceNumber: string;
   date: Date;
+  /** The booking's OEM; invoice series and line text name it. */
+  oem: { name: string; code: string; invoiceClientCode: string };
   dealer: { name: string; gstin: string | null; state: string | null; emails: string[] };
   lineDescription: string;
   taxablePaise: number;

@@ -6,6 +6,7 @@ import { Money, Num } from '../components/CountUp';
 import { api, type BookingList, type DealerOption } from '../lib/api';
 import { formatCount, formatDate, formatDateTime, formatINR } from '../lib/format';
 import { KIT_STATUSES, STAGE_STATUS, SURVEY_STATUSES } from '../lib/status';
+import { useOem } from '../lib/oem';
 
 const FILTER_KEYS = ['q', 'surveyStatus', 'kitStatus', 'dealerId', 'skuId', 'details', 'from', 'to'] as const;
 
@@ -22,6 +23,8 @@ function SummaryTile({ label, value, icon, bar, tone }: { label: string; value: 
 }
 
 export function Bookings() {
+  const { selectedOem, selected } = useOem();
+  const showOem = !selected;
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const [data, setData] = useState<BookingList | null>(null);
@@ -84,7 +87,7 @@ export function Bookings() {
       <PageHeader
         title={
           <span className="flex items-center gap-space-sm flex-wrap">
-            Honda EV Bookings
+            {selectedOem ? `${selectedOem.name} bookings` : 'EV bookings'}
             {s && (
               <span className="font-label-caps text-label-caps bg-primary-container/30 text-primary-fixed px-2 py-0.5 rounded-full">
                 {formatCount(s.totalBookings)} RECORDS
@@ -92,7 +95,7 @@ export function Bookings() {
             )}
           </span>
         }
-        subtitle="Two-stage payment pipeline for Honda dealership bookings."
+        subtitle={`Two-stage payment pipeline for dealership bookings${selectedOem ? ` (${selectedOem.name})` : ' across all OEMs'}.`}
         actions={
           <Link to="/bookings/new">
             <Button variant="primary" icon="add">
@@ -213,6 +216,7 @@ export function Bookings() {
             head={
               <>
                 <Th>Booking ID</Th>
+                {showOem && <Th>OEM</Th>}
                 <Th>Customer &amp; Vehicle</Th>
                 <Th>Dealer</Th>
                 <Th>Charger SKU</Th>
@@ -243,6 +247,7 @@ export function Bookings() {
                       {b.oemBookingId}
                     </Link>
                   </Td>
+                  {showOem && <Td className="font-label-ui text-label-ui text-on-surface whitespace-nowrap">{b.oem.name}</Td>}
                   <Td>
                     <div className="flex flex-col">
                       <span className={`font-label-ui text-label-ui ${b.customerName ? 'text-on-surface' : 'text-outline'}`}>{b.customerName ?? '—'}</span>

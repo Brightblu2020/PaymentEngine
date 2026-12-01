@@ -34,6 +34,7 @@ vi.mock('../src/lib/db.js', () => {
         count: vi.fn(async () => 0),
       },
       bookingStage: { groupBy: vi.fn(async () => []) },
+      userOemAccess: { findMany: vi.fn(async () => []) },
       refund: { aggregate: vi.fn(async () => ({ _count: 0, _sum: { amountPaise: null } })) },
     },
   };

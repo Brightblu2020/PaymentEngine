@@ -2,6 +2,7 @@ import { Prisma, type FollowUpType, type Role } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/db.js';
 import { resolveBooking } from './bookingRef.js';
+import { scopeSql, scopeWhere } from './oemScope.js';
 import { HttpError } from '../lib/errors.js';
 import { toPaise } from '../lib/money.js';
 
@@ -51,8 +52,11 @@ const AGE_COLUMN = { '0-7': 'b0_7', '8-15': 'b8_15', '16-30': 'b16_30', '30+': '
  * cancelled); amount = the request total as saved (GST included). Age = days since the request was
  * created (a resend does not reset it). Ageing buckets: 0-7, 8-15, 16-30, 30+ days.
  */
-export async function dealerDues(f: DuesFilters, opts: { limit?: number; offset?: number; now?: Date } = {}) {
+export async function dealerDues(f: DuesFilters, opts: { limit?: number; offset?: number; now?: Date; oemIds?: string[] | null } = {}) {
   const now = opts.now ?? new Date();
+  // OEM scope: only bookings of these OEMs count; only dealers linked to one of them are listed.
+  const oemIds = opts.oemIds ?? null;
+  const bScope = scopeSql(oemIds, 'b.oem_id');
   const limit = opts.limit ?? 20;
   const offset = opts.offset ?? (f.page - 1) * limit;
   const stageCond = f.stage ? Prisma.sql`AND bs.stage = ${f.stage}::"StageType"` : Prisma.empty;
@@ -62,6 +66,7 @@ export async function dealerDues(f: DuesFilters, opts: { limit?: number; offset?
   if (f.hasPending === 'false') where.push(Prisma.sql`coalesce(a.total, 0) = 0`);
   if (f.ageing) where.push(Prisma.sql`coalesce(${Prisma.raw(`a.${AGE_COLUMN[f.ageing]}`)}, 0) > 0`);
   if (f.dealerId) where.push(Prisma.sql`d.id = ${f.dealerId}::uuid`);
+  if (oemIds) where.push(Prisma.sql`EXISTS (SELECT 1 FROM oem_dealers od WHERE od.dealer_id = d.id AND od.oem_id = ANY(${oemIds}::uuid[]))`);
 
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>(Prisma.sql`
     WITH t AS (
@@ -73,7 +78,7 @@ export async function dealerDues(f: DuesFilters, opts: { limit?: number; offset?
       FROM payment_requests pr
       JOIN booking_stages bs ON bs.id = pr.booking_stage_id
       JOIN bookings b ON b.id = bs.booking_id, t
-      WHERE pr.status = 'SENT' ${stageCond}
+      WHERE pr.status = 'SENT' AND ${bScope} ${stageCond}
     ),
     a AS (
       SELECT dealer_id,
@@ -91,28 +96,30 @@ export async function dealerDues(f: DuesFilters, opts: { limit?: number; offset?
     ku AS (
       SELECT b.dealer_id, count(*) AS n
       FROM booking_stages bs JOIN bookings b ON b.id = bs.booking_id
-      WHERE bs.stage = 'INSTALLATION_KIT' AND bs.status = 'KIT_PAYMENT_PENDING'
+      WHERE bs.stage = 'INSTALLATION_KIT' AND bs.status = 'KIT_PAYMENT_PENDING' AND ${bScope}
         AND NOT EXISTS (SELECT 1 FROM payment_requests pr WHERE pr.booking_stage_id = bs.id AND pr.status IN ('CREATED', 'SENT'))
       GROUP BY b.dealer_id
     ),
     fu AS (
-      SELECT dealer_id, count(*) AS n, max(created_at) AS last_at,
-             (array_agg(type::text ORDER BY created_at DESC))[1] AS last_type
-      FROM follow_ups GROUP BY dealer_id
+      SELECT f.dealer_id, count(*) AS n, max(f.created_at) AS last_at,
+             (array_agg(f.type::text ORDER BY f.created_at DESC))[1] AS last_type
+      FROM follow_ups f LEFT JOIN bookings b ON b.id = f.booking_id
+      WHERE ${oemIds ? Prisma.sql`(f.booking_id IS NULL OR ${bScope})` : Prisma.sql`TRUE`}
+      GROUP BY f.dealer_id
     ),
     lp AS (
       SELECT DISTINCT ON (b.dealer_id) b.dealer_id, p.captured_at, p.amount_paise
       FROM payments p JOIN booking_stages bs ON bs.id = p.booking_stage_id JOIN bookings b ON b.id = bs.booking_id
-      WHERE p.status <> 'FAILED' AND p.captured_at IS NOT NULL
+      WHERE p.status <> 'FAILED' AND p.captured_at IS NOT NULL AND ${bScope}
       ORDER BY b.dealer_id, p.captured_at DESC
     ),
     mc AS (
       SELECT b.dealer_id, coalesce(sum(p.amount_paise), 0) AS amt
       FROM payments p JOIN booking_stages bs ON bs.id = p.booking_stage_id JOIN bookings b ON b.id = bs.booking_id, t
-      WHERE p.status <> 'FAILED' AND p.captured_at >= t.m0 AND p.captured_at <= t.t1
+      WHERE p.status <> 'FAILED' AND p.captured_at >= t.m0 AND p.captured_at <= t.t1 AND ${bScope}
       GROUP BY b.dealer_id
     )
-    SELECT d.id, d.name, (SELECT string_agg(od.oem_dealer_code, ', ' ORDER BY od.created_at) FROM oem_dealers od WHERE od.dealer_id = d.id) AS dealer_code, d.city, d.active,
+    SELECT d.id, d.name, (SELECT string_agg(od.oem_dealer_code, ', ' ORDER BY od.created_at) FROM oem_dealers od WHERE od.dealer_id = d.id AND ${scopeSql(oemIds, 'od.oem_id')}) AS dealer_code, d.city, d.active,
       coalesce(a.open_n, 0) AS open_n, coalesce(a.survey, 0) AS survey, coalesce(a.kit, 0) AS kit, coalesce(a.total, 0) AS total,
       a.oldest, coalesce(a.b0_7, 0) AS b0_7, coalesce(a.b8_15, 0) AS b8_15, coalesce(a.b16_30, 0) AS b16_30, coalesce(a.b30p, 0) AS b30p,
       coalesce(ku.n, 0) AS ku_n, coalesce(fu.n, 0) AS fu_n, fu.last_at AS fu_last_at, fu.last_type AS fu_last_type,
@@ -177,19 +184,19 @@ export async function dealerDues(f: DuesFilters, opts: { limit?: number; offset?
 }
 
 /** Drill-down for one dealer. */
-export async function dealerDuesDetail(dealerId: string) {
+export async function dealerDuesDetail(dealerId: string, oemIds: string[] | null = null) {
   const dealer = await prisma.dealer.findUnique({ where: { id: dealerId }, include: { oemLinks: { include: { oem: { select: { name: true } } }, orderBy: { createdAt: 'asc' } } } });
   if (!dealer) throw new HttpError(404, 'NOT_FOUND', 'Dealer not found');
   const [summary, pending, followUps, payments] = await Promise.all([
-    dealerDues({ dealerId, page: 1 }, { limit: 1 }),
+    dealerDues({ dealerId, page: 1 }, { limit: 1, oemIds }),
     prisma.paymentRequest.findMany({
-      where: { status: 'SENT', bookingStage: { booking: { dealerId } } },
+      where: { status: 'SENT', bookingStage: { booking: { dealerId, ...scopeWhere.booking(oemIds) } } },
       orderBy: { createdAt: 'asc' },
       include: { bookingStage: { include: { booking: { select: { id: true, publicId: true, oemBookingId: true, customerName: true, chargerSku: { select: { skuCode: true, modelName: true } } } } } } },
     }),
     prisma.followUp.findMany({ where: { dealerId }, orderBy: { createdAt: 'desc' }, take: 50, include: { createdBy: { select: { name: true } } } }),
     prisma.payment.findMany({
-      where: { status: { not: 'FAILED' }, bookingStage: { booking: { dealerId } } },
+      where: { status: { not: 'FAILED' }, bookingStage: { booking: { dealerId, ...scopeWhere.booking(oemIds) } } },
       orderBy: { capturedAt: 'desc' },
       take: 10,
       include: { bookingStage: { select: { stage: true, booking: { select: { publicId: true, oemBookingId: true } } } }, invoice: { select: { invoiceNumber: true } } },

@@ -210,8 +210,11 @@ export function DealerPicker({
   initialLabel,
   onChange,
   error,
+  oemId,
 }: {
   id: string;
+  /** Only dealers active for this OEM (with its dealer code). */
+  oemId?: string;
   value: string;
   initialLabel?: string;
   onChange: (dealer: DealerOption) => void;
@@ -228,12 +231,13 @@ export function DealerPicker({
   useEffect(() => {
     if (!open) return;
     const t = setTimeout(() => {
-      api<{ items: DealerOption[] }>(`/dealers${q ? `?q=${encodeURIComponent(q)}` : ''}`)
+      const qs = new URLSearchParams({ ...(q ? { q } : {}), ...(oemId ? { oemId } : {}) });
+      api<{ items: DealerOption[] }>(`/dealers${qs.toString() ? `?${qs}` : ''}`)
         .then((r) => setItems(r.items))
         .catch(() => setItems([]));
     }, 200);
     return () => clearTimeout(t);
-  }, [q, open]);
+  }, [q, open, oemId]);
 
   useEffect(() => {
     const close = (ev: MouseEvent) => {

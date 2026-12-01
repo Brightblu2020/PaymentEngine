@@ -1,9 +1,20 @@
 import { Outlet } from 'react-router-dom';
+import { OemProvider, useOem } from '../lib/oem';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { Banner } from './ui';
 
 export function Layout() {
+  return (
+    <OemProvider>
+      <Shell />
+    </OemProvider>
+  );
+}
+
+function Shell() {
+  // Keyed by the OEM switcher: a switch remounts the page, so it reloads its (OEM-scoped) data.
+  const { version } = useOem();
   return (
     <div className="min-h-screen bg-surface">
       <Sidebar />
@@ -13,7 +24,7 @@ export function Layout() {
           {/* Backup-mode banner stays hidden until the backup feature is built. */}
           <Banner visible={false} />
         </div>
-        <main className="flex-1 w-full">
+        <main key={version} className="flex-1 w-full">
           <Outlet />
         </main>
       </div>

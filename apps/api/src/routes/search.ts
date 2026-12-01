@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/db.js';
+import { getOemScope, scopeWhere } from '../services/oemScope.js';
 import { toPaise } from '../lib/money.js';
 import { validate } from '../lib/validate.js';
 
@@ -19,8 +20,10 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
   const c = { contains: q, mode: 'insensitive' as const };
   const digits = q.replace(/\D/g, '');
   const accountantOnly = req.user!.role === 'ACCOUNTANT';
+  const { ids } = await getOemScope(req);
 
   const bookingWhere: Prisma.BookingWhereInput = {
+    ...scopeWhere.booking(ids),
     OR: [
       { oemBookingId: c },
       { publicId: c },
@@ -34,9 +37,13 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
     ],
   };
   const invoiceWhere: Prisma.InvoiceWhereInput = {
+    ...scopeWhere.invoice(ids),
     OR: [{ invoiceNumber: c }, { bookingStage: { booking: { OR: [{ oemBookingId: c }, { publicId: c }] } } }, { payment: { razorpayPaymentId: c } }, { dealer: { OR: [{ name: c }, { oemLinks: { some: { oemDealerCode: c } } }] } }],
   };
-  const dealerWhere: Prisma.DealerWhereInput = { OR: [{ name: c }, { gstin: c }, { oemLinks: { some: { oemDealerCode: c } } }] };
+  const dealerWhere: Prisma.DealerWhereInput = {
+    ...(ids ? { oemLinks: { some: { oemId: { in: ids } } } } : {}),
+    OR: [{ name: c }, { gstin: c }, { oemLinks: { some: { oemDealerCode: c, ...(ids ? { oemId: { in: ids } } : {}) } } }],
+  };
 
   const [bookings, bookingCount, invoices, invoiceCount, dealers, dealerCount] = await Promise.all([
     accountantOnly ? [] : prisma.booking.findMany({ where: bookingWhere, take: limit, orderBy: { updatedAt: 'desc' }, include: { dealer: { select: { name: true } }, chargerSku: { select: { skuCode: true } } } }),

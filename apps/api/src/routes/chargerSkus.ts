@@ -12,6 +12,8 @@ const IdParams = z.object({ id: z.string().uuid() }).strict();
 const ListQuery = z
   .object({
     active: z.enum(['true', 'false']).optional(),
+    /** Booking form: only SKUs enabled for this OEM. */
+    oemId: z.string().uuid().optional(),
     q: z.string().trim().max(60).optional(),
     chargerType: z.string().trim().max(60).optional(),
   })
@@ -34,6 +36,7 @@ chargerSkuRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
     where: {
       ...(q.active ? { active: q.active === 'true' } : {}),
       ...(q.chargerType ? { chargerType: q.chargerType } : {}),
+      ...(q.oemId ? { oemLinks: { some: { oemId: q.oemId, active: true } } } : {}),
       ...(c ? { OR: [{ skuCode: c }, { modelName: c }, { chargerType: c }] } : {}),
     },
     orderBy: [{ active: 'desc' }, { skuCode: 'asc' }],

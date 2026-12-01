@@ -7,6 +7,7 @@ import { useAuth } from '../lib/auth';
 import { formatCount, formatDate, formatINR } from '../lib/format';
 import { BOOKING_ROLES } from '../lib/nav';
 import { INVOICE_STATUS } from '../lib/status';
+import { useOem } from '../lib/oem';
 
 const FILTERS = ['q', 'status', 'dealerId', 'tax', 'from', 'to'] as const;
 
@@ -24,6 +25,8 @@ function Tile({ label, value, sub, tone, bar, icon }: { label: string; value: Re
 }
 
 export function Invoices() {
+  // With "All OEMs" selected, lists show which OEM each row belongs to.
+  const showOem = !useOem().selected;
   const { user } = useAuth();
   const [params, setParams] = useSearchParams();
   const [data, setData] = useState<InvoiceList | null>(null);
@@ -75,7 +78,7 @@ export function Invoices() {
     <div className="flex flex-col p-space-lg gap-space-lg">
       <PageHeader
         title="Tax Invoices"
-        subtitle="Invoices for Honda EV site surveys and installation kits, billed to the dealer. Zoho Books sync comes in Step 4."
+        subtitle="Invoices for EV site surveys and installation kits, billed to the dealer. Each OEM has its own series (BB/{CLIENT}/{FY}/0001). Zoho Books sync comes in Step 4."
         actions={
           <>
             <a href={`/api/v1/invoices/export.csv${exportQs ? `?${exportQs}` : ''}`}>
@@ -161,6 +164,7 @@ export function Invoices() {
             head={
               <>
                 <Th>Invoice number</Th>
+                {showOem && <Th>OEM</Th>}
                 <Th>Booking &amp; stage</Th>
                 <Th>Dealer &amp; state</Th>
                 <Th align="right">Taxable</Th>
@@ -192,6 +196,7 @@ export function Invoices() {
                         <span className="font-data-mono text-data-mono text-on-surface-variant">{formatDate(i.createdAt)}</span>
                       </div>
                     </Td>
+                    {showOem && <Td className="font-label-ui text-label-ui text-on-surface whitespace-nowrap">{i.oem.name}</Td>}
                     <Td>
                       <div className="flex flex-col">
                         {BOOKING_ROLES.includes(user!.role) ? (

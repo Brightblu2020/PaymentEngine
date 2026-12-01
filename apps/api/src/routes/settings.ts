@@ -210,7 +210,7 @@ settingsRouter.put('/read-source', validate({ body: ReadSourceBody, query: none 
   res.json({ changed });
 });
 
-const SAMPLE_BLOCK = { bookingId: 'HND-TEST-0001', customerName: 'Test Customer', carModel: 'Honda Elevate EV', stageLabel: 'Site Survey' };
+const SAMPLE_BLOCK = { bookingId: 'HND-TEST-0001', customerName: 'Test Customer', carModel: 'Sample EV', stageLabel: 'Site Survey' };
 
 /**
  * Test email (to Mailpit in dev) as a 2-email thread demo: a sample payment request starts the
@@ -224,7 +224,9 @@ settingsRouter.post('/email/test', validate({ body: TestEmailBody, query: none }
   const to = b.to ?? req.user!.email;
   const vars: Vars = {
     booking_id: SAMPLE_BLOCK.bookingId,
-    dealer_name: 'Sample Honda',
+    dealer_name: 'Sample Dealer',
+    oem_name: 'Sample OEM',
+    oem_booking_id: SAMPLE_BLOCK.bookingId,
     customer_name: SAMPLE_BLOCK.customerName,
     stage: SAMPLE_BLOCK.stageLabel,
     amount: formatInr(g.totalPaise),
@@ -245,12 +247,12 @@ settingsRouter.post('/email/test', validate({ body: TestEmailBody, query: none }
 
   // 1) thread starter
   const first = resolveSubject(t, 'PAYMENT_REQUEST_LINK', vars, null);
-  const r1 = renderEmail(fill(t.PAYMENT_REQUEST_LINK.body, vars), { dealerName: 'Sample Honda', supportContact: t.supportContact, block });
+  const r1 = renderEmail(fill(t.PAYMENT_REQUEST_LINK.body, vars), { dealerName: 'Sample Dealer', supportContact: t.supportContact, block });
   const rootId = await sendEmail({ to: [to], subject: `[TEST] ${first.subject}`, html: r1.html, text: r1.text, template: 'TEST' });
   // 2) the chosen template as a reply in that thread
   const isStarter = THREAD_STARTERS.includes(b.template);
   const second = resolveSubject(t, b.template, vars, `[TEST] ${first.threadSubject}`);
-  const r2 = renderEmail(fill(t[b.template].body, { ...vars, thread_subject: second.threadSubject }), { dealerName: 'Sample Honda', supportContact: t.supportContact, block: isStarter ? block : undefined });
+  const r2 = renderEmail(fill(t[b.template].body, { ...vars, thread_subject: second.threadSubject }), { dealerName: 'Sample Dealer', supportContact: t.supportContact, block: isStarter ? block : undefined });
   await sendEmail({ to: [to], subject: second.subject, html: r2.html, text: r2.text, template: 'TEST', inReplyTo: rootId, references: [rootId], warning: second.warning });
   res.json({ ok: true, to, emails: 2, warning: second.warning });
 });

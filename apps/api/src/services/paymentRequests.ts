@@ -75,7 +75,7 @@ export async function previewRequest(bookingId: string, stage: StageType, channe
   };
   const template: TemplateKey = 'PAYMENT_REQUEST_LINK';
   const next = await nextSubject(bookingId, template, requestVars(block));
-  const { html } = renderEmail(fill(next.templates[template].body, next.vars), { dealerName: s.booking.dealer.name, supportContact: next.templates.supportContact, block });
+  const { html } = renderEmail(fill(next.templates[template].body, next.vars), { dealerName: s.booking.dealer.name, supportContact: next.vars.support_contact ?? next.templates.supportContact, brand: next.vars.oem_name || undefined, block });
   return {
     allowed: check.allowed && !open && oem.status === 'ACTIVE',
     reason: oem.status !== 'ACTIVE' ? `${oem.name} is ${oem.status.toLowerCase()}: no new payment requests` : !check.allowed ? check.message : open ? 'An open payment link already exists for this stage' : null,

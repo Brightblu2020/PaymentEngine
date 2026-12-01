@@ -78,9 +78,9 @@ export function Login() {
                 Payment Engine
               </span>
             </div>
-            <h1 className="font-headline-md text-headline-md text-white mb-1">Honda EV Charging Operations</h1>
+            <h1 className="font-headline-md text-headline-md text-white mb-1">EV Charging Operations</h1>
             <p className="font-body-sm text-body-sm text-on-surface-variant max-w-sm">
-              Internal gateway for Honda EV home-charger survey &amp; installation kit collections.
+              Internal gateway for EV home-charger survey &amp; installation kit collections from OEM dealerships.
             </p>
           </div>
 

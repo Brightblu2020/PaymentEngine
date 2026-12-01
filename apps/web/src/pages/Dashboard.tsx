@@ -5,6 +5,7 @@ import { Button, Card, CardHeader, DualKpiTile, Icon, StatusChip, Table, Td, Th,
 import { Money, Num } from '../components/CountUp';
 import { api, type Dashboard as DashboardData, type PaymentRow } from '../lib/api';
 import { daysSince, formatCount, formatDate, formatDateTime, formatINR, initials } from '../lib/format';
+import { useOem } from '../lib/oem';
 
 function StageChip({ row }: { row: PaymentRow }) {
   if (row.stage === 'SURVEY') {
@@ -94,6 +95,7 @@ function DealerCell({ r }: { r: PaymentRow }) {
 }
 
 export function Dashboard() {
+  const { selectedOem } = useOem();
   const { user } = useAuth();
   const navigate = useNavigate();
   const [data, setData] = useState<DashboardData | null>(null);
@@ -140,7 +142,7 @@ export function Dashboard() {
           <div className="flex flex-col">
             <h1 className="font-headline-md text-headline-md text-on-surface tracking-tight">Payment Engine Overview</h1>
             <span className="font-label-caps text-label-caps text-secondary tracking-wider mt-0.5">
-              HONDA EV HOME-CHARGER COLLECTIONS • 2-STAGE PAYMENT WORKFLOW
+              {(selectedOem ? `${selectedOem.name} EV` : 'ALL OEMS').toUpperCase()} HOME-CHARGER COLLECTIONS • 2-STAGE PAYMENT WORKFLOW
             </span>
           </div>
         </div>
@@ -336,6 +338,7 @@ export function Dashboard() {
           head={
             <>
               <Th>Booking ID</Th>
+              {!selectedOem && <Th>OEM</Th>}
               <Th>Customer &amp; Dealer</Th>
               <Th>Stage</Th>
               <Th align="right">Amount</Th>
@@ -354,6 +357,7 @@ export function Dashboard() {
             return (
               <Tr key={r.id}>
                 <Td className="font-data-mono text-data-mono text-on-surface-variant whitespace-nowrap">{r.bookingId}</Td>
+                {!selectedOem && <Td className="font-label-ui text-label-ui text-on-surface whitespace-nowrap">{r.oemName}</Td>}
                 <Td>
                   <div className="flex flex-col">
                     <span className="font-medium text-on-surface">{r.customerName}</span>

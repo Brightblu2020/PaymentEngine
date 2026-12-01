@@ -38,6 +38,7 @@ export type PaymentRow = {
   /** OEM booking ID (shown); `publicId` is used in links. */
   bookingId: string;
   publicId: string;
+  oemName: string;
   customerName: string;
   carModel: string | null;
   dealerName: string;
@@ -88,6 +89,7 @@ export type BookingListItem = {
   publicId: string;
   /** The OEM's booking ID (shown to users). */
   oemBookingId: string;
+  oem: { id: string; name: string; code: string };
   customerName: string | null;
   phone: string | null;
   carModel: string | null;
@@ -251,6 +253,7 @@ export type InvoiceRow = {
   invoiceNumber: string;
   bookingId: string;
   publicId: string;
+  oem: { id: string; name: string; code: string };
   stage: StageType;
   dealer: { name: string; state: string | null; gstin: string | null };
   taxablePaise: number;
@@ -287,6 +290,7 @@ export type RefundRow = {
   stage: StageType;
   bookingId: string;
   publicId: string;
+  oemName: string;
   customerName: string;
   dealerName: string;
   selfApproved: boolean;

@@ -4,7 +4,7 @@ import { requireRole } from '../auth/middleware.js';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { none, validate } from '../lib/validate.js';
-import { resolveBooking } from '../services/bookingRef.js';
+import { assertAccessTo, resolveBookingFor } from '../services/bookingRef.js';
 import { cancelRequest, createPaymentRequest, previewRequest, resendRequest } from '../services/paymentRequests.js';
 
 const WRITE = requireRole('ADMIN', 'MANAGER', 'OPERATIONS');
@@ -23,14 +23,14 @@ export const stageRequestRouter = Router({ mergeParams: true });
 stageRequestRouter.get('/preview', WRITE, validate({ params: StageParams, query: PreviewQuery }), async (req, res) => {
   const { id, stage } = StageParams.parse(req.params);
   const q = PreviewQuery.parse(req.query);
-  const b = await resolveBooking(id);
+  const b = await resolveBookingFor(req, id);
   res.json(await previewRequest(b.id, stage, q.channel, q.gst_mode));
 });
 
 stageRequestRouter.post('/', WRITE, validate({ params: StageParams, body: CreateBody, query: none }), async (req, res) => {
   const { id, stage } = StageParams.parse(req.params);
   const body = req.body as z.infer<typeof CreateBody>;
-  const b = await resolveBooking(id);
+  const b = await resolveBookingFor(req, id);
   const r = await createPaymentRequest({ bookingId: b.id, stage, channel: body.channel, gstMode: body.gst_mode, actor: req.user!, ip: req.ip });
   res.status(201).json(r);
 });
@@ -39,11 +39,13 @@ stageRequestRouter.post('/', WRITE, validate({ params: StageParams, body: Create
 export const paymentRequestRouter = Router();
 
 paymentRequestRouter.post('/:id/resend', WRITE, validate({ params: IdParams, query: none }), async (req, res) => {
+  await assertAccessTo(req, 'request', String(req.params.id));
   await resendRequest(String(req.params.id), req.user!, req.ip);
   res.json({ ok: true });
 });
 
 paymentRequestRouter.post('/:id/cancel', WRITE, validate({ params: IdParams, body: CancelBody, query: none }), async (req, res) => {
+  await assertAccessTo(req, 'request', String(req.params.id));
   const b = req.body as z.infer<typeof CancelBody>;
   await cancelRequest(String(req.params.id), b.reason, req.user!, req.ip, b.includeReasonInEmail);
   res.json({ ok: true });

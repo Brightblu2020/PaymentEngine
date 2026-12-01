@@ -24,7 +24,8 @@ export const ReportFilters = z
     dealerId: z.string().uuid().optional(),
   })
   .strict();
-export type Filters = z.infer<typeof ReportFilters>;
+/** Report filters plus the caller's OEM scope (switcher + user access; null = all OEMs). */
+export type Filters = z.infer<typeof ReportFilters> & { oemIds?: string[] | null };
 
 type ColType = 'text' | 'date' | 'datetime' | 'money' | 'number';
 type Col = { key: string; label: string; type: ColType };
@@ -67,8 +68,10 @@ type Def = {
 const stageName = (s: string) => (s === 'SURVEY' ? 'Survey' : 'Installation Kit');
 /** Booking-level filters (dealer, charger SKU). */
 const bookingWhere = (f: Filters): Prisma.BookingWhereInput | undefined =>
-  f.dealerId || f.skuId ? { ...(f.dealerId ? { dealerId: f.dealerId } : {}), ...(f.skuId ? { chargerSkuId: f.skuId } : {}) } : undefined;
-const BOOKING_SKU = { include: { dealer: { select: { name: true } }, chargerSku: { select: { skuCode: true, modelName: true } } } } as const;
+  f.dealerId || f.skuId || f.oemIds
+    ? { ...(f.dealerId ? { dealerId: f.dealerId } : {}), ...(f.skuId ? { chargerSkuId: f.skuId } : {}), ...(f.oemIds ? { oemId: { in: f.oemIds } } : {}) }
+    : undefined;
+const BOOKING_SKU = { include: { oem: { select: { name: true } }, dealer: { select: { name: true } }, chargerSku: { select: { skuCode: true, modelName: true } } } } as const;
 const skuLabel = (s: { skuCode: string; modelName: string }) => `${s.skuCode} – ${s.modelName}`;
 
 function paymentWhere(f: Filters): Prisma.PaymentWhereInput {
@@ -101,9 +104,9 @@ const DEFS: Record<ReportType, Def> = {
       { key: 'month', label: 'Collected this month (₹)', type: 'money' },
     ],
     totalKeys: ['open', 'survey', 'kit', 'total', 'a0', 'a8', 'a16', 'a30', 'followUps', 'month'],
-    count: async (f) => (await dealerDues(duesFilters(f), { limit: 1 })).total,
+    count: async (f) => (await dealerDues(duesFilters(f), { limit: 1, oemIds: f.oemIds ?? null })).total,
     rows: async (f, skip, take) =>
-      (await dealerDues(duesFilters(f), { limit: take, offset: skip })).items.map((d) => ({
+      (await dealerDues(duesFilters(f), { limit: take, offset: skip, oemIds: f.oemIds ?? null })).items.map((d) => ({
         dealer: d.dealerName,
         code: d.dealerCode,
         city: d.city,
@@ -127,6 +130,7 @@ const DEFS: Record<ReportType, Def> = {
       { key: 'paymentId', label: 'Razorpay payment', type: 'text' },
       { key: 'bookingId', label: 'Booking ID', type: 'text' },
       { key: 'dealer', label: 'Dealer', type: 'text' },
+      { key: 'oem', label: 'OEM', type: 'text' },
       { key: 'stage', label: 'Stage', type: 'text' },
       { key: 'sku', label: 'Charger SKU', type: 'text' },
       { key: 'method', label: 'Method', type: 'text' },
@@ -150,6 +154,7 @@ const DEFS: Record<ReportType, Def> = {
         paymentId: p.razorpayPaymentId,
         bookingId: p.bookingStage.booking.oemBookingId,
         dealer: p.bookingStage.booking.dealer.name,
+        oem: p.bookingStage.booking.oem.name,
         stage: stageName(p.bookingStage.stage),
         sku: skuLabel(p.bookingStage.booking.chargerSku),
         method: p.method,
@@ -168,6 +173,7 @@ const DEFS: Record<ReportType, Def> = {
       { key: 'dealer', label: 'Dealer', type: 'text' },
       { key: 'gstin', label: 'Dealer GSTIN', type: 'text' },
       { key: 'state', label: 'Dealer state', type: 'text' },
+      { key: 'oem', label: 'OEM', type: 'text' },
       { key: 'stage', label: 'Stage', type: 'text' },
       { key: 'sku', label: 'Charger SKU', type: 'text' },
       { key: 'taxable', label: 'Taxable (₹)', type: 'money' },
@@ -189,6 +195,7 @@ const DEFS: Record<ReportType, Def> = {
         dealer: i.dealer.name,
         gstin: i.dealer.gstin,
         state: i.dealer.state,
+        oem: i.bookingStage.booking.oem.name,
         stage: stageName(i.bookingStage.stage),
         sku: skuLabel(i.bookingStage.booking.chargerSku),
         taxable: toPaise(i.taxablePaise),
@@ -208,6 +215,7 @@ const DEFS: Record<ReportType, Def> = {
       { key: 'paymentId', label: 'Razorpay payment', type: 'text' },
       { key: 'bookingId', label: 'Booking ID', type: 'text' },
       { key: 'dealer', label: 'Dealer', type: 'text' },
+      { key: 'oem', label: 'OEM', type: 'text' },
       { key: 'stage', label: 'Stage', type: 'text' },
       { key: 'amount', label: 'Amount (₹)', type: 'money' },
       { key: 'status', label: 'Status', type: 'text' },
@@ -224,7 +232,7 @@ const DEFS: Record<ReportType, Def> = {
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
           skip,
           take,
-          include: { requestedBy: true, approvedBy: true, payment: { include: { bookingStage: { include: { booking: { include: { dealer: true } } } } } } },
+          include: { requestedBy: true, approvedBy: true, payment: { include: { bookingStage: { include: { booking: { include: { dealer: true, oem: { select: { name: true } } } } } } } } },
         })
       ).map((r) => ({
         date: r.createdAt.toISOString(),
@@ -232,6 +240,7 @@ const DEFS: Record<ReportType, Def> = {
         paymentId: r.payment.razorpayPaymentId,
         bookingId: r.payment.bookingStage.booking.oemBookingId,
         dealer: r.payment.bookingStage.booking.dealer.name,
+        oem: r.payment.bookingStage.booking.oem.name,
         stage: stageName(r.payment.bookingStage.stage),
         amount: toPaise(r.amountPaise),
         status: r.status,
@@ -243,7 +252,7 @@ const DEFS: Record<ReportType, Def> = {
 
   settlements: {
     title: 'Razorpay settlements',
-    note: 'Synced by reconciliation. Stage, channel and dealer filters do not apply.',
+    note: 'Synced by reconciliation. Settlements span all OEMs; stage, dealer, SKU and OEM filters do not apply.',
     columns: [
       { key: 'date', label: 'Settled (IST)', type: 'datetime' },
       { key: 'id', label: 'Settlement', type: 'text' },
@@ -280,6 +289,7 @@ const DEFS: Record<ReportType, Def> = {
       { key: 'bookingId', label: 'Booking ID', type: 'text' },
       { key: 'customer', label: 'Customer', type: 'text' },
       { key: 'dealer', label: 'Dealer', type: 'text' },
+      { key: 'oem', label: 'OEM', type: 'text' },
       { key: 'stage', label: 'Stage', type: 'text' },
       { key: 'sends', label: 'Times sent', type: 'number' },
       { key: 'amount', label: 'Amount (₹)', type: 'money' },
@@ -293,7 +303,7 @@ const DEFS: Record<ReportType, Def> = {
           orderBy: [{ lastSentAt: 'asc' }, { id: 'asc' }],
           skip,
           take,
-          include: { bookingStage: { include: { booking: { include: { dealer: true } } } } },
+          include: { bookingStage: { include: { booking: { include: { dealer: true, oem: { select: { name: true } } } } } } },
         })
       ).map((r) => ({
         sentAt: r.lastSentAt?.toISOString() ?? null,
@@ -301,6 +311,7 @@ const DEFS: Record<ReportType, Def> = {
         bookingId: r.bookingStage.booking.oemBookingId,
         customer: r.bookingStage.booking.customerName,
         dealer: r.bookingStage.booking.dealer.name,
+        oem: r.bookingStage.booking.oem.name,
         stage: stageName(r.bookingStage.stage),
         sends: r.sendCount,
         amount: toPaise(r.amountPaise),
@@ -317,6 +328,7 @@ function invoiceWhere(f: Filters): Prisma.InvoiceWhereInput {
   return {
     createdAt: { gte: r.from, lt: r.to },
     ...(f.dealerId ? { dealerId: f.dealerId } : {}),
+    ...(f.oemIds ? { oemId: { in: f.oemIds } } : {}),
     ...(f.stage || f.skuId ? { bookingStage: { ...(f.stage ? { stage: f.stage } : {}), ...(f.skuId ? { booking: { chargerSkuId: f.skuId } } : {}) } } : {}),
   };
 }
@@ -415,7 +427,7 @@ export async function streamCsv(type: ReportType, f: Filters, res: Response) {
 }
 
 /** Server-side PDF: header, filters, generated by/at, table, totals row, page numbers. */
-export async function streamPdf(type: ReportType, f: Filters, res: Response, generatedBy: string, dealerName?: string | null, skuName?: string | null) {
+export async function streamPdf(type: ReportType, f: Filters, res: Response, generatedBy: string, dealerName?: string | null, skuName?: string | null, oemName?: string | null) {
   const def = DEFS[type];
   const r = range(f);
   const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 36, bufferPages: true });
@@ -435,6 +447,7 @@ export async function streamPdf(type: ReportType, f: Filters, res: Response, gen
       `Period: ${fmtDate(r.from)} to ${fmtDate(new Date(r.to.getTime() - 1))}`,
       f.stage ? `Stage: ${stageName(f.stage)}` : null,
       skuName ? `Charger SKU: ${skuName}` : null,
+      `OEM: ${oemName ?? 'All OEMs'}`,
       dealerName ? `Dealer: ${dealerName}` : null,
     ].filter(Boolean);
     doc.fontSize(8).fillColor('#555').text(`${filters.join('  •  ')}   |   Generated by ${generatedBy} on ${fmtDateTime(new Date())} IST`, 36, 76, { width });

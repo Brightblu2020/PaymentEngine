@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/db.js';
+import { getOemScope, scopeSql, scopeWhere } from '../services/oemScope.js';
 import { toPaise } from '../lib/money.js';
 import { none, validate } from '../lib/validate.js';
 
@@ -23,7 +24,7 @@ const requestInclude = {
       status: true,
       paidAt: true,
       booking: {
-        select: { publicId: true, oemBookingId: true, customerName: true, carModel: true, city: true, dealer: { select: { name: true } }, oemDealer: { select: { oemDealerCode: true } } },
+        select: { publicId: true, oemBookingId: true, oem: { select: { name: true, code: true } }, customerName: true, carModel: true, city: true, dealer: { select: { name: true } }, oemDealer: { select: { oemDealerCode: true } } },
       },
     },
   },
@@ -41,34 +42,42 @@ const n = (v: Num) => (v == null ? 0 : Number(v));
  *  - now (point in time): pending requests, pending > 7 days, open reconciliation mismatches,
  *    refunds awaiting approval.
  */
-export async function periodBlocks(now = new Date()) {
+export async function periodBlocks(now = new Date(), oemIds: string[] | null = null) {
   const [r] = await prisma.$queryRaw<Record<string, Num>[]>(Prisma.sql`
     WITH b AS (
       SELECT
         (date_trunc('day',   ${now}::timestamptz AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata') AS d0,
         (date_trunc('month', ${now}::timestamptz AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata') AS m0,
         ${now}::timestamptz AS t1
-    )
+    ),
+    -- OEM scope (switcher + user access): every figure below reads these scoped sets.
+    sb AS (SELECT id FROM bookings WHERE ${scopeSql(oemIds, 'oem_id')}),
+    ss AS (SELECT id FROM booking_stages WHERE booking_id IN (SELECT id FROM sb)),
+    pr AS (SELECT * FROM payment_requests WHERE booking_stage_id IN (SELECT id FROM ss)),
+    pa AS (SELECT * FROM payments WHERE booking_stage_id IN (SELECT id FROM ss)),
+    rf AS (SELECT * FROM refunds WHERE payment_id IN (SELECT id FROM pa)),
+    bk AS (SELECT * FROM bookings WHERE id IN (SELECT id FROM sb)),
+    ri AS (SELECT * FROM reconciliation_items WHERE ${oemIds ? Prisma.sql`booking_id IN (SELECT id FROM sb)` : Prisma.sql`TRUE`})
     SELECT
-      (SELECT count(*) FROM payment_requests, b WHERE send_count > 0 AND created_at >= d0 AND created_at <= t1) AS req_today,
-      (SELECT count(*) FROM payment_requests, b WHERE send_count > 0 AND created_at >= m0 AND created_at <= t1) AS req_month,
-      (SELECT count(*) FROM payments, b WHERE status <> 'FAILED' AND captured_at >= d0 AND captured_at <= t1) AS pay_today_n,
-      (SELECT coalesce(sum(amount_paise), 0) FROM payments, b WHERE status <> 'FAILED' AND captured_at >= d0 AND captured_at <= t1) AS pay_today,
-      (SELECT count(*) FROM payments, b WHERE status <> 'FAILED' AND captured_at >= m0 AND captured_at <= t1) AS pay_month_n,
-      (SELECT coalesce(sum(amount_paise), 0) FROM payments, b WHERE status <> 'FAILED' AND captured_at >= m0 AND captured_at <= t1) AS pay_month,
-      (SELECT count(*) FROM refunds, b WHERE status = 'PROCESSED' AND processed_at >= d0 AND processed_at <= t1) AS ref_today_n,
-      (SELECT coalesce(sum(amount_paise), 0) FROM refunds, b WHERE status = 'PROCESSED' AND processed_at >= d0 AND processed_at <= t1) AS ref_today,
-      (SELECT count(*) FROM refunds, b WHERE status = 'PROCESSED' AND processed_at >= m0 AND processed_at <= t1) AS ref_month_n,
-      (SELECT coalesce(sum(amount_paise), 0) FROM refunds, b WHERE status = 'PROCESSED' AND processed_at >= m0 AND processed_at <= t1) AS ref_month,
-      (SELECT count(*) FROM bookings, b WHERE created_at >= d0 AND created_at <= t1) AS book_today,
-      (SELECT count(*) FROM bookings, b WHERE created_at >= m0 AND created_at <= t1) AS book_month,
-      (SELECT count(*) FROM payment_requests WHERE status = 'SENT') AS pend_n,
-      (SELECT coalesce(sum(amount_paise), 0) FROM payment_requests WHERE status = 'SENT') AS pend,
-      (SELECT count(*) FROM payment_requests, b WHERE status = 'SENT' AND created_at < t1 - interval '7 days') AS old_n,
-      (SELECT coalesce(sum(amount_paise), 0) FROM payment_requests, b WHERE status = 'SENT' AND created_at < t1 - interval '7 days') AS old,
-      (SELECT count(*) FROM reconciliation_items WHERE status = 'OPEN') AS recon_open,
-      (SELECT count(*) FROM refunds WHERE status = 'REQUESTED') AS ref_wait_n,
-      (SELECT coalesce(sum(amount_paise), 0) FROM refunds WHERE status = 'REQUESTED') AS ref_wait
+      (SELECT count(*) FROM pr, b WHERE send_count > 0 AND created_at >= d0 AND created_at <= t1) AS req_today,
+      (SELECT count(*) FROM pr, b WHERE send_count > 0 AND created_at >= m0 AND created_at <= t1) AS req_month,
+      (SELECT count(*) FROM pa, b WHERE status <> 'FAILED' AND captured_at >= d0 AND captured_at <= t1) AS pay_today_n,
+      (SELECT coalesce(sum(amount_paise), 0) FROM pa, b WHERE status <> 'FAILED' AND captured_at >= d0 AND captured_at <= t1) AS pay_today,
+      (SELECT count(*) FROM pa, b WHERE status <> 'FAILED' AND captured_at >= m0 AND captured_at <= t1) AS pay_month_n,
+      (SELECT coalesce(sum(amount_paise), 0) FROM pa, b WHERE status <> 'FAILED' AND captured_at >= m0 AND captured_at <= t1) AS pay_month,
+      (SELECT count(*) FROM rf, b WHERE status = 'PROCESSED' AND processed_at >= d0 AND processed_at <= t1) AS ref_today_n,
+      (SELECT coalesce(sum(amount_paise), 0) FROM rf, b WHERE status = 'PROCESSED' AND processed_at >= d0 AND processed_at <= t1) AS ref_today,
+      (SELECT count(*) FROM rf, b WHERE status = 'PROCESSED' AND processed_at >= m0 AND processed_at <= t1) AS ref_month_n,
+      (SELECT coalesce(sum(amount_paise), 0) FROM rf, b WHERE status = 'PROCESSED' AND processed_at >= m0 AND processed_at <= t1) AS ref_month,
+      (SELECT count(*) FROM bk, b WHERE created_at >= d0 AND created_at <= t1) AS book_today,
+      (SELECT count(*) FROM bk, b WHERE created_at >= m0 AND created_at <= t1) AS book_month,
+      (SELECT count(*) FROM pr WHERE status = 'SENT') AS pend_n,
+      (SELECT coalesce(sum(amount_paise), 0) FROM pr WHERE status = 'SENT') AS pend,
+      (SELECT count(*) FROM pr, b WHERE status = 'SENT' AND created_at < t1 - interval '7 days') AS old_n,
+      (SELECT coalesce(sum(amount_paise), 0) FROM pr, b WHERE status = 'SENT' AND created_at < t1 - interval '7 days') AS old,
+      (SELECT count(*) FROM ri WHERE status = 'OPEN') AS recon_open,
+      (SELECT count(*) FROM rf WHERE status = 'REQUESTED') AS ref_wait_n,
+      (SELECT coalesce(sum(amount_paise), 0) FROM rf WHERE status = 'REQUESTED') AS ref_wait
     FROM b`);
   const v = (k: string) => n(r?.[k] ?? 0);
   const period = (p: 'today' | 'month') => ({
@@ -91,7 +100,7 @@ export async function periodBlocks(now = new Date()) {
 }
 
 /** Follow-ups whose next date is today or earlier (IST) and that no later follow-up for the same dealer has replaced. */
-export async function followUpsDue(now = new Date()) {
+export async function followUpsDue(now = new Date(), oemIds: string[] | null = null) {
   const rows = await prisma.$queryRaw<{ id: string; dealer_id: string; dealer_name: string; booking_id: string | null; public_id: string | null; type: string; note: string | null; next_follow_up_date: Date; created_by: string | null }[]>(Prisma.sql`
     SELECT f.id, f.dealer_id, d.name AS dealer_name, b.oem_booking_id AS booking_id, b.public_id, f.type, f.note, f.next_follow_up_date, u.name AS created_by
     FROM follow_ups f
@@ -100,31 +109,34 @@ export async function followUpsDue(now = new Date()) {
     LEFT JOIN bookings b ON b.id = f.booking_id
     WHERE f.next_follow_up_date <= (${now}::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
       AND NOT EXISTS (SELECT 1 FROM follow_ups g WHERE g.dealer_id = f.dealer_id AND g.created_at > f.created_at)
+      -- In an OEM scope: follow-ups on that OEM's bookings, or dealer-level ones for dealers linked to it.
+      AND (${oemIds ? Prisma.sql`(b.oem_id = ANY(${oemIds}::uuid[]) OR (f.booking_id IS NULL AND EXISTS (SELECT 1 FROM oem_dealers od WHERE od.dealer_id = f.dealer_id AND od.oem_id = ANY(${oemIds}::uuid[]))))` : Prisma.sql`TRUE`})
     ORDER BY f.next_follow_up_date ASC
     LIMIT 10`);
   return rows.map((r) => ({ id: r.id, dealerId: r.dealer_id, dealerName: r.dealer_name, bookingId: r.booking_id, publicId: r.public_id, type: r.type, note: r.note, dueDate: r.next_follow_up_date.toISOString().slice(0, 10), createdBy: r.created_by }));
 }
 
-export async function getDashboard(now = new Date()) {
+export async function getDashboard(now = new Date(), oemIds: string[] | null = null) {
+  const inScope = scopeWhere.request(oemIds);
   const followUpCutoff = new Date(now.getTime() - FOLLOW_UP_DAYS * DAY_MS);
 
   const [blocks, followUps, recent, stageCounts, overdueCount, dueFollowUps] = await Promise.all([
-    periodBlocks(now),
+    periodBlocks(now, oemIds),
     prisma.paymentRequest.findMany({
-      where: { status: 'SENT', lastSentAt: { lt: followUpCutoff } },
+      where: { status: 'SENT', lastSentAt: { lt: followUpCutoff }, ...inScope },
       orderBy: { lastSentAt: 'asc' },
       take: 20,
       include: requestInclude,
     }),
     prisma.paymentRequest.findMany({
-      where: { status: { not: 'CREATED' } },
+      where: { status: { not: 'CREATED' }, ...inScope },
       orderBy: [{ lastSentAt: 'desc' }, { createdAt: 'desc' }],
       take: 10,
       include: requestInclude,
     }),
-    prisma.bookingStage.groupBy({ by: ['stage', 'status'], _count: true }),
-    prisma.paymentRequest.count({ where: { status: 'SENT', lastSentAt: { lt: followUpCutoff } } }),
-    followUpsDue(now),
+    prisma.bookingStage.groupBy({ by: ['stage', 'status'], where: scopeWhere.stage(oemIds), _count: true }),
+    prisma.paymentRequest.count({ where: { status: 'SENT', lastSentAt: { lt: followUpCutoff }, ...inScope } }),
+    followUpsDue(now, oemIds),
   ]);
 
   const countOf = (stage: string, status: string) =>
@@ -134,6 +146,7 @@ export async function getDashboard(now = new Date()) {
     id: r.id,
     bookingId: r.bookingStage.booking.oemBookingId,
     publicId: r.bookingStage.booking.publicId,
+    oemName: r.bookingStage.booking.oem.name,
     customerName: r.bookingStage.booking.customerName,
     carModel: r.bookingStage.booking.carModel,
     dealerName: r.bookingStage.booking.dealer.name,
@@ -170,6 +183,6 @@ export type DashboardPayload = Awaited<ReturnType<typeof getDashboard>>;
 
 export const dashboardRouter = Router();
 
-dashboardRouter.get('/', validate({ query: none }), async (_req, res) => {
-  res.json(await getDashboard());
+dashboardRouter.get('/', validate({ query: none }), async (req, res) => {
+  res.json(await getDashboard(new Date(), (await getOemScope(req)).ids));
 });

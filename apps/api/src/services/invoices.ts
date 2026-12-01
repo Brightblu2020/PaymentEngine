@@ -69,12 +69,13 @@ export const invoiceLineDescription = (stage: StageType, base: string, chargerSk
 
 /** Creates the invoice in Zoho Books through the adapter. Mock: no-op, invoice stays PENDING. */
 async function pushInvoiceToZoho(invoiceId: string) {
-  const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { dealer: true, bookingStage: { include: { booking: { include: { chargerSku: true } } } } } });
+  const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { oem: true, dealer: true, bookingStage: { include: { booking: { include: { chargerSku: true } } } } } });
   const { zohoInvoiceId } = await zoho().createInvoice({
     invoiceNumber: inv.invoiceNumber,
     date: inv.createdAt,
+    oem: { name: inv.oem.name, code: inv.oem.code, invoiceClientCode: inv.oem.invoiceClientCode },
     dealer: { name: inv.dealer.name, gstin: inv.dealer.gstin, state: inv.dealer.state, emails: inv.dealer.emails },
-    lineDescription: invoiceLineDescription(inv.bookingStage.stage, `${STAGE_LABEL[inv.bookingStage.stage]} - booking ${inv.bookingStage.booking.oemBookingId}`, invoiceSkuText(inv.bookingStage.booking.chargerSku)),
+    lineDescription: invoiceLineDescription(inv.bookingStage.stage, `${inv.oem.name} ${STAGE_LABEL[inv.bookingStage.stage]} - booking ${inv.bookingStage.booking.oemBookingId}`, invoiceSkuText(inv.bookingStage.booking.chargerSku)),
     taxablePaise: toPaise(inv.taxablePaise),
     cgstPaise: toPaise(inv.cgstPaise),
     sgstPaise: toPaise(inv.sgstPaise),
@@ -91,7 +92,7 @@ async function pushInvoiceToZoho(invoiceId: string) {
 
 /** Placeholder PDF until Zoho provides the real one (Step 4). */
 async function renderInvoicePdf(invoiceId: string): Promise<Buffer> {
-  const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { dealer: true, bookingStage: { include: { booking: { include: { chargerSku: true } } } }, payment: true } });
+  const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { oem: true, dealer: true, bookingStage: { include: { booking: { include: { chargerSku: true } } } }, payment: true } });
   const doc = new PDFDocument({ size: 'A4', margin: 50 });
   const chunks: Buffer[] = [];
   doc.on('data', (c: Buffer) => chunks.push(c));
@@ -105,7 +106,7 @@ async function renderInvoicePdf(invoiceId: string): Promise<Buffer> {
   if (company.gstin) doc.text(`GSTIN: ${company.gstin}  PAN: ${company.pan}`);
   if (company.address) doc.text([company.address, company.city, company.pincode].filter(Boolean).join(', '));
   doc.text(`State: ${company.stateName} (${company.stateCode})  Reverse charge: No`).moveDown();
-  doc.text(`Invoice number: ${inv.invoiceNumber}`).text(`Date: ${inv.createdAt.toISOString().slice(0, 10)}`).text(`Booking: ${inv.bookingStage.booking.oemBookingId} (${inv.bookingStage.booking.publicId})`).moveDown();
+  doc.text(`Invoice number: ${inv.invoiceNumber}`).text(`Date: ${inv.createdAt.toISOString().slice(0, 10)}`).text(`Booking: ${inv.bookingStage.booking.oemBookingId} (${inv.bookingStage.booking.publicId}) • OEM: ${inv.oem.name}`).moveDown();
   doc.fontSize(11).text('Bill to').fontSize(10).text(inv.dealer.name).text(inv.dealer.billingAddress ?? '').text(`GSTIN: ${inv.dealer.gstin ?? '-'}`).text(`State: ${inv.dealer.state ?? '-'}`).moveDown();
   const line = (k: string, v: string) => doc.text(k, { continued: true }).text(v, { align: 'right' });
   const stg = inv.bookingStage.stage;

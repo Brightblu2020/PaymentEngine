@@ -41,9 +41,10 @@ export function resolveSubject(t: Templates, template: TemplateKey, vars: Vars, 
   return { subject: `Re: ${threadSubject}`, threadSubject, warning: null };
 }
 
-async function baseVars(t: Templates): Promise<Vars> {
+/** Shared placeholders. The OEM's support contact overrides the global one when set. */
+async function baseVars(t: Templates, oemSupportContact?: string | null): Promise<Vars> {
   const c = await getCompany();
-  return { support_contact: t.supportContact, company_name: c.tradeName || c.legalName || 'BrightBlu', date: istDate() };
+  return { support_contact: oemSupportContact || t.supportContact, company_name: c.tradeName || c.legalName || 'BrightBlu', date: istDate() };
 }
 
 /**
@@ -69,15 +70,15 @@ export async function sendBookingEmail(input: {
   return prisma.$transaction(
     async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`email-thread:${input.bookingId}`}))`;
-      const b = await tx.booking.findUnique({ where: { id: input.bookingId }, include: { dealer: true } });
+      const b = await tx.booking.findUnique({ where: { id: input.bookingId }, include: { dealer: true, oem: { select: { name: true, supportContact: true } } } });
       if (!b) throw new HttpError(404, 'NOT_FOUND', `Booking ${input.bookingId} not found`);
       const t = await loadTemplates();
-      const vars: Vars = { ...(await baseVars(t)), booking_id: b.oemBookingId, dealer_name: b.dealer.name, customer_name: b.customerName ?? '', ...input.vars };
+      const vars: Vars = { ...(await baseVars(t, b.oem.supportContact)), booking_id: b.oemBookingId, oem_booking_id: b.oemBookingId, oem_name: b.oem.name, dealer_name: b.dealer.name, customer_name: b.customerName ?? '', ...input.vars };
       const { subject, threadSubject, warning } = resolveSubject(t, input.template, vars, b.emailThreadSubject);
       if (warning) console.warn(`[email] ${b.oemBookingId} ${input.template}: ${warning}`);
 
       const body = (input.prefix ?? '') + fill(t[input.template].body, { ...vars, thread_subject: threadSubject }) + (input.suffix ?? '');
-      const { html, text } = renderEmail(body, { dealerName: b.dealer.name, supportContact: t.supportContact, block: input.block });
+      const { html, text } = renderEmail(body, { dealerName: b.dealer.name, supportContact: vars.support_contact ?? t.supportContact, block: input.block, brand: b.oem.name });
       const chain = (b.emailThreadReferences ?? '').split(/\s+/).filter(Boolean);
 
       const messageId = await sendEmail({
@@ -108,8 +109,8 @@ export async function sendBookingEmail(input: {
 
 /** Subject the next email of this booking would get (used by the Send panel preview). */
 export async function nextSubject(bookingId: string, template: TemplateKey, vars: Vars) {
-  const b = await prisma.booking.findUnique({ where: { id: bookingId }, include: { dealer: true } });
+  const b = await prisma.booking.findUnique({ where: { id: bookingId }, include: { dealer: true, oem: { select: { name: true, supportContact: true } } } });
   const t = await loadTemplates();
-  const all: Vars = { ...(await baseVars(t)), booking_id: b?.oemBookingId ?? '', dealer_name: b?.dealer.name ?? '', ...vars };
+  const all: Vars = { ...(await baseVars(t, b?.oem.supportContact)), booking_id: b?.oemBookingId ?? '', oem_booking_id: b?.oemBookingId ?? '', oem_name: b?.oem.name ?? '', dealer_name: b?.dealer.name ?? '', ...vars };
   return { ...resolveSubject(t, template, all, b?.emailThreadSubject ?? null), templates: t, vars: all };
 }

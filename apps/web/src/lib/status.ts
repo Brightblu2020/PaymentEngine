@@ -79,4 +79,3 @@ export const INDIAN_STATES = [
   'Uttar Pradesh', 'Uttarakhand', 'West Bengal',
 ];
 
-export const CAR_MODELS = ['Honda Elevate EV', 'Honda e:Ny1'];
