@@ -120,9 +120,11 @@ enum CommissioningPhotoType {
 }
 
 /// Where the charger serial came from: read over BLE or typed in by the engineer.
+/// BLE is kept for old rows only; the app now sends MANUAL (typed from the label) or BARCODE (scanned from the label).
 enum SerialSource {
   BLE
   MANUAL
+  BARCODE
 }
 
 model User {

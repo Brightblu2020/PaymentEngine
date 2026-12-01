@@ -145,11 +145,11 @@ describe('GET /config', () => {
     const r = await get('/config');
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ minAppVersion: '1.0.0', voltageRange: { min: 207, max: 253 }, neLimitV: 2, photoRules: { maxBytes: 2097152 } });
-    expect(r.body.skus.map((s: { code: string }) => s.code)).toEqual(['JH7-HONDA-SP', 'JH7-HONDA-SP-W', 'JH11-HONDA-TP', 'JH22-HONDA-TP']);
+    expect(r.body.skus.map((s: { code: string }) => s.code)).toEqual(['DB03SBB', 'JH07SBB-W-E', 'JH11SBB-W-E']);
   });
   it('returns the saved setting', async () => {
     await prisma.setting.create({
-      data: { key: 'commissioning_config', value: { minAppVersion: '1.2.0', voltageRange: { min: 200, max: 250 }, neLimitV: 1.5, skus: [{ code: 'JH7-HONDA-SP', label: 'JH7', models: ['JOLTHOME7'] }], photoRules: { maxBytes: 1000000 } } },
+      data: { key: 'commissioning_config', value: { minAppVersion: '1.2.0', voltageRange: { min: 200, max: 250 }, neLimitV: 1.5, skus: [{ code: 'JH07SBB-W-E', label: 'JH07', models: ['JOLTHOME7'] }], photoRules: { maxBytes: 1000000 } } },
     });
     const r = await get('/config');
     expect(r.body.minAppVersion).toBe('1.2.0');

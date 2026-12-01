@@ -4,16 +4,16 @@ import { prisma } from '../lib/db.js';
 type Db = PrismaClient | Prisma.TransactionClient;
 
 export const DEFAULT_INVOICE_FORMAT = '{BRAND}/{CLIENT}/{FY}/{SEQ:4}';
-/** Mobile commissioning app config. Same values as the migration seed; SKUs are placeholders. */
+/** Mobile commissioning app config. Same SKUs as migration 20261130100000_commissioning_skus_barcode. */
 export const DEFAULT_COMMISSIONING_CONFIG = {
   minAppVersion: '1.0.0',
   voltageRange: { min: 207, max: 253 },
   neLimitV: 2.0,
   skus: [
-    { code: 'JH7-HONDA-SP', label: 'Jolt Home 7 kW, Honda, single phase', models: ['JOLTHOME7'] },
-    { code: 'JH7-HONDA-SP-W', label: 'Jolt Home 7 kW, Honda, single phase, Wi-Fi', models: ['JOLTHOME7'] },
-    { code: 'JH11-HONDA-TP', label: 'Jolt Home 11 kW, Honda, three phase', models: ['JOLTHOME11'] },
-    { code: 'JH22-HONDA-TP', label: 'Jolt Home 22 kW, Honda, three phase', models: ['JOLTHOME22'] },
+    // TODO(sku mapping): DB03SBB is allowed for every model until its model mapping is confirmed.
+    { code: 'DB03SBB', label: 'DB03SBB', models: ['JOLTHOME7', 'JOLT7', 'JOLTHOME11', 'JOLT11'] },
+    { code: 'JH07SBB-W-E', label: 'Jolt Home 7 kW, Wi-Fi', models: ['JOLTHOME7', 'JOLT7'] },
+    { code: 'JH11SBB-W-E', label: 'Jolt Home 11 kW, Wi-Fi', models: ['JOLTHOME11', 'JOLT11'] },
   ],
   photoRules: { maxBytes: 2097152 },
 };

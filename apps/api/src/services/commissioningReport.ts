@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import PDFDocument from 'pdfkit';
 import { prisma } from '../lib/db.js';
-import { safeSegment, type Checks } from './commissioningFlow.js';
+import { safeSegment, SERIAL_SOURCE_TEXT, type Checks } from './commissioningFlow.js';
 import { getCompany } from './company.js';
 import { financialYear } from './invoiceNumber.js';
 import { readStored, saveFile } from './storage.js';
@@ -71,7 +71,7 @@ async function renderReportPdf(id: string, reportNumber: string, completedAt: Da
   row('Address', [b.address, b.city, b.state, b.pincode].filter(Boolean).join(', '));
   section('3. Charger');
   row('Charger ID', c.chargerId);
-  row('Serial', c.chargerSerial ? `${c.chargerSerial} (${c.serialSource === 'BLE' ? 'read over BLE' : 'entered manually'})` : null);
+  row('Serial', c.chargerSerial ? `${c.chargerSerial}${c.serialSource ? ` (${SERIAL_SOURCE_TEXT[c.serialSource]})` : ''}` : null);
   row('Model', c.model);
   row('Phase', c.phase);
   row('Firmware', c.firmwareVersion);

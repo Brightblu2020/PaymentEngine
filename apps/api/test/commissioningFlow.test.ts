@@ -4,10 +4,13 @@ import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/db.js';
+import type { Commissioning } from '@prisma/client';
+import { buildChecks } from '../src/services/commissioningFlow.js';
 import { formatReportNumber } from '../src/services/commissioningReport.js';
 import { financialYear } from '../src/services/invoiceNumber.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
+import { DEFAULT_COMMISSIONING_CONFIG } from '../src/services/settingsStore.js';
 import { resetDb, seedPricing, userWithCookie } from './helpers.js';
 
 const app = createApp();
@@ -38,8 +41,8 @@ const submit = (id: string, device = DEV_A) => request(app).post(`${BASE}/${id}/
 const READINGS = {
   chargerId: 'CHG-001',
   chargerSerial: 'jh7-serial-1',
-  serialSource: 'BLE',
-  sku: 'JH7-HONDA-SP',
+  serialSource: 'BARCODE',
+  sku: 'JH07SBB-W-E',
   model: 'JOLTHOME7',
   phase: 'SINGLE',
   firmwareVersion: '1.4.2',
@@ -138,6 +141,21 @@ describe('PATCH', () => {
     const row = await prisma.commissioning.findUniqueOrThrow({ where: { id } });
     expect(Number(row.voltageL1)).toBe(231.5);
     expect(row.chargerSerial).toBe('JH7-SERIAL-1');
+    expect(row.serialSource).toBe('BARCODE');
+    expect((await patch(id, { serialSource: 'MANUAL' })).status).toBe(200);
+    expect((await patch(id, { serialSource: 'NFC' })).status).toBe(400);
+  });
+});
+
+describe('checks', () => {
+  const base = { phase: 'SINGLE', voltageL1: 230, neVoltage: 0.5, chargerState: 'Available', errorCode: null, chargerSerial: 'S1' };
+  const serialCheck = (serialSource: string | null) =>
+    buildChecks({ ...base, serialSource } as unknown as Commissioning, DEFAULT_COMMISSIONING_CONFIG, []).items.find((i) => i.key === 'serial_source')!;
+  it('MANUAL, BARCODE and old BLE rows are valid serial sources', () => {
+    expect(serialCheck('MANUAL')).toMatchObject({ result: 'PASS', detail: 'typed from label' });
+    expect(serialCheck('BARCODE')).toMatchObject({ result: 'PASS', detail: 'scanned from label' });
+    expect(serialCheck('BLE')).toMatchObject({ result: 'PASS', detail: 'read over BLE' });
+    expect(serialCheck(null).result).toBe('WARNING');
   });
 });
 
@@ -178,7 +196,7 @@ describe('submit + report job', () => {
     expect(r.status).toBe(422);
     expect(r.body.error.code).toBe('INCOMPLETE');
     expect(r.body.error.details.missing).toEqual(['photo:SERIAL_PLATE', 'photo:CHARGER_FRONT', 'photo:INPUT_TERMINAL']);
-    await patch(id, { sku: 'JH22-HONDA-TP', chargerState: 'Faulted' }).expect(200);
+    await patch(id, { sku: 'JH11SBB-W-E', chargerState: 'Faulted' }).expect(200);
     expect((await submit(id)).body.error.details.missing).toEqual(expect.arrayContaining(['chargerState:not_faulted', 'sku:not_valid_for_model']));
     await request(app).post(`${BASE}/${id}/cancel`).set(h()).expect(200);
   });

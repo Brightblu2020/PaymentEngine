@@ -16,6 +16,8 @@ type Tx = Prisma.TransactionClient;
 const isUniqueViolation = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
 
 /** 7 kW chargers (JOLT7, JOLTHOME7, JOLTHOME7-...) also need the INPUT_TERMINAL photo. */
+/** How the serial was captured, as shown in checks and the report. */
+export const SERIAL_SOURCE_TEXT: Record<'BLE' | 'MANUAL' | 'BARCODE', string> = { BLE: 'read over BLE', MANUAL: 'typed from label', BARCODE: 'scanned from label' };
 export const is7kWModel = (model: string | null | undefined) => !!model && /^JOLT(HOME)?7(\b|[-_]|$)/i.test(model.trim());
 
 export const REQUIRED_PHOTOS = (model: string | null | undefined): CommissioningPhotoType[] =>
@@ -111,7 +113,7 @@ export const UpdateBody = z
     chargerBleName: short().nullable(),
     chargerId: short().nullable(),
     chargerSerial: short(60).toUpperCase().nullable(),
-    serialSource: z.enum(['BLE', 'MANUAL']).nullable(),
+    serialSource: z.enum(['BLE', 'MANUAL', 'BARCODE']).nullable(),
     sku: short(40).toUpperCase().nullable(),
     model: short(40).toUpperCase().nullable(),
     phase: z.enum(['SINGLE', 'THREE']).nullable(),
@@ -271,7 +273,7 @@ export function buildChecks(c: Commissioning, config: CommissioningConfig, dupli
   items.push({ key: 'ne_voltage', label: 'N-E voltage', value: ne, result: ne != null && ne <= config.neLimitV ? 'PASS' : 'WARNING', detail: `Max ${config.neLimitV} V` });
   items.push({ key: 'charger_state', label: 'Charger state', value: c.chargerState, result: 'PASS' });
   items.push({ key: 'error_code', label: 'Charger error code', value: c.errorCode, result: !c.errorCode || /^(0|none|noerror)$/i.test(c.errorCode) ? 'PASS' : 'WARNING' });
-  items.push({ key: 'serial_source', label: 'Serial read from charger', value: c.serialSource, result: c.serialSource === 'BLE' ? 'PASS' : 'WARNING', detail: c.serialSource === 'MANUAL' ? 'Serial was typed in by hand' : undefined });
+  items.push({ key: 'serial_source', label: 'Serial source', value: c.serialSource, result: c.serialSource ? 'PASS' : 'WARNING', detail: c.serialSource ? SERIAL_SOURCE_TEXT[c.serialSource] : undefined });
   items.push({
     key: 'serial_unique',
     label: 'Serial not used on another completed commissioning',

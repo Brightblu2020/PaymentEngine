@@ -285,7 +285,7 @@ export type CommissioningView = {
     appVersion: string;
     chargerId: string | null;
     chargerSerial: string | null;
-    serialSource: 'BLE' | 'MANUAL' | null;
+    serialSource: 'BLE' | 'MANUAL' | 'BARCODE' | null;
     model: string | null;
     phase: string | null;
     sku: string | null;
