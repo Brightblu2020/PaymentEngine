@@ -14,10 +14,10 @@ type Tab = 'all' | 'awaiting' | 'closed';
 export function Refunds() {
   // With "All OEMs" selected, lists show which OEM each row belongs to.
   const showOem = !useOem().selected;
-  const { user } = useAuth();
-  const isManager = user?.role === 'MANAGER';
-  /** Managers approve others' requests; an Admin approves the requests they raised. */
-  const canApprove = isManager || user?.role === 'ADMIN';
+  const { user, can } = useAuth();
+  /** refunds.approve: a Manager (or a user granted it) decides others' requests; an Admin decides the requests they raised. */
+  const canApprove = can('refunds.approve');
+  const decidesOwnOnly = user?.role === 'ADMIN';
   const [params, setParams] = useSearchParams();
   const tab = (params.get('tab') as Tab) || (canApprove ? 'awaiting' : 'all');
   const page = Number(params.get('page') ?? '1') || 1;
@@ -98,13 +98,13 @@ export function Refunds() {
             <span className="font-label-caps text-label-caps text-on-surface-variant">{canApprove ? 'WAITING FOR YOU' : 'YOUR ROLE'}</span>
             <div className="font-headline-lg text-headline-lg font-bold text-on-surface">{canApprove ? <Num v={s.awaitingMine} /> : user?.role}</div>
             <span className="font-data-mono text-data-mono text-on-surface-variant">
-              {isManager ? 'requests you can approve' : canApprove ? 'your own requests you can approve' : 'can request refunds, not approve'}
+              {canApprove && !decidesOwnOnly ? 'requests you can approve' : canApprove ? 'your own requests you can approve' : 'can request refunds, not approve'}
             </span>
           </div>
         </div>
       )}
 
-      {isManager && (s?.awaitingMine ?? 0) > 0 && tab !== 'awaiting' && (
+      {canApprove && !decidesOwnOnly && (s?.awaitingMine ?? 0) > 0 && tab !== 'awaiting' && (
         <Card className="p-space-md flex flex-wrap items-center justify-between gap-space-md">
           <div className="flex items-center gap-space-sm">
             <Icon name="gavel" className="text-bb-status-faulted" />
@@ -243,7 +243,7 @@ export function Refunds() {
                           </Button>
                         </>
                       )}
-                      {(isManager || (user?.role === 'ADMIN' && r.requestedBy.id === user.id)) && r.status === 'FAILED' && (
+                      {canApprove && (decidesOwnOnly ? r.requestedBy.id === user?.id : r.requestedBy.id !== user?.id) && r.status === 'FAILED' && (
                         <Button size="sm" variant="soft" icon="refresh" disabled={busy} onClick={() => run(() => api(`/refunds/${r.id}/retry`, { method: 'POST' }), 'Refund sent to Razorpay again.')}>
                           Retry
                         </Button>

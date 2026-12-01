@@ -88,6 +88,8 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  /** Without customer_pii.view the API sends masked phone/email/address/pincode: never shown in inputs, never sent back. */
+  const [piiHidden, setPiiHidden] = useState(false);
   const [duplicateId, setDuplicateId] = useState<string | null>(null);
   const [pricing, setPricing] = useState<{ survey: Gst; kit: Gst } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -133,17 +135,19 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
     if (!isEdit) return;
     api<BookingDetail>(`/bookings/${encodeURIComponent(id!)}`)
       .then((d) => {
-        const b = d.booking;
+        const b = d.booking as typeof d.booking & { piiHidden?: boolean };
+        const hide = !!b.piiHidden;
+        setPiiHidden(hide);
         setValues({
           bookingId: b.oemBookingId,
           dealerId: d.dealer.id,
           customerName: b.customerName ?? '',
-          phone: b.phone ?? '',
-          email: b.email ?? '',
-          address: b.address ?? '',
+          phone: hide ? '' : (b.phone ?? ''),
+          email: hide ? '' : (b.email ?? ''),
+          address: hide ? '' : (b.address ?? ''),
           city: b.city ?? '',
           state: b.state ?? '',
-          pincode: b.pincode ?? '',
+          pincode: hide ? '' : (b.pincode ?? ''),
           carModel: b.carModel ?? '',
           chargerSku: b.chargerSku.id,
           remarks: b.remarks ?? '',
@@ -184,12 +188,10 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
       const blank = (x: string | null | undefined) => (x && x.trim() ? x.trim() : null);
       const payload = {
         customerName: blank(customerName),
-        phone: blank(phone),
-        email: blank(email),
-        address: blank(address),
+        ...(piiHidden ? {} : { phone: blank(phone), email: blank(email), address: blank(address), pincode: blank(pincode) }),
         city: blank(city),
         state: blank(state),
-        pincode: blank(pincode),
+
         carModel: blank(carModel),
         chargerSku,
         dealerId,
@@ -402,15 +404,17 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
               label="Mobile number"
               icon="call"
               inputMode="tel"
-              placeholder="98450 12345"
+              disabled={piiHidden}
+              placeholder={piiHidden ? 'Hidden for your account' : '98450 12345'}
               value={values.phone}
               onChange={(e) => set('phone')(e.target.value)}
               onBlur={blur('phone')}
               error={err('phone')}
             />
           </div>
-          <Input id="email" label="Customer email" icon="mail" type="email" value={values.email} onChange={(e) => set('email')(e.target.value)} onBlur={blur('email')} error={err('email')} />
-          <TextArea id="address" label="Installation address" rows={2} value={values.address} onChange={(e) => set('address')(e.target.value)} onBlur={blur('address')} error={err('address')} />
+          {piiHidden && <p className="font-body-sm text-body-sm text-on-surface-variant">Customer phone, email, address and pincode are hidden for your account and stay as they are.</p>}
+          <Input id="email" label="Customer email" icon="mail" type="email" disabled={piiHidden} placeholder={piiHidden ? 'Hidden for your account' : undefined} value={values.email} onChange={(e) => set('email')(e.target.value)} onBlur={blur('email')} error={err('email')} />
+          <TextArea id="address" label="Installation address" rows={2} disabled={piiHidden} placeholder={piiHidden ? 'Hidden for your account' : undefined} value={values.address} onChange={(e) => set('address')(e.target.value)} onBlur={blur('address')} error={err('address')} />
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-space-md">
             <Input id="city" label="City" value={values.city} onChange={(e) => set('city')(e.target.value)} onBlur={blur('city')} error={err('city')} />
             <Select id="state" label="State" value={values.state} onChange={(e) => set('state')(e.target.value)} onBlur={blur('state')} error={err('state')}>
@@ -424,6 +428,7 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
             <Input
               id="pincode"
               label="Pincode"
+              disabled={piiHidden}
               inputMode="numeric"
               maxLength={6}
               className="font-data-mono"

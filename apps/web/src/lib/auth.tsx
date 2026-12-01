@@ -1,12 +1,18 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { api, type Role, type User } from './api';
+import { api, type User } from './api';
 
 type AuthState = {
   user: User | null;
+  /** Effective permissions from /auth/me (Step 5i). The UI hides what is missing; the API enforces it. */
+  permissions: Set<string>;
+  /** True when the user holds at least one of the keys. */
+  can: (...keys: string[]) => boolean;
   loading: boolean;
   login: (email: string, password: string) => Promise<User>;
   logout: () => Promise<void>;
+  /** Reload user and permissions (after an Admin changes access, or on focus). */
+  refresh: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -14,27 +20,46 @@ const AuthContext = createContext<AuthState | null>(null);
 /** UI talks only to the API's /auth endpoints, so swapping the backend provider (Firebase) needs no UI change here. */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
+  const [permissions, setPermissions] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    api<{ user: User }>('/auth/me')
-      .then((r) => setUser(r.user))
-      .catch(() => setUser(null))
-      .finally(() => setLoading(false));
+  const refresh = useCallback(async () => {
+    try {
+      const r = await api<{ user: User; permissions: string[] }>('/auth/me');
+      setUser(r.user);
+      setPermissions(new Set(r.permissions ?? []));
+    } catch {
+      setUser(null);
+      setPermissions(new Set());
+    }
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const r = await api<{ user: User }>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
-    setUser(r.user);
-    return r.user;
-  }, []);
+  useEffect(() => {
+    void refresh().finally(() => setLoading(false));
+    // Access changes apply on the next request: pick them up when the user comes back to the tab.
+    const onFocus = () => void refresh();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refresh]);
+
+  const login = useCallback(
+    async (email: string, password: string) => {
+      const r = await api<{ user: User }>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
+      await refresh();
+      return r.user;
+    },
+    [refresh],
+  );
 
   const logout = useCallback(async () => {
     await api('/auth/logout', { method: 'POST' }).catch(() => undefined);
     setUser(null);
+    setPermissions(new Set());
   }, []);
 
-  return <AuthContext.Provider value={{ user, loading, login, logout }}>{children}</AuthContext.Provider>;
+  const can = useCallback((...keys: string[]) => keys.some((k) => permissions.has(k)), [permissions]);
+
+  return <AuthContext.Provider value={{ user, permissions, can, loading, login, logout, refresh }}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {
@@ -43,9 +68,12 @@ export function useAuth() {
   return ctx;
 }
 
-/** Redirects to /login when signed out, and to /dashboard when the role is not allowed. */
-export function RequireAuth({ children, roles }: { children: ReactNode; roles?: Role[] }) {
-  const { user, loading } = useAuth();
+/**
+ * Redirects to /login when signed out, and home when the user lacks access.
+ * `perms`: any of these permissions; `org`: only this org type (e.g. the dealer portal).
+ */
+export function RequireAuth({ children, perms, org }: { children: ReactNode; perms?: string[]; org?: User['orgType'] }) {
+  const { user, loading, can } = useAuth();
   const location = useLocation();
   if (loading) {
     return (
@@ -53,6 +81,6 @@ export function RequireAuth({ children, roles }: { children: ReactNode; roles?: 
     );
   }
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
-  if (roles && !roles.includes(user.role)) return <Navigate to="/dashboard" replace />;
+  if ((perms && !can(...perms)) || (org && user.orgType !== org)) return <Navigate to={user.orgType === 'DEALER' ? '/dealer' : '/dashboard'} replace />;
   return <>{children}</>;
 }

@@ -1,4 +1,4 @@
-# Database (after Step 5h)
+# Database (after Step 5i)
 
 PostgreSQL, managed by Prisma (`apps/api/prisma/schema.prisma`). Main tables have a uuid `id`
 (used by every foreign key) and a prefixed `public_id` that is safe to show in UIs and APIs
@@ -56,9 +56,12 @@ erDiagram
 | `booking_stages` | The two payment stages of a booking with amount, GST snapshot and status (interlock lives here). |
 | `payment_requests` | Razorpay payment links sent for a stage; `reference_id` = `<public_id>-<STAGE>-<n>`. |
 | `payments` | Captured or failed payments from webhooks/poller; refunded total. |
-| `invoices` | Tax invoices, gap-free per (OEM, FY): `BB/{CLIENT}/{FY}/{SEQ}`; PDF path. |
+| `invoices` | Tax invoices, gap-free per (OEM, FY): `BB/{CLIENT}/{FY}/{SEQ}`; PDF path; one per allocation. |
 | `invoice_counters` | Last sequence per (oem_id, fy), locked with SELECT … FOR UPDATE. |
-| `refunds` | Maker-checker refunds (Manager, or the Admin who raised it: `self_approved`). |
+| `refunds` | Maker-checker refunds (Manager, or the Admin who raised it: `self_approved`), per allocation (null only for bulk-payment excess). |
+| `payment_allocations` | The part of a captured payment applied to one request/stage: one per link payment, one per request in a bulk payment. Invoices, receipts and refunds are per allocation. |
+| `payment_batches` / `payment_batch_items` | A dealer's bulk payment (BTCH-…): one Razorpay Order for several open requests; items PENDING / APPLIED / EXCESS / RELEASED; 30-minute expiry. |
+| `permissions` / `role_permissions` / `user_permission_overrides` | Per-user access control: catalog with allowed org types, role defaults, and ALLOW/DENY overrides with a reason. |
 | `follow_ups` | Dealer follow-ups (CALL/WHATSAPP/EMAIL/VISIT/RESEND), optionally on a booking. |
 | `commissionings` / `commissioning_photos` | Charger commissioning from the mobile app; one active per booking. |
 | `commissioning_counters` | Gap-free commissioning report numbers per FY. |

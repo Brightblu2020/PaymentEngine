@@ -8,7 +8,6 @@ import { formatCount, formatDate, formatDateTime, formatINR } from '../lib/forma
 import { KIT_STATUSES, STAGE_STATUS, SURVEY_STATUSES } from '../lib/status';
 import { useOem } from '../lib/oem';
 import { useAuth } from '../lib/auth';
-import { BOOKING_ROLES } from '../lib/nav';
 
 const FILTER_KEYS = ['q', 'surveyStatus', 'kitStatus', 'dealerId', 'skuId', 'details', 'from', 'to'] as const;
 
@@ -26,8 +25,8 @@ function SummaryTile({ label, value, icon, bar, tone }: { label: string; value: 
 
 export function Bookings() {
   const { selectedOem, selected } = useOem();
-  const { user } = useAuth();
-  const canCreate = !!user && BOOKING_ROLES.includes(user.role);
+  const { can } = useAuth();
+  const canCreate = can('bookings.create');
   const showOem = !selected;
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();

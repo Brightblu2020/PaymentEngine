@@ -1,13 +1,13 @@
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { initials } from '../lib/format';
-import { BOOKING_ROLES, navFor } from '../lib/nav';
+import { navFor } from '../lib/nav';
 import { Icon, RoleBadge } from './ui';
 import { useOem } from '../lib/oem';
 
 export function Sidebar() {
   const { selectedOem, oems } = useOem();
-  const { user, logout } = useAuth();
+  const { user, logout, permissions, can } = useAuth();
   // OEM and dealer users always see their own OEM in the header.
   const headerOem = user && user.orgType !== 'BRIGHTBLU' ? (oems.find((o) => o.id === user.oemId) ?? null) : selectedOem;
   const navigate = useNavigate();
@@ -28,7 +28,7 @@ export function Sidebar() {
             <span className="font-label-caps text-label-caps text-secondary-container truncate">{headerOem ? `${headerOem.name} EV` : 'EV CHARGING'} {user.orgType === 'OEM' ? 'VIEW' : user.orgType === 'DEALER' ? 'DEALER' : 'OPERATIONS'}</span>
           </div>
         </div>
-        {BOOKING_ROLES.includes(user.role) && (
+        {user.orgType !== 'DEALER' && can('bookings.create') && (
           <div className="px-space-md pt-space-md">
             <Link
               to="/bookings/new"
@@ -40,7 +40,7 @@ export function Sidebar() {
           </div>
         )}
         <nav className="flex flex-col gap-space-xs px-space-sm py-space-md" aria-label="Main">
-          {navFor(user.role).map((item) => (
+          {navFor(user.orgType, permissions).map((item) => (
             <NavLink
               key={item.path}
               to={item.path}

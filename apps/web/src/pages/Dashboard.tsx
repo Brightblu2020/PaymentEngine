@@ -96,7 +96,7 @@ function DealerCell({ r }: { r: PaymentRow }) {
 
 export function Dashboard() {
   const { selectedOem } = useOem();
-  const { user } = useAuth();
+  const { user, can } = useAuth();
   const navigate = useNavigate();
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -126,9 +126,9 @@ export function Dashboard() {
   }
 
   const { today: t, thisMonth: m, now: nw, pipeline } = data;
-  const role = user?.role;
-  const ops = role === 'ADMIN' || role === 'MANAGER' || role === 'OPERATIONS';
-  const mgr = role === 'ADMIN' || role === 'MANAGER';
+  // Tiles open the screens the user may see (Step 5i permissions).
+  const ops = can('dealer_dues.view') && can('refunds.view');
+  const mgr = can('reconciliation.view');
   const istDay = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
   const monthStart = `${istDay.slice(0, 8)}01`;
   const go = (href: string | null) => (href ? () => navigate(href) : undefined);

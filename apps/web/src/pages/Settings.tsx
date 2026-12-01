@@ -7,7 +7,8 @@ import { ChargerSkus } from './ChargerSkus';
 import { EmailSettings, type EmailData } from './EmailSettings';
 import { GstCompany, type CompanyData } from './GstCompany';
 import { Oems } from './Oems';
-import { UserAccess } from './UserAccess';
+import { UsersAccess } from './UsersAccess';
+import { useAuth } from '../lib/auth';
 
 type Data = {
   email: EmailData;
@@ -21,18 +22,21 @@ type Data = {
  * email templates, dealers, SKU selection, OEM users) lives in OEM settings: OEMs → [OEM].
  */
 const TABS = [
-  { key: 'oems', label: 'OEMs', icon: 'factory' },
-  { key: 'gst', label: 'Company & GST', icon: 'account_balance' },
-  { key: 'skus', label: 'Charger SKU master', icon: 'ev_station' },
-  { key: 'users', label: 'BrightBlu users', icon: 'manage_accounts' },
-  { key: 'email', label: 'Default email templates', icon: 'mail' },
-  { key: 'system', label: 'System', icon: 'database' },
+  { key: 'oems', label: 'OEMs', icon: 'factory', perms: ['settings.oems', 'settings.pricing', 'settings.invoice_format', 'settings.email_templates', 'settings.dealers', 'settings.users'] },
+  { key: 'gst', label: 'Company & GST', icon: 'account_balance', perms: ['settings.company'] },
+  { key: 'skus', label: 'Charger SKU master', icon: 'ev_station', perms: ['settings.skus'] },
+  { key: 'users', label: 'Users & access', icon: 'manage_accounts', perms: ['settings.users'] },
+  { key: 'email', label: 'Default email templates', icon: 'mail', perms: ['settings.email_templates'] },
+  { key: 'system', label: 'System', icon: 'database', perms: ['settings.system'] },
 ] as const;
 type Tab = (typeof TABS)[number]['key'];
 
 export function Settings() {
   const [params, setParams] = useSearchParams();
-  const tab: Tab = TABS.some((t) => t.key === params.get('tab')) ? (params.get('tab') as Tab) : 'oems';
+  const { can } = useAuth();
+  // Each tab needs its own settings permission (Step 5i).
+  const tabs = TABS.filter((t) => can(...t.perms));
+  const tab: Tab = tabs.some((t) => t.key === params.get('tab')) ? (params.get('tab') as Tab) : (tabs[0]?.key ?? 'oems');
   const setTab = (t: Tab) => setParams({ tab: t }, { replace: true });
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +64,7 @@ export function Settings() {
       />
 
       <div className="flex flex-wrap gap-1.5" role="tablist">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button
             key={t.key}
             role="tab"
@@ -77,7 +81,7 @@ export function Settings() {
       {tab === 'oems' && <Oems />}
       {tab === 'gst' && <GstCompany data={data} onSaved={load} />}
       {tab === 'skus' && <ChargerSkus />}
-      {tab === 'users' && <UserAccess />}
+      {tab === 'users' && <UsersAccess />}
       {tab === 'email' && (
         <>
           <p className="font-body-sm text-body-sm text-on-surface-variant flex items-center gap-1">

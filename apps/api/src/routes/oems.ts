@@ -120,6 +120,8 @@ const INVOICE = requirePermission('settings.invoice_format');
 const EMAIL = requirePermission('settings.email_templates');
 const USERS = requirePermission('settings.users');
 const DEALERS = requirePermission('settings.dealers');
+/** The OEM settings page header and checklist: any OEM settings area opens it. */
+const ANY_OEM_SETTING = requirePermission('settings.oems', 'settings.pricing', 'settings.invoice_format', 'settings.email_templates', 'settings.dealers', 'settings.users');
 
 // Every /oems/:id/... route: 403 OEM_FORBIDDEN for an OEM outside the user's access (OEM scope).
 // A plain path middleware (not router.param): an async param callback sometimes left the request hanging.
@@ -148,7 +150,7 @@ oemRouter.get('/:id/logo', anySignedIn, validate({ params: IdParams, query: none
 });
 
 /** Setup page: the OEM, its pricing, the unlock checklist and counts. */
-oemRouter.get('/:id', OEMS, validate({ params: IdParams, query: none }), async (req, res) => {
+oemRouter.get('/:id', ANY_OEM_SETTING, validate({ params: IdParams, query: none }), async (req, res) => {
   const o = await loadOem(String(req.params.id));
   const [pricing, checklist, bookings, invoices, openRequests] = await Promise.all([
     prisma.oemPricing.findUnique({ where: { oemId: o.id } }),

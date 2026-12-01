@@ -8,7 +8,6 @@ import { Button, Card, EmptyState, Icon, StatusChip } from '../components/ui';
 import { api, ApiError, type BookingDetail as Detail, type CommissioningView } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { formatDate } from '../lib/format';
-import { BOOKING_ROLES } from '../lib/nav';
 import { OemBadge, useOem } from '../lib/oem';
 
 function MetaTile({ icon, iconClass, label, title, sub }: { icon: string; iconClass: string; label: string; title: string | null; sub?: string | null }) {
@@ -28,7 +27,7 @@ export function BookingDetail() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const { oems } = useOem();
-  const { user } = useAuth();
+  const { user, can } = useAuth();
   const [data, setData] = useState<Detail | null>(null);
   const [error, setError] = useState<{ status: number; message: string } | null>(null);
   const [filter, setFilter] = useState<'all' | 'payment' | 'audit'>('all');
@@ -83,7 +82,8 @@ export function BookingDetail() {
   const { booking: b, dealer, stages } = data;
   const survey = stages.find((s) => s.stage === 'SURVEY');
   const kit = stages.find((s) => s.stage === 'INSTALLATION_KIT');
-  const canEdit = !!user && BOOKING_ROLES.includes(user.role);
+  const canEdit = can('bookings.edit');
+  const canAct = can('requests.send', 'requests.cancel', 'refunds.request', 'refunds.approve');
   const events = data.timeline.filter((e) => filter === 'all' || e.kind === filter);
   const count = (k: 'payment' | 'audit') => data.timeline.filter((e) => e.kind === k).length;
 
@@ -154,7 +154,7 @@ export function BookingDetail() {
             </div>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-space-sm">
-            <MetaTile icon="person" iconClass="text-primary" label="CUSTOMER" title={b.customerName} sub={[b.phone ? `+91 ${b.phone}` : null, b.email].filter(Boolean).join(' • ') || null} />
+            <MetaTile icon="person" iconClass="text-primary" label="CUSTOMER" title={b.customerName} sub={(b as { piiHidden?: boolean }).piiHidden ? 'Contact details hidden for your account' : [b.phone ? `+91 ${b.phone}` : null, b.email].filter(Boolean).join(' • ') || null} />
             <MetaTile icon="directions_car" iconClass="text-secondary" label="VEHICLE" title={b.carModel} sub={[b.address, b.city, b.state, b.pincode].filter(Boolean).join(', ')} />
             <MetaTile icon="ev_station" iconClass="text-primary" label="CHARGER SKU" title={b.chargerSku.modelCode} sub={`${b.chargerSku.modelName}${b.chargerSku.active ? '' : ' • inactive'}`} />
             <MetaTile icon="storefront" iconClass="text-bb-mint" label="DEALER" title={dealer.name} sub={`${dealer.dealerCode}${dealer.gstin ? ` • GSTIN ${dealer.gstin}` : ''}`} />
@@ -202,7 +202,7 @@ export function BookingDetail() {
           <StageCard
             key={s.id}
             stage={s}
-            canWrite={canEdit}
+            canWrite={canAct}
             kitPaid={!!kit?.paidAt}
             onSend={() => setSendStage(s.stage)}
             onChanged={(msg) => {

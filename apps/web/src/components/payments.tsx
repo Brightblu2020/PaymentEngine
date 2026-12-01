@@ -277,6 +277,7 @@ function useDevTools() {
 }
 
 export function RequestList({ requests, canWrite, onChanged }: { requests: PaymentRequestView[]; canWrite: boolean; onChanged: (msg: string) => void }) {
+  const { can } = useAuth();
   const dev = useDevTools();
   const [busy, setBusy] = useState<string | null>(null);
   const [cancelFor, setCancelFor] = useState<PaymentRequestView | null>(null);
@@ -334,12 +335,14 @@ export function RequestList({ requests, canWrite, onChanged }: { requests: Payme
               <div className="flex flex-wrap items-center gap-space-xs pt-1">
                 {canWrite && (
                   <>
-                    <Button size="sm" icon="forward_to_inbox" disabled={!!busy} onClick={() => act(`${r.id}:resend`, () => api(`/payment-requests/${r.id}/resend`, { method: 'POST' }), 'Request re-sent in the same email thread.')}>
+                    {can('requests.send') && <Button size="sm" icon="forward_to_inbox" disabled={!!busy} onClick={() => act(`${r.id}:resend`, () => api(`/payment-requests/${r.id}/resend`, { method: 'POST' }), 'Request re-sent in the same email thread.')}>
                       {r.status === 'CREATED' ? 'Send email' : 'Resend'}
-                    </Button>
-                    <Button size="sm" variant="ghost" icon="cancel" disabled={!!busy} onClick={() => setCancelFor(r)}>
-                      Cancel
-                    </Button>
+                    </Button>}
+                    {can('requests.cancel') && (
+                      <Button size="sm" variant="ghost" icon="cancel" disabled={!!busy} onClick={() => setCancelFor(r)}>
+                        Cancel
+                      </Button>
+                    )}
                   </>
                 )}
                 {dev && canWrite && r.status === 'SENT' && (
@@ -406,7 +409,7 @@ export function RequestList({ requests, canWrite, onChanged }: { requests: Payme
 }
 
 export function PaymentList({ payments, canRefund, kitPaid, isSurvey, onChanged }: { payments: PaymentView[]; canRefund: boolean; kitPaid: boolean; isSurvey: boolean; onChanged: (msg: string) => void }) {
-  const { user } = useAuth();
+  const { user, can } = useAuth();
   const [refundFor, setRefundFor] = useState<PaymentView | null>(null);
   const [confirmSelf, setConfirmSelf] = useState<{ id: string; amountPaise: number } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -473,6 +476,7 @@ export function PaymentList({ payments, canRefund, kitPaid, isSurvey, onChanged 
                 <span className="font-data-mono text-data-mono text-outline">Invoice being prepared…</span>
               )}
               {canRefund &&
+                can('refunds.request') &&
                 (p.refundablePaise > 0 ? (
                   <Button size="sm" variant="ghost" icon="currency_exchange" onClick={() => setRefundFor(p)}>
                     Request refund

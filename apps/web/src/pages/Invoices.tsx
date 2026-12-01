@@ -5,7 +5,6 @@ import { Money, Num } from '../components/CountUp';
 import { api, type DealerOption, type InvoiceList } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { formatCount, formatDate, formatINR } from '../lib/format';
-import { BOOKING_ROLES } from '../lib/nav';
 import { INVOICE_STATUS } from '../lib/status';
 import { useOem } from '../lib/oem';
 
@@ -27,7 +26,7 @@ function Tile({ label, value, sub, tone, bar, icon }: { label: string; value: Re
 export function Invoices() {
   // With "All OEMs" selected, lists show which OEM each row belongs to.
   const showOem = !useOem().selected;
-  const { user } = useAuth();
+  const { user, can } = useAuth();
   const [params, setParams] = useSearchParams();
   const [data, setData] = useState<InvoiceList | null>(null);
   const [loading, setLoading] = useState(true);
@@ -35,7 +34,7 @@ export function Invoices() {
   const [dealers, setDealers] = useState<DealerOption[]>([]);
   const [search, setSearch] = useState(params.get('q') ?? '');
   const [tick, setTick] = useState(0);
-  const canRetry = !!user && BOOKING_ROLES.includes(user.role);
+  const canRetry = can('invoices.retry');
   const qs = params.toString();
   const page = Number(params.get('page') ?? '1') || 1;
 
@@ -199,7 +198,7 @@ export function Invoices() {
                     {showOem && <Td className="font-label-ui text-label-ui text-on-surface whitespace-nowrap">{i.oem.name}</Td>}
                     <Td>
                       <div className="flex flex-col">
-                        {BOOKING_ROLES.includes(user!.role) ? (
+                        {can('bookings.view') ? (
                           <Link to={`/bookings/${encodeURIComponent(i.publicId)}`} className="font-data-mono text-data-mono text-on-surface hover:underline">
                             {i.bookingId}
                           </Link>

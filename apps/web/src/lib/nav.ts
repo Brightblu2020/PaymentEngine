@@ -1,38 +1,37 @@
-import type { Role } from './api';
-
-export type NavItem = { path: string; label: string; icon: string; roles: Role[]; badge?: string };
-
-const ALL: Role[] = ['ADMIN', 'MANAGER', 'OPERATIONS', 'ACCOUNTANT', 'OEM_USER'];
-const STAFF_OPS: Role[] = ['ADMIN', 'MANAGER', 'OPERATIONS'];
+import type { OrgType } from './api';
 
 /**
- * Which roles see which screen (see the role table in CLAUDE.md). Accountant: Dashboard, Invoices, Reports only.
- * OEM_USER (read-only, own OEM): Dashboard, Bookings, Invoices, Refunds, Reports.
+ * Sidebar items (Step 5i): shown when the user holds any of `perms`. `org` limits an item to one org type:
+ * dealer users get the dealer portal, everyone else the staff/OEM screens.
  */
+export type NavItem = { path: string; label: string; icon: string; perms: string[]; org: 'STAFF' | 'DEALER'; badge?: string };
+
+export const SETTINGS_PERMS = ['settings.company', 'settings.skus', 'settings.oems', 'settings.pricing', 'settings.invoice_format', 'settings.email_templates', 'settings.dealers', 'settings.users', 'settings.system'];
+
 export const NAV_ITEMS: NavItem[] = [
-  { path: '/dashboard', label: 'Dashboard', icon: 'dashboard', roles: ALL },
-  { path: '/bookings', label: 'Bookings', icon: 'electric_bolt', roles: [...STAFF_OPS, 'OEM_USER'] },
-  { path: '/dealer-dues', label: 'Dealer Dues', icon: 'account_balance_wallet', roles: STAFF_OPS },
-  { path: '/invoices', label: 'Invoices', icon: 'receipt_long', roles: ALL },
-  { path: '/refunds', label: 'Refunds', icon: 'currency_exchange', roles: [...STAFF_OPS, 'OEM_USER'] },
-  { path: '/reconciliation', label: 'Reconciliation', icon: 'account_balance', roles: ['ADMIN', 'MANAGER'] },
-  { path: '/reports', label: 'Reports', icon: 'insights', roles: ALL },
-  { path: '/payment-batches', label: 'Payment batches', icon: 'stacks', roles: ['ADMIN', 'MANAGER', 'ACCOUNTANT'] },
-  { path: '/audit-log', label: 'Audit Log', icon: 'verified_user', roles: ['ADMIN', 'MANAGER'] },
-  { path: '/settings', label: 'Settings', icon: 'settings', roles: ['ADMIN'] },
+  { path: '/dashboard', label: 'Dashboard', icon: 'dashboard', perms: ['dashboard.view'], org: 'STAFF' },
+  { path: '/bookings', label: 'Bookings', icon: 'electric_bolt', perms: ['bookings.view'], org: 'STAFF' },
+  { path: '/dealer-dues', label: 'Dealer Dues', icon: 'account_balance_wallet', perms: ['dealer_dues.view'], org: 'STAFF' },
+  { path: '/invoices', label: 'Invoices', icon: 'receipt_long', perms: ['invoices.view'], org: 'STAFF' },
+  { path: '/refunds', label: 'Refunds', icon: 'currency_exchange', perms: ['refunds.view'], org: 'STAFF' },
+  { path: '/reconciliation', label: 'Reconciliation', icon: 'account_balance', perms: ['reconciliation.view'], org: 'STAFF' },
+  { path: '/reports', label: 'Reports', icon: 'insights', perms: ['reports.view'], org: 'STAFF' },
+  { path: '/payment-batches', label: 'Payment batches', icon: 'stacks', perms: ['batches.view'], org: 'STAFF' },
+  { path: '/audit-log', label: 'Audit Log', icon: 'verified_user', perms: ['audit.view'], org: 'STAFF' },
+  { path: '/settings', label: 'Settings', icon: 'settings', perms: SETTINGS_PERMS, org: 'STAFF' },
   // Dealer portal (Step 5i): a dealer user's own screens.
-  { path: '/dealer', label: 'Dashboard', icon: 'dashboard', roles: ['DEALER_USER'] },
-  { path: '/dealer/bookings', label: 'Bookings', icon: 'electric_bolt', roles: ['DEALER_USER'] },
-  { path: '/dealer/pending', label: 'Pending payments', icon: 'pending_actions', roles: ['DEALER_USER'] },
-  { path: '/dealer/payments', label: 'Payments', icon: 'payments', roles: ['DEALER_USER'] },
-  { path: '/dealer/invoices', label: 'Invoices', icon: 'receipt_long', roles: ['DEALER_USER'] },
-  { path: '/dealer/refunds', label: 'Refunds', icon: 'currency_exchange', roles: ['DEALER_USER'] },
-  { path: '/dealer/reports', label: 'Statement', icon: 'insights', roles: ['DEALER_USER'] },
+  { path: '/dealer', label: 'Dashboard', icon: 'dashboard', perms: ['dashboard.view'], org: 'DEALER' },
+  { path: '/dealer/bookings', label: 'Bookings', icon: 'electric_bolt', perms: ['bookings.view'], org: 'DEALER' },
+  { path: '/dealer/pending', label: 'Pending payments', icon: 'pending_actions', perms: ['dealer_portal.pay', 'payments.view'], org: 'DEALER' },
+  { path: '/dealer/payments', label: 'Payments', icon: 'payments', perms: ['payments.view'], org: 'DEALER' },
+  { path: '/dealer/invoices', label: 'Invoices', icon: 'receipt_long', perms: ['invoices.view'], org: 'DEALER' },
+  { path: '/dealer/refunds', label: 'Refunds', icon: 'currency_exchange', perms: ['refunds.view'], org: 'DEALER' },
+  { path: '/dealer/reports', label: 'Statement', icon: 'insights', perms: ['reports.view'], org: 'DEALER' },
 ];
 
-export const navFor = (role: Role) => NAV_ITEMS.filter((i) => i.roles.includes(role));
-
-/** Roles that can create and edit bookings (and every other booking action). */
-export const BOOKING_ROLES: Role[] = STAFF_OPS;
-/** Roles that can open the Bookings and Refunds screens (OEM users read only). */
-export const BOOKING_VIEW_ROLES: Role[] = [...STAFF_OPS, 'OEM_USER'];
+/** The sidebar for an org type and a set of permissions (also used for the Admin's "what this user sees" preview). */
+export const navFor = (orgType: OrgType, permissions: Set<string> | string[]) => {
+  const has = (k: string) => (permissions instanceof Set ? permissions.has(k) : permissions.includes(k));
+  const org = orgType === 'DEALER' ? 'DEALER' : 'STAFF';
+  return NAV_ITEMS.filter((i) => i.org === org && i.perms.some(has));
+};

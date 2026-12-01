@@ -6,8 +6,8 @@ import { useAuth } from '../lib/auth';
 import { formatDateTime } from '../lib/format';
 import { useOem } from '../lib/oem';
 
-type StaffRole = 'ADMIN' | 'MANAGER' | 'OPERATIONS' | 'ACCOUNTANT';
-type UserRow = { id: string; name: string; email: string; role: StaffRole; active: boolean; lastLoginAt: string | null; oems: { id: string; name: string }[] };
+export type StaffRole = 'ADMIN' | 'MANAGER' | 'OPERATIONS' | 'ACCOUNTANT';
+export type UserRow = { id: string; name: string; email: string; role: StaffRole; active: boolean; lastLoginAt: string | null; oems: { id: string; name: string }[] };
 const ROLES: StaffRole[] = ['ADMIN', 'MANAGER', 'OPERATIONS', 'ACCOUNTANT'];
 
 /**
@@ -113,7 +113,7 @@ export function UserAccess() {
   );
 }
 
-function UserDialog({ user, self, onClose, onSaved }: { user: UserRow | null; self: boolean; onClose: () => void; onSaved: (text: string) => void }) {
+export function UserDialog({ user, self, onClose, onSaved }: { user: UserRow | null; self: boolean; onClose: () => void; onSaved: (text: string) => void }) {
   const { oems } = useOem();
   const [f, setF] = useState({ email: user?.email ?? '', name: user?.name ?? '', role: user?.role ?? ('OPERATIONS' as StaffRole) });
   const [picked, setPicked] = useState<string[]>(user?.oems.map((o) => o.id) ?? []);

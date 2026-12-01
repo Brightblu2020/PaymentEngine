@@ -5,6 +5,7 @@ import { Button, Card, CardHeader, EmptyState, Icon, Input, Select, StatusChip, 
 import { api, ApiError, connectorsLabel, type ChargerSku } from '../lib/api';
 import { formatDateTime, formatINR } from '../lib/format';
 import { DealerMaster } from './DealerMaster';
+import { useAuth } from '../lib/auth';
 import { EmailSettings, type EmailData } from './EmailSettings';
 
 type OemStatus = 'DRAFT' | 'ACTIVE' | 'SUSPENDED';
@@ -36,13 +37,13 @@ type SkuRow = ChargerSku & { linkId: string | null; linked: boolean; linkActive:
 const STATUS_TONE = { DRAFT: 'warning', ACTIVE: 'success', SUSPENDED: 'danger' } as const;
 /** OEM settings tabs; the new-OEM wizard walks through the same steps, then the unlock review. */
 const TABS = [
-  { key: 'profile', label: 'Profile', icon: 'badge' },
-  { key: 'pricing', label: 'Pricing', icon: 'payments' },
-  { key: 'invoice', label: 'Invoice numbering', icon: 'tag' },
-  { key: 'email', label: 'Email templates', icon: 'mail' },
-  { key: 'dealers', label: 'Dealers', icon: 'storefront' },
-  { key: 'skus', label: 'Charger SKUs', icon: 'ev_station' },
-  { key: 'users', label: 'Users', icon: 'group' },
+  { key: 'profile', label: 'Profile', icon: 'badge', perm: 'settings.oems' },
+  { key: 'pricing', label: 'Pricing', icon: 'payments', perm: 'settings.pricing' },
+  { key: 'invoice', label: 'Invoice numbering', icon: 'tag', perm: 'settings.invoice_format' },
+  { key: 'email', label: 'Email templates', icon: 'mail', perm: 'settings.email_templates' },
+  { key: 'dealers', label: 'Dealers', icon: 'storefront', perm: 'settings.dealers' },
+  { key: 'skus', label: 'Charger SKUs', icon: 'ev_station', perm: 'settings.oems' },
+  { key: 'users', label: 'Users', icon: 'group', perm: 'settings.users' },
 ] as const;
 type Tab = (typeof TABS)[number]['key'] | 'unlock';
 
@@ -193,7 +194,10 @@ export function OemSettings() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const wizard = params.get('setup') === '1';
-  const tab: Tab = params.get('tab') === 'unlock' || TABS.some((t) => t.key === params.get('tab')) ? (params.get('tab') as Tab) : 'profile';
+  const { can } = useAuth();
+  // Each OEM settings tab needs its own permission (Step 5i).
+  const tabs = TABS.filter((t) => can(t.perm));
+  const tab: Tab = params.get('tab') === 'unlock' || tabs.some((t) => t.key === params.get('tab')) ? (params.get('tab') as Tab) : (tabs[0]?.key ?? 'profile');
   const setTab = (t: Tab) => setParams({ ...(wizard ? { setup: '1' } : {}), tab: t }, { replace: true });
   const [d, setD] = useState<OemDetail | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -224,7 +228,7 @@ export function OemSettings() {
 
   if (!d) return <p className="p-space-lg font-data-mono text-data-mono text-on-surface-variant">{msg?.text ?? 'Loading OEM…'}</p>;
   const o = d.oem;
-  const steps: Tab[] = [...TABS.map((t) => t.key), 'unlock'];
+  const steps: Tab[] = [...tabs.map((t) => t.key), 'unlock'];
   const stepIndex = steps.indexOf(tab);
   const unlock = () => act(() => api(`/oems/${o.id}/unlock`, { method: 'POST' }), `${o.name} is ACTIVE: it can take new bookings.`, () => (wizard ? navigate(`/settings/oems/${o.id}`, { replace: true }) : load()));
 
@@ -282,7 +286,7 @@ export function OemSettings() {
         </ol>
       ) : (
         <div role="tablist" className="flex flex-wrap gap-1 bg-surface-container-low rounded-xl p-1 w-fit">
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <button
               key={t.key}
               role="tab"

@@ -1,3 +1,4 @@
+import { useAuth } from '../lib/auth';
 import { useEffect, useRef, useState } from 'react';
 import { api, type DealerOption, type StageDetail, type StageStatus, type TimelineEvent } from '../lib/api';
 import { formatDate, formatDateTime, formatINR } from '../lib/format';
@@ -22,6 +23,7 @@ const STAGE_META = {
 
 /** One payment stage on the Booking Detail page. */
 export function StageCard({ stage, canWrite, kitPaid, onSend, onChanged }: { stage: StageDetail; canWrite: boolean; kitPaid: boolean; onSend: () => void; onChanged: (msg: string) => void }) {
+  const { can } = useAuth();
   const meta = STAGE_META[stage.stage];
   const locked = stage.status === 'LOCKED';
   const paid = !!stage.paidAt;
@@ -90,7 +92,7 @@ export function StageCard({ stage, canWrite, kitPaid, onSend, onChanged }: { sta
         <PaymentList payments={stage.payments} canRefund={canWrite} kitPaid={kitPaid} isSurvey={stage.stage === 'SURVEY'} onChanged={onChanged} />
       </div>
 
-      {!paid && !locked && canWrite && (
+      {!paid && !locked && canWrite && can('requests.send') && (
         <div className="flex flex-wrap items-center justify-between gap-space-sm pt-space-sm">
           <Button variant="primary" icon="send" disabled={!stage.canRequest.allowed} onClick={onSend}>
             Send payment request
