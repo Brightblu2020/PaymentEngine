@@ -189,8 +189,6 @@ model Dealer {
   id             String   @id @default(uuid()) @db.Uuid
   publicId       String @unique @default(dbgenerated("gen_public_id('dlr'::text)")) @map("public_id")
   name           String
-  /// DEPRECATED (Step 5g): the code now lives per OEM in oem_dealers.oem_dealer_code. Removed in phase 2.
-  dealerCode     String   @unique @map("dealer_code")
   emails         String[]
   gstin          String?
   billingAddress String?  @map("billing_address")
@@ -199,20 +197,16 @@ model Dealer {
   state          String?
   pincode        String?
   active         Boolean  @default(true)
-  /// DEPRECATED (Step 5g): replaced by oem_dealers. Removed in phase 2.
-  oemId          String   @default(dbgenerated("'00000000-0000-4000-8000-000000000001'::uuid")) @map("oem_id") @db.Uuid
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   version        Int      @default(1)
 
-  oem       Oem         @relation(fields: [oemId], references: [id])
   oemLinks  OemDealer[]
   bookings  Booking[]
   invoices  Invoice[]
   followUps FollowUp[]
 
   @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "dealers_name_trgm")
-  @@index([dealerCode(ops: raw("gin_trgm_ops"))], type: Gin, map: "dealers_code_trgm")
   @@map("dealers")
 }
 
@@ -251,6 +245,8 @@ model Booking {
 
   dealer         Dealer          @relation(fields: [dealerId], references: [id])
   oem            Oem             @relation(fields: [oemId], references: [id])
+  /// The dealer must be linked to the booking's OEM (gives the OEM's dealer code).
+  oemDealer      OemDealer       @relation(fields: [oemId, dealerId], references: [oemId, dealerId], onUpdate: Restrict)
   chargerSku     ChargerSku      @relation(fields: [chargerSkuId], references: [id])
   createdBy      User?           @relation(fields: [createdById], references: [id])
   apiClient      ApiClient?      @relation(fields: [apiClientId], references: [id])
@@ -626,7 +622,7 @@ model Oem {
   version           Int       @default(1)
 
   createdBy       User?           @relation("OemCreatedBy", fields: [createdById], references: [id])
-  dealers         Dealer[]
+  dealerImports   DealerImport[]
   dealerLinks     OemDealer[]
   chargerSkuLinks OemChargerSku[]
   pricing         OemPricing?
@@ -649,12 +645,14 @@ model OemDealer {
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  oem    Oem    @relation(fields: [oemId], references: [id], onDelete: Restrict)
-  dealer Dealer @relation(fields: [dealerId], references: [id], onDelete: Restrict)
+  oem      Oem       @relation(fields: [oemId], references: [id], onDelete: Restrict)
+  dealer   Dealer    @relation(fields: [dealerId], references: [id], onDelete: Restrict)
+  bookings Booking[]
 
   @@unique([oemId, oemDealerCode])
   @@unique([oemId, dealerId])
   @@index([dealerId])
+  @@index([oemDealerCode(ops: raw("gin_trgm_ops"))], type: Gin, map: "oem_dealers_code_trgm")
   @@map("oem_dealers")
 }
 
@@ -803,6 +801,10 @@ model OutboundWebhookDelivery {
 /// One dealer-master upload (Settings > Dealer master).
 model DealerImport {
   id                String   @id @default(uuid()) @db.Uuid
+  /// The upload links its rows to this OEM (Settings → OEMs → [OEM] → Dealers).
+  oemId             String   @map("oem_id") @db.Uuid
+  /// Existing dealers matched by GSTIN + billing pincode and linked to the OEM.
+  linked            Int      @default(0)
   fileName          String   @map("file_name")
   added             Int      @default(0)
   updated           Int      @default(0)
@@ -814,6 +816,7 @@ model DealerImport {
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   uploadedBy User @relation(fields: [uploadedById], references: [id])
+  oem        Oem  @relation(fields: [oemId], references: [id], onDelete: Restrict)
 
   @@index([createdAt])
   @@map("dealer_imports")

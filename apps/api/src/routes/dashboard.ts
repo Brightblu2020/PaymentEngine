@@ -23,7 +23,7 @@ const requestInclude = {
       status: true,
       paidAt: true,
       booking: {
-        select: { publicId: true, oemBookingId: true, customerName: true, carModel: true, city: true, dealer: { select: { name: true, dealerCode: true } } },
+        select: { publicId: true, oemBookingId: true, customerName: true, carModel: true, city: true, dealer: { select: { name: true } }, oemDealer: { select: { oemDealerCode: true } } },
       },
     },
   },
@@ -137,7 +137,7 @@ export async function getDashboard(now = new Date()) {
     customerName: r.bookingStage.booking.customerName,
     carModel: r.bookingStage.booking.carModel,
     dealerName: r.bookingStage.booking.dealer.name,
-    dealerCode: r.bookingStage.booking.dealer.dealerCode,
+    dealerCode: r.bookingStage.booking.oemDealer.oemDealerCode,
     city: r.bookingStage.booking.city,
     stage: r.bookingStage.stage,
     stageStatus: r.bookingStage.status,

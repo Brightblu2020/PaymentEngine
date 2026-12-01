@@ -9,7 +9,7 @@ import { invoiceLineDescription } from '../src/services/invoices.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { signWebhook } from '../src/services/razorpay/index.js';
-import { EXAMPLE_SKU_ID, resetDb, seedPricing, userWithCookie, bid } from './helpers.js';
+import { EXAMPLE_SKU_ID, resetDb, seedPricing, userWithCookie, bid, createDealer, HONDA_OEM_ID } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -50,7 +50,7 @@ beforeAll(async () => {
   await seedPricing();
   for (const role of ['ADMIN', 'MANAGER', 'OPERATIONS', 'ACCOUNTANT'] as const) U[role] = await userWithCookie(role);
   U.ADMIN2 = await userWithCookie('ADMIN', 'admin2@test.local');
-  dealerId = (await prisma.dealer.create({ data: { name: 'Sky Honda Pune', dealerCode: 'E-01', emails: ['acc@sky.example'], state: 'Maharashtra', gstin: '27AABCS1234F1Z5' } })).id;
+  dealerId = (await createDealer({ name: 'Sky Honda Pune', emails: ['acc@sky.example'], state: 'Maharashtra', gstin: '27AABCS1234F1Z5' }, 'E-01')).id;
 });
 
 describe('charger SKU master', () => {
@@ -101,6 +101,7 @@ describe('charger SKU on bookings', () => {
 
   it('edit changes the SKU (audited); list filter and search find it', async () => {
     const other = await request(app).post('/api/v1/charger-skus').set('Cookie', U.ADMIN!.cookie).send({ skuCode: 'JH11SBB-W-E', modelName: 'Jolt Home 11 kW', ...SKU_FIELDS });
+    await prisma.oemChargerSku.create({ data: { oemId: HONDA_OEM_ID, chargerSkuId: other.body.id } }); // enabled for Honda
     await request(app).patch('/api/v1/bookings/HND-SKU-2').set('Cookie', U.OPERATIONS!.cookie).send({ chargerSku: 'JH11SBB-W-E' }).expect(200);
     const audit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'BOOKING_UPDATED', entityId: await bid('HND-SKU-2') } });
     expect(audit).toMatchObject({ before: { chargerSku: 'JOLT-LITE' }, after: { chargerSku: 'JH11SBB-W-E' } });

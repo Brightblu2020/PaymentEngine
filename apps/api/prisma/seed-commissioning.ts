@@ -18,7 +18,7 @@ async function main() {
     return;
   }
   const dealer =
-    (await prisma.dealer.findUnique({ where: { dealerCode: 'HND-BLR-01' } })) ?? (await prisma.dealer.findFirst({ where: { active: true }, orderBy: { name: 'asc' } }));
+    (await prisma.oemDealer.findFirst({ where: { oemDealerCode: 'HND-BLR-01' }, include: { dealer: true } }))?.dealer ?? (await prisma.dealer.findFirst({ where: { active: true }, orderBy: { name: 'asc' } }));
   if (!dealer) throw new Error('No active dealer. Run npm run db:seed first.');
 
   const rows = await prisma.setting.findMany({ where: { key: { in: ['survey_amount_paise', 'kit_amount_paise'] } } });
@@ -55,7 +55,7 @@ async function main() {
       data: { action: 'DEV_SEED_BOOKING', entityType: 'booking', entityId: created.id, after: { oemBookingId: BOOKING_ID, publicId: created.publicId, dealerId: dealer.id, note: 'seed-commissioning.ts' } },
     });
   });
-  console.log(`Created ${BOOKING_ID} (dealer ${dealer.dealerCode}) with kit INITIATE_INSTALLATION.`);
+  console.log(`Created ${BOOKING_ID} (dealer ${dealer.name}) with kit INITIATE_INSTALLATION.`);
 }
 
 main()

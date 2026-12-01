@@ -10,7 +10,7 @@ import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/db.js';
 import { gstBreakdown } from '../src/services/gst.js';
 import { canRequestPayment } from '../src/services/interlock.js';
-import { resetDb, bid } from './helpers.js';
+import { resetDb, bid, createDealer } from './helpers.js';
 
 const app = createApp();
 const cookies: Record<string, string> = {};
@@ -39,8 +39,8 @@ beforeAll(async () => {
     const u = await prisma.user.create({ data: { email: `${role.toLowerCase()}@test.local`, name: `Test ${role}`, role } });
     cookies[role] = `bb_session=${jwt.sign({ role }, process.env.JWT_SECRET!, { subject: u.id, expiresIn: 600 })}`;
   }
-  dealerId = (await prisma.dealer.create({ data: { name: 'Test Honda', dealerCode: 'T-01', emails: [] } })).id;
-  inactiveDealerId = (await prisma.dealer.create({ data: { name: 'Closed Honda', dealerCode: 'T-02', emails: [], active: false } })).id;
+  dealerId = (await createDealer({ name: 'Test Honda', emails: [] }, 'T-01')).id;
+  inactiveDealerId = (await createDealer({ name: 'Closed Honda', emails: [], active: false }, 'T-02')).id;
   await prisma.setting.createMany({
     data: [
       { key: 'survey_amount_paise', value: 177000 },

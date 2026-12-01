@@ -7,6 +7,7 @@ import { nextSubject, sendBookingEmail } from './emailThread.js';
 import { gstBreakdown } from './gst.js';
 import { canRequestPayment } from './interlock.js';
 import { logFollowUp } from './dealerDues.js';
+import { assertOemTakesRequests } from './oems.js';
 import { getPricing } from './settings.js';
 import { enqueueJob } from './jobs.js';
 import { gatewayErrorMessage, razorpay } from './razorpay/index.js';
@@ -47,8 +48,8 @@ async function loadStage(db: Tx | typeof prisma, bookingId: string, stage: Stage
  * default mode), so a Settings change applies to new requests only. Requests already sent keep
  * their own snapshot.
  */
-async function pricingFor(db: Tx | typeof prisma, stage: StageType, mode?: GstMode) {
-  const p = await getPricing(db);
+async function pricingFor(db: Tx | typeof prisma, stage: StageType, oemId: string, mode?: GstMode) {
+  const p = await getPricing(db, oemId);
   const amount = stage === 'SURVEY' ? p.surveyAmountPaise : p.kitAmountPaise;
   return { gst: gstBreakdown(amount, p.gstRate, mode ?? p.gstMode), amount, rate: p.gstRate, defaultMode: p.gstMode };
 }
@@ -56,8 +57,9 @@ async function pricingFor(db: Tx | typeof prisma, stage: StageType, mode?: GstMo
 /** What the Send panel shows before anything is created. */
 export async function previewRequest(bookingId: string, stage: StageType, channel: PaymentChannel, mode?: GstMode) {
   const s = await loadStage(prisma, bookingId, stage);
-  const { gst, defaultMode } = await pricingFor(prisma, stage, mode);
+  const { gst, defaultMode } = await pricingFor(prisma, stage, s.booking.oemId, mode);
   const check = await canRequestPayment(bookingId, stage);
+  const oem = await prisma.oem.findUniqueOrThrow({ where: { id: s.booking.oemId }, select: { status: true, name: true } });
   const open = await prisma.paymentRequest.findFirst({ where: { bookingStageId: s.id, channel, status: { in: [...OPEN_STATUSES] } }, select: { id: true } });
   const block: RequestBlock = {
     bookingId: s.booking.oemBookingId,
@@ -75,8 +77,8 @@ export async function previewRequest(bookingId: string, stage: StageType, channe
   const next = await nextSubject(bookingId, template, requestVars(block));
   const { html } = renderEmail(fill(next.templates[template].body, next.vars), { dealerName: s.booking.dealer.name, supportContact: next.templates.supportContact, block });
   return {
-    allowed: check.allowed && !open,
-    reason: !check.allowed ? check.message : open ? 'An open payment link already exists for this stage' : null,
+    allowed: check.allowed && !open && oem.status === 'ACTIVE',
+    reason: oem.status !== 'ACTIVE' ? `${oem.name} is ${oem.status.toLowerCase()}: no new payment requests` : !check.allowed ? check.message : open ? 'An open payment link already exists for this stage' : null,
     defaultGstMode: defaultMode,
     gst,
     to: s.booking.dealer.emails,
@@ -117,11 +119,13 @@ export async function createPaymentRequest(input: {
     if (!check.allowed) interlockError(check.reason, check.message);
 
     const s = await loadStage(tx, bookingId, stage);
+    // A suspended OEM takes no new requests; its open links still complete.
+    await assertOemTakesRequests(s.booking.oemId, tx);
     const open = await tx.paymentRequest.findFirst({ where: { bookingStageId: s.id, channel, status: { in: [...OPEN_STATUSES] } } });
     if (open) throw new HttpError(409, 'OPEN_REQUEST_EXISTS', 'An open payment link already exists for this stage. Resend or cancel it first.');
     if (s.booking.dealer.emails.length === 0) throw new HttpError(422, 'NO_DEALER_EMAIL', 'The dealer has no email address');
 
-    const { gst, amount, rate, defaultMode } = await pricingFor(tx, stage, input.gstMode);
+    const { gst, amount, rate, defaultMode } = await pricingFor(tx, stage, s.booking.oemId, input.gstMode);
     // Keep the stage's price in line with the price actually requested.
     if (toPaise(s.amountPaise) !== amount || Number(s.gstRate) !== rate || s.gstMode !== defaultMode) {
       await tx.bookingStage.update({ where: { id: s.id }, data: { amountPaise: BigInt(amount), gstRate: rate, gstMode: defaultMode } });

@@ -9,7 +9,7 @@ import { dealerDues } from '../src/services/dealerDues.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { signWebhook } from '../src/services/razorpay/index.js';
-import { resetDb, seedPricing, userWithCookie, EXAMPLE_SKU_ID, HONDA_OEM_ID, bid } from './helpers.js';
+import { resetDb, seedPricing, userWithCookie, EXAMPLE_SKU_ID, HONDA_OEM_ID, bid, createDealer } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -44,8 +44,8 @@ beforeAll(async () => {
   admin = await userWithCookie('ADMIN');
   ops = await userWithCookie('OPERATIONS');
   accountant = await userWithCookie('ACCOUNTANT');
-  dealerA = (await prisma.dealer.create({ data: { name: 'Alpha Honda', dealerCode: 'A-1', emails: ['a@alpha.example'], state: 'Maharashtra', gstin: '27AABCA9012G1Z8' } })).id;
-  dealerB = (await prisma.dealer.create({ data: { name: 'Beta Honda', dealerCode: 'B-1', emails: ['b@beta.example'], state: 'Karnataka', gstin: '29AABCD1234E1Z5' } })).id;
+  dealerA = (await createDealer({ name: 'Alpha Honda', emails: ['a@alpha.example'], state: 'Maharashtra', gstin: '27AABCA9012G1Z8' }, 'A-1')).id;
+  dealerB = (await createDealer({ name: 'Beta Honda', emails: ['b@beta.example'], state: 'Karnataka', gstin: '29AABCD1234E1Z5' }, 'B-1')).id;
 });
 
 describe('dashboard today / this month (IST)', () => {

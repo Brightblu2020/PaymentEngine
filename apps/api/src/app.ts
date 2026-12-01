@@ -26,6 +26,7 @@ import { dashboardRouter } from './routes/dashboard.js';
 import { createMobileCommissioningRouter } from './routes/mobileCommissioning.js';
 import { commissioningRouter } from './routes/commissionings.js';
 import { chargerSkuRouter } from './routes/chargerSkus.js';
+import { oemRouter } from './routes/oems.js';
 
 export function createApp() {
   const app = express();
@@ -38,6 +39,8 @@ export function createApp() {
   app.use('/api/v1/webhooks', webhookRouter);
   // Dealer master uploads send the file as base64 JSON, so this route gets a bigger body limit.
   app.use('/api/v1/dealer-master', requireAuth, requireRole('ADMIN'), express.json({ limit: '8mb' }), dealerMasterRouter);
+  // OEM logo uploads come as base64 JSON (up to 300 KB), so this router gets a larger body limit.
+  app.use('/api/v1/oems', requireAuth, express.json({ limit: '1mb' }), oemRouter);
   app.use(express.json({ limit: '100kb' }));
 
   app.get('/api/v1/health', validate({ query: none }), (_req, res) => {

@@ -115,6 +115,7 @@ chargerSkuRouter.delete('/:id', ADMIN, validate({ params: IdParams, query: none 
     if (current._count.bookings > 0) {
       throw new HttpError(409, 'SKU_IN_USE', `${current.skuCode} is used by ${current._count.bookings} booking(s). Deactivate it instead.`, { bookingCount: current._count.bookings });
     }
+    await tx.oemChargerSku.deleteMany({ where: { chargerSkuId: id } }); // unused, so its OEM links can go too
     await tx.chargerSku.delete({ where: { id } });
     await audit(tx, req, 'CHARGER_SKU_DELETED', id, skuView(current), null);
   });

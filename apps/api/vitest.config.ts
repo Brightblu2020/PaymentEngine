@@ -9,7 +9,11 @@ if (!/\/[^/?]+_test(\?|$)/.test(testDbUrl)) {
 export default defineConfig({
   test: {
     environment: 'node',
+    // All files share one Postgres test DB and each starts with resetDb(), so they must never overlap:
+    // one file at a time, in a single forked process.
     fileParallelism: false,
+    pool: 'forks',
+    poolOptions: { forks: { singleFork: true } },
     env: {
       NODE_ENV: 'test',
       JWT_SECRET: 'test-secret-test-secret-test-secret',

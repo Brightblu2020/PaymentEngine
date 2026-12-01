@@ -8,7 +8,7 @@ import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/db.js';
 import { ChargerSkuData, connectorsFromFields, fromFirestore, invoiceSkuText, SkuCode, toFirestore, warrantyLabel } from '../src/services/charger-sku.mapper.js';
 import { importChargerSkus, parseExport } from '../src/services/chargerSkuImport.js';
-import { EXAMPLE_SKU_ID, resetDb, seedPricing, userWithCookie, HONDA_OEM_ID } from './helpers.js';
+import { EXAMPLE_SKU_ID, resetDb, seedPricing, userWithCookie, HONDA_OEM_ID, createDealer } from './helpers.js';
 
 const app = createApp();
 const SAMPLE = JSON.parse(readFileSync(new URL('../../../docs/samples/charger_master_data.sample.json', import.meta.url), 'utf8')) as Record<string, unknown>;
@@ -34,7 +34,7 @@ beforeAll(async () => {
   await resetDb();
   await seedPricing();
   for (const role of ['ADMIN', 'OPERATIONS'] as const) U[role] = await userWithCookie(role);
-  dealerId = (await prisma.dealer.create({ data: { name: 'Sky Honda Pune', dealerCode: 'F-01', emails: ['acc@sky.example'], state: 'Maharashtra', gstin: '27AABCS1234F1Z5' } })).id;
+  dealerId = (await createDealer({ name: 'Sky Honda Pune', emails: ['acc@sky.example'], state: 'Maharashtra', gstin: '27AABCS1234F1Z5' }, 'F-01')).id;
 });
 
 describe('mapper', () => {
@@ -83,6 +83,7 @@ describe('admin API', () => {
     const r = await request(app).post('/api/v1/charger-skus').set('Cookie', U.ADMIN!.cookie).send(body());
     expect(r.status).toBe(201);
     id = r.body.id;
+    await prisma.oemChargerSku.create({ data: { oemId: HONDA_OEM_ID, chargerSkuId: id } }); // enabled for Honda
     expect(r.body).toMatchObject({ skuCode: 'J07SBB-W', connectors: body().connectors, warrantyInclusions: ['Parts', 'Labor', 'Remote support'] });
     expect((await request(app).post('/api/v1/charger-skus').set('Cookie', U.ADMIN!.cookie).send(body())).status).toBe(409);
     const audit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'CHARGER_SKU_CREATED', entityId: id } });

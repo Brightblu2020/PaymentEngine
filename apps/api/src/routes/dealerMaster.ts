@@ -10,8 +10,11 @@ const ListQuery = z
   .object({ q: z.string().trim().max(100).optional(), status: z.enum(['all', 'active', 'inactive']).default('all'), page: z.coerce.number().int().min(1).max(10_000).default(1) })
   .strict();
 const IdParams = z.object({ id: z.string().uuid() });
+const ImportsQuery = z.object({ oemId: z.string().uuid().optional() }).strict();
 const FileBody = z
   .object({
+    /** The OEM the upload is for: every valid row is linked to it with its dealer_code. */
+    oemId: z.string().uuid(),
     fileName: z.string().trim().min(1).max(200),
     contentBase64: z.string().min(1).max(8_000_000),
     deactivateMissing: z.boolean().default(false),
@@ -31,7 +34,7 @@ const EditBody = z
   })
   .strict();
 
-/** Settings > Dealer master. Mounted with requireRole('ADMIN'). */
+/** Global dealers (one row per dealership) and the per-OEM upload. Mounted with requireRole('ADMIN'). */
 export const dealerMasterRouter = Router();
 
 dealerMasterRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
@@ -39,15 +42,25 @@ dealerMasterRouter.get('/', validate({ query: ListQuery }), async (req, res) => 
   const contains = q.q ? { contains: q.q, mode: 'insensitive' as const } : undefined;
   const where: Prisma.DealerWhereInput = {
     ...(q.status === 'active' ? { active: true } : q.status === 'inactive' ? { active: false } : {}),
-    ...(contains ? { OR: [{ name: contains }, { dealerCode: contains }, { gstin: contains }, { city: contains }] } : {}),
+    ...(contains ? { OR: [{ name: contains }, { gstin: contains }, { city: contains }, { oemLinks: { some: { oemDealerCode: contains } } }] } : {}),
   };
   const [total, items, active, inactive] = await Promise.all([
     prisma.dealer.count({ where }),
-    prisma.dealer.findMany({ where, orderBy: [{ active: 'desc' }, { name: 'asc' }], skip: (q.page - 1) * 20, take: 20, include: { _count: { select: { bookings: true } } } }),
+    prisma.dealer.findMany({ where, orderBy: [{ active: 'desc' }, { name: 'asc' }], skip: (q.page - 1) * 20, take: 20, include: { _count: { select: { bookings: true } }, oemLinks: { include: { oem: { select: { id: true, name: true, code: true } } }, orderBy: { createdAt: 'asc' } } } }),
     prisma.dealer.count({ where: { active: true } }),
     prisma.dealer.count({ where: { active: false } }),
   ]);
-  res.json({ page: q.page, total, totalPages: Math.max(1, Math.ceil(total / 20)), summary: { active, inactive }, items: items.map(({ _count, ...d }) => ({ ...d, bookings: _count.bookings })) });
+  res.json({
+    page: q.page,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / 20)),
+    summary: { active, inactive },
+    items: items.map(({ _count, oemLinks, ...d }) => ({
+      ...d,
+      bookings: _count.bookings,
+      oems: oemLinks.map((l) => ({ linkId: l.id, oemId: l.oem.id, oemName: l.oem.name, oemCode: l.oem.code, dealerCode: l.oemDealerCode, active: l.active })),
+    })),
+  });
 });
 
 dealerMasterRouter.patch('/:id', validate({ params: IdParams, body: EditBody, query: none }), async (req, res) => {
@@ -57,7 +70,7 @@ dealerMasterRouter.patch('/:id', validate({ params: IdParams, body: EditBody, qu
   if (!current) throw new HttpError(404, 'NOT_FOUND', 'Dealer not found');
   // Same rules as the upload (GSTIN format and state code, emails, phone, pincode).
   const raw: RawRow = {
-    dealer_code: current.dealerCode,
+    dealer_code: 'EDIT', // codes live per OEM (oem_dealers); the dealer row itself has none
     dealer_name: b.name,
     gstin: b.gstin,
     emails: b.emails.join(';'),
@@ -106,11 +119,16 @@ dealerMasterRouter.get('/template.xlsx', validate({ query: none }), async (_req,
   res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').attachment('dealer-master-template.xlsx').send(await templateXlsx());
 });
 
+const assertOem = async (oemId: string) => {
+  if (!(await prisma.oem.findUnique({ where: { id: oemId }, select: { id: true } }))) throw new HttpError(422, 'INVALID_OEM', 'OEM not found');
+};
+
 /** Validates the file and shows what would happen. Writes nothing. */
 dealerMasterRouter.post('/import/preview', validate({ body: FileBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof FileBody>;
   const rows = await readDealerFile(b.fileName, Buffer.from(b.contentBase64, 'base64'));
-  const p = await previewImport(rows, b.deactivateMissing);
+  await assertOem(b.oemId);
+  const p = await previewImport(rows, b.deactivateMissing, b.oemId);
   res.json({ summary: p.summary, rows: p.rows.map(({ dealer: _d, ...r }) => r), toDeactivate: p.toDeactivate.map((d) => ({ dealerCode: d.dealerCode, name: d.name })) });
 });
 
@@ -118,12 +136,14 @@ dealerMasterRouter.post('/import/preview', validate({ body: FileBody, query: non
 dealerMasterRouter.post('/import/commit', validate({ body: FileBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof FileBody>;
   const rows = await readDealerFile(b.fileName, Buffer.from(b.contentBase64, 'base64'));
-  res.status(201).json(await commitImport(b.fileName, rows, b.deactivateMissing, req.user!, req.ip));
+  await assertOem(b.oemId);
+  res.status(201).json(await commitImport(b.fileName, rows, b.deactivateMissing, b.oemId, req.user!, req.ip));
 });
 
-dealerMasterRouter.get('/imports', validate({ query: none }), async (_req, res) => {
-  const items = await prisma.dealerImport.findMany({ orderBy: { createdAt: 'desc' }, take: 20, include: { uploadedBy: { select: { name: true } } } });
-  res.json({ items: items.map(({ rejectedRows: _r, uploadedBy, ...i }) => ({ ...i, uploadedBy: uploadedBy.name })) });
+dealerMasterRouter.get('/imports', validate({ query: ImportsQuery }), async (req, res) => {
+  const q = ImportsQuery.parse(req.query);
+  const items = await prisma.dealerImport.findMany({ where: q.oemId ? { oemId: q.oemId } : {}, orderBy: { createdAt: 'desc' }, take: 20, include: { uploadedBy: { select: { name: true } }, oem: { select: { name: true } } } });
+  res.json({ items: items.map(({ rejectedRows: _r, uploadedBy, oem, ...i }) => ({ ...i, oemName: oem.name, uploadedBy: uploadedBy.name })) });
 });
 
 dealerMasterRouter.get('/imports/:id/rejected.csv', validate({ params: IdParams, query: none }), async (req, res) => {

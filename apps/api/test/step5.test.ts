@@ -9,7 +9,7 @@ import { runDueJobs } from '../src/services/jobs.js';
 import { setRazorpayClient } from '../src/services/razorpay/index.js';
 import { MockRazorpayClient } from '../src/services/razorpay/mock.js';
 import type { GatewayPayment } from '../src/services/razorpay/types.js';
-import { resetDb, seedPricing, userWithCookie, HONDA_OEM_ID, bid } from './helpers.js';
+import { resetDb, seedPricing, userWithCookie, HONDA_OEM_ID, bid, createDealer } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -36,7 +36,7 @@ beforeAll(async () => {
   manager = await userWithCookie('MANAGER');
   ops = await userWithCookie('OPERATIONS');
   accountant = await userWithCookie('ACCOUNTANT');
-  const dealer = await prisma.dealer.create({ data: { name: 'Recon Honda', dealerCode: 'RC-1', emails: ['a@recon.example'], state: 'Maharashtra' } });
+  const dealer = await createDealer({ name: 'Recon Honda', emails: ['a@recon.example'], state: 'Maharashtra' }, 'RC-1');
   await request(app)
     .post('/api/v1/bookings')
     .set('Cookie', ops.cookie)

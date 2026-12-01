@@ -5,9 +5,9 @@ import { api, ApiError } from '../lib/api';
 import { formatDateTime } from '../lib/format';
 import { INDIAN_STATES } from '../lib/status';
 
+type DealerOemLink = { linkId: string; oemId: string; oemName: string; oemCode: string; dealerCode: string; active: boolean };
 type Dealer = {
   id: string;
-  dealerCode: string;
   name: string;
   gstin: string | null;
   emails: string[];
@@ -18,14 +18,15 @@ type Dealer = {
   pincode: string | null;
   active: boolean;
   bookings: number;
+  oems: DealerOemLink[];
 };
 type DealerList = { page: number; total: number; totalPages: number; summary: { active: number; inactive: number }; items: Dealer[] };
-type PreviewRow = { rowNumber: number; values: Record<string, string>; action: 'ADD' | 'UPDATE' | 'UNCHANGED' | 'REJECT'; errors: string[] };
-type Preview = { summary: { total: number; add: number; update: number; unchanged: number; rejected: number; deactivate: number }; rows: PreviewRow[]; toDeactivate: { dealerCode: string; name: string }[] };
-type ImportResult = { importId: string; added: number; updated: number; unchanged: number; deactivated: number; rejected: number };
-type ImportHistory = { id: string; fileName: string; added: number; updated: number; deactivated: number; rejected: number; deactivateMissing: boolean; uploadedBy: string; createdAt: string };
+type PreviewRow = { rowNumber: number; values: Record<string, string>; action: 'ADD' | 'LINK' | 'UPDATE' | 'UNCHANGED' | 'REJECT'; errors: string[] };
+type Preview = { summary: { total: number; add: number; link: number; update: number; unchanged: number; rejected: number; deactivate: number }; rows: PreviewRow[]; toDeactivate: { dealerCode: string; name: string }[] };
+type ImportResult = { importId: string; added: number; linked: number; updated: number; unchanged: number; deactivated: number; rejected: number };
+type ImportHistory = { id: string; oemName: string; fileName: string; added: number; linked: number; updated: number; deactivated: number; rejected: number; deactivateMissing: boolean; uploadedBy: string; createdAt: string };
 
-const ACTION_TONE = { ADD: 'success', UPDATE: 'info', UNCHANGED: 'muted', REJECT: 'danger' } as const;
+const ACTION_TONE = { ADD: 'success', LINK: 'primary', UPDATE: 'info', UNCHANGED: 'muted', REJECT: 'danger' } as const;
 
 const toBase64 = (file: File) =>
   new Promise<string>((resolve, reject) => {
@@ -35,8 +36,12 @@ const toBase64 = (file: File) =>
     r.readAsDataURL(file);
   });
 
-/** Settings > Dealer master (Admin only): dealer list + CSV/XLSX upload with preview. */
-export function DealerMaster() {
+/**
+ * Dealers (Admin only).
+ * - Without `oem`: Settings → Dealer master, the global list (one row per dealership) with its OEM links.
+ * - With `oem`: Settings → OEMs → [OEM] → Dealers, the CSV/XLSX upload for that OEM and its history.
+ */
+export function DealerMaster({ oem, onImported }: { oem?: { id: string; name: string }; onImported?: () => void } = {}) {
   const [list, setList] = useState<DealerList | null>(null);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState<'all' | 'active' | 'inactive'>('all');
@@ -56,8 +61,8 @@ export function DealerMaster() {
   const load = useCallback(() => {
     const qs = new URLSearchParams({ status, page: String(page), ...(q.trim() ? { q: q.trim() } : {}) });
     api<DealerList>(`/dealer-master?${qs}`).then(setList).catch((e: Error) => setMsg({ ok: false, text: e.message }));
-    api<{ items: ImportHistory[] }>('/dealer-master/imports').then((r) => setHistory(r.items)).catch(() => setHistory([]));
-  }, [q, status, page]);
+    api<{ items: ImportHistory[] }>(`/dealer-master/imports${oem ? `?oemId=${oem.id}` : ''}`).then((r) => setHistory(r.items)).catch(() => setHistory([]));
+  }, [q, status, page, oem]);
   useEffect(() => {
     const t = setTimeout(load, 250);
     return () => clearTimeout(t);
@@ -69,7 +74,7 @@ export function DealerMaster() {
     setMsg(null);
     setResult(null);
     try {
-      setPreview(await api<Preview>('/dealer-master/import/preview', { method: 'POST', body: JSON.stringify({ fileName: f.name, contentBase64: f.b64, deactivateMissing: deact }) }));
+      setPreview(await api<Preview>('/dealer-master/import/preview', { method: 'POST', body: JSON.stringify({ oemId: oem!.id, fileName: f.name, contentBase64: f.b64, deactivateMissing: deact }) }));
     } catch (e) {
       setPreview(null);
       setMsg({ ok: false, text: e instanceof ApiError ? e.message : 'Could not read the file' });
@@ -82,8 +87,9 @@ export function DealerMaster() {
     if (!file) return;
     setBusy(true);
     try {
-      const r = await api<ImportResult>('/dealer-master/import/commit', { method: 'POST', body: JSON.stringify({ fileName: file.name, contentBase64: file.b64, deactivateMissing }) });
+      const r = await api<ImportResult>('/dealer-master/import/commit', { method: 'POST', body: JSON.stringify({ oemId: oem!.id, fileName: file.name, contentBase64: file.b64, deactivateMissing }) });
       setResult(r);
+      onImported?.();
       setPreview(null);
       setFile(null);
       setConfirmDeactivate(false);
@@ -99,12 +105,21 @@ export function DealerMaster() {
     <div className="flex flex-col gap-space-lg">
       {msg && <div role="status" className={cx('rounded-lg px-space-md py-2 font-body-sm text-body-sm', msg.ok ? 'bg-bb-status-available/15 text-bb-status-available' : 'bg-bb-status-faulted/15 text-error')}>{msg.text}</div>}
 
-      {/* Upload */}
+      {!oem && (
+        <p className="font-body-sm text-body-sm text-on-surface-variant flex items-center gap-1">
+          <Icon name="info" className="text-base" /> Dealer codes and uploads are per OEM: Settings → OEMs → [OEM] → Dealers. A dealership working with several OEMs is one row here.
+        </p>
+      )}
+
+      {/* Upload (per OEM) */}
+      {oem && (
       <Card className="p-space-lg flex flex-col gap-space-md">
         <div className="flex flex-wrap items-center justify-between gap-space-sm">
           <div>
-            <h2 className="font-headline-sm text-headline-sm text-on-surface">Upload Honda dealer master</h2>
-            <p className="font-body-sm text-body-sm text-on-surface-variant">1. Download the template → 2. Upload CSV or XLSX → 3. Check the preview → 4. Confirm. Existing dealers are matched by dealer_code.</p>
+            <h2 className="font-headline-sm text-headline-sm text-on-surface">Upload {oem.name} dealer master</h2>
+            <p className="font-body-sm text-body-sm text-on-surface-variant">
+              1. Download the template → 2. Upload CSV or XLSX → 3. Check the preview → 4. Confirm. dealer_code is {oem.name}'s code. A known code updates that dealer; a dealer that already exists (same GSTIN + billing pincode) is linked; others are added.
+            </p>
           </div>
           <div className="flex gap-space-sm">
             <a href="/api/v1/dealer-master/template.xlsx">
@@ -145,14 +160,14 @@ export function DealerMaster() {
                 if (file) void runPreview(file, e.target.checked);
               }}
             />
-            Deactivate dealers not in this file
+            Deactivate {oem.name} dealers not in this file
           </label>
         </div>
 
         {result && (
           <div role="status" className="rounded-lg bg-bb-status-available/15 p-space-md flex flex-wrap items-center justify-between gap-space-sm">
             <span className="font-body-sm text-body-sm text-on-surface">
-              Import done: <strong>{result.added}</strong> added, <strong>{result.updated}</strong> updated, {result.unchanged} unchanged, <strong>{result.deactivated}</strong> deactivated,{' '}
+              Import done: <strong>{result.added}</strong> added, <strong>{result.linked}</strong> linked, <strong>{result.updated}</strong> updated, {result.unchanged} unchanged, <strong>{result.deactivated}</strong> deactivated,{' '}
               <strong className={result.rejected ? 'text-error' : ''}>{result.rejected}</strong> rejected.
             </span>
             {result.rejected > 0 && (
@@ -169,6 +184,7 @@ export function DealerMaster() {
           <div className="flex flex-col gap-space-sm">
             <div className="flex flex-wrap gap-space-xs">
               <StatusChip tone="success">{preview.summary.add} to add</StatusChip>
+              <StatusChip tone="primary">{preview.summary.link} to link</StatusChip>
               <StatusChip tone="info">{preview.summary.update} to update</StatusChip>
               <StatusChip tone="muted">{preview.summary.unchanged} unchanged</StatusChip>
               <StatusChip tone="danger">{preview.summary.rejected} rejected</StatusChip>
@@ -213,25 +229,27 @@ export function DealerMaster() {
               >
                 Discard
               </Button>
-              <Button variant="primary" icon="task_alt" disabled={busy || preview.summary.add + preview.summary.update + preview.summary.deactivate === 0} onClick={() => (deactivateMissing && preview.summary.deactivate ? setConfirmDeactivate(true) : commit())}>
-                Confirm import ({preview.summary.add + preview.summary.update} rows)
+              <Button variant="primary" icon="task_alt" disabled={busy || preview.summary.add + preview.summary.link + preview.summary.update + preview.summary.deactivate === 0} onClick={() => (deactivateMissing && preview.summary.deactivate ? setConfirmDeactivate(true) : commit())}>
+                Confirm import ({preview.summary.add + preview.summary.link + preview.summary.update} rows)
               </Button>
             </div>
           </div>
         )}
       </Card>
+      )}
 
-      {/* Dealer list */}
+      {/* Dealer list (global) */}
+      {!oem && (
       <Card>
         <CardHeader
           title="Dealers"
           accent="cyan"
-          subtitle={list ? `${list.summary.active} ACTIVE • ${list.summary.inactive} INACTIVE • ONLY ACTIVE DEALERS APPEAR ON NEW BOOKING` : undefined}
+          subtitle={list ? `${list.summary.active} ACTIVE • ${list.summary.inactive} INACTIVE • NEW BOOKING SHOWS DEALERS ACTIVE HERE AND FOR THE OEM` : undefined}
           aside={
             <div className="flex flex-wrap gap-space-sm">
               <div className="relative">
                 <Icon name="search" className="absolute left-3 top-1/2 -translate-y-1/2 text-outline text-lg pointer-events-none" />
-                <input aria-label="Search dealers" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} placeholder="Name, code, GSTIN, city" className="bg-surface-container text-on-surface font-body-sm text-body-sm pl-10 pr-3 py-2 rounded-lg outline-none focus:shadow-focus-ring" />
+                <input aria-label="Search dealers" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} placeholder="Name, OEM code, GSTIN, city" className="bg-surface-container text-on-surface font-body-sm text-body-sm pl-10 pr-3 py-2 rounded-lg outline-none focus:shadow-focus-ring" />
               </div>
               <Select aria-label="Status" value={status} onChange={(e) => { setStatus(e.target.value as typeof status); setPage(1); }}>
                 <option value="all">All</option>
@@ -245,6 +263,7 @@ export function DealerMaster() {
           head={
             <>
               <Th>Dealer</Th>
+              <Th>OEMs (dealer code)</Th>
               <Th>GSTIN & state</Th>
               <Th>Emails</Th>
               <Th align="right">Bookings</Th>
@@ -255,15 +274,24 @@ export function DealerMaster() {
           empty={list?.items.length === 0 && <EmptyState icon="storefront" title="No dealers match" />}
         >
           {!list ? (
-            <SkeletonRows cols={6} rows={4} />
+            <SkeletonRows cols={7} rows={4} />
           ) : (
             list.items.map((d) => (
               <Tr key={d.id}>
                 <Td>
                   <div className="flex flex-col">
                     <span className="font-label-ui text-label-ui text-on-surface">{d.name}</span>
-                    <span className="font-label-caps text-label-caps text-bb-mint">{d.dealerCode}</span>
                     {d.city && <span className="font-data-mono text-data-mono text-on-surface-variant">{d.city}</span>}
+                  </div>
+                </Td>
+                <Td>
+                  <div className="flex flex-wrap gap-1">
+                    {d.oems.length === 0 && <span className="font-body-sm text-body-sm text-outline">Not linked</span>}
+                    {d.oems.map((l) => (
+                      <StatusChip key={l.linkId} tone={l.active ? 'info' : 'muted'} title={l.active ? 'Active for this OEM' : 'Inactive for this OEM'}>
+                        {l.oemName} • {l.dealerCode}
+                      </StatusChip>
+                    ))}
                   </div>
                 </Td>
                 <Td>
@@ -307,8 +335,10 @@ export function DealerMaster() {
         </Table>
         {list && list.total > 0 && <Pagination page={page} totalPages={list.totalPages} total={list.total} pageSize={20} noun="dealers" onPage={setPage} />}
       </Card>
+      )}
 
       {/* History */}
+      {oem && (
       <Card className="p-space-lg">
         <span className="font-label-caps text-label-caps text-on-surface-variant">UPLOAD HISTORY</span>
         {history.length === 0 ? (
@@ -320,7 +350,7 @@ export function DealerMaster() {
                 <span>{formatDateTime(h.createdAt)}</span>
                 <span className="text-on-surface">{h.fileName}</span>
                 <span>
-                  +{h.added} added • {h.updated} updated • {h.deactivated} deactivated • <span className={h.rejected ? 'text-error' : ''}>{h.rejected} rejected</span>
+                  +{h.added} added • {h.linked} linked • {h.updated} updated • {h.deactivated} deactivated • <span className={h.rejected ? 'text-error' : ''}>{h.rejected} rejected</span>
                 </span>
                 <span>by {h.uploadedBy}</span>
                 {h.rejected > 0 && (
@@ -333,6 +363,7 @@ export function DealerMaster() {
           </ul>
         )}
       </Card>
+      )}
 
       {confirmDeactivate && preview && (
         <Dialog
@@ -398,7 +429,7 @@ function EditDealer({ dealer, onClose, onSaved }: { dealer: Dealer; onClose: () 
   return (
     <SlideOver
       title="Edit dealer"
-      badge={dealer.dealerCode}
+      badge={dealer.gstin ?? undefined}
       subtitle="Same checks as the upload: GSTIN must match the state code."
       onClose={onClose}
       footer={

@@ -11,7 +11,7 @@ import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { signWebhook } from '../src/services/razorpay/index.js';
 import { splitGst } from '../src/services/company.js';
-import { resetDb, seedPricing, userWithCookie, HONDA_OEM_ID, bid } from './helpers.js';
+import { resetDb, seedPricing, userWithCookie, HONDA_OEM_ID, bid, createDealer } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -45,7 +45,7 @@ beforeAll(async () => {
   await seedPricing();
   for (const role of ['ADMIN', 'MANAGER', 'OPERATIONS', 'ACCOUNTANT'] as const) U[role] = await userWithCookie(role);
   U.MANAGER2 = await userWithCookie('MANAGER', 'manager2@test.local');
-  const dealer = await prisma.dealer.create({ data: { name: 'Arya Honda Mumbai', dealerCode: 'P-01', emails: ['accounts@arya.example'], state: 'Maharashtra', gstin: '27AABCA9012G1Z8' } });
+  const dealer = await createDealer({ name: 'Arya Honda Mumbai', emails: ['accounts@arya.example'], state: 'Maharashtra', gstin: '27AABCA9012G1Z8' }, 'P-01');
   const res = await request(app)
     .post('/api/v1/bookings')
     .set('Cookie', U.OPERATIONS!.cookie)

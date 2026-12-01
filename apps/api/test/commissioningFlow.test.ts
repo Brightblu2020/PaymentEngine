@@ -11,7 +11,7 @@ import { financialYear } from '../src/services/invoiceNumber.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { DEFAULT_COMMISSIONING_CONFIG } from '../src/services/settingsStore.js';
-import { resetDb, seedPricing, userWithCookie, EXAMPLE_SKU_ID, HONDA_OEM_ID, bid } from './helpers.js';
+import { resetDb, seedPricing, userWithCookie, EXAMPLE_SKU_ID, HONDA_OEM_ID, bid, createDealer } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -87,7 +87,7 @@ beforeAll(async () => {
   await resetDb();
   await seedPricing();
   staff = await userWithCookie('OPERATIONS');
-  dealerId = (await prisma.dealer.create({ data: { name: 'Flow Honda', dealerCode: 'FL-1', emails: ['a@flow.example'] } })).id;
+  dealerId = (await createDealer({ name: 'Flow Honda', emails: ['a@flow.example'] }, 'FL-1')).id;
   for (const b of ['CM-1', 'CM-2', 'CM-3', 'CM-4', 'CM-5']) await readyBooking(b);
   await prisma.booking.create({ data: { chargerSkuId: EXAMPLE_SKU_ID, oemId: HONDA_OEM_ID, oemBookingId: 'CM-PAUSE', dealerId, stages: { create: [{ stage: 'SURVEY', status: 'PAUSE', amountPaise: 177000n }, { stage: 'INSTALLATION_KIT', status: 'LOCKED', amountPaise: 5723000n }] } } });
 });

@@ -102,8 +102,12 @@ async function main() {
   });
 
   const dealerIds: string[] = [];
-  for (const d of DEALERS) {
-    const row = await prisma.dealer.upsert({ where: { dealerCode: d.dealerCode }, update: d, create: d });
+  const HONDA = '00000000-0000-4000-8000-000000000001';
+  for (const { dealerCode, ...d } of DEALERS) {
+    // Dealer codes live per OEM (oem_dealers); the seed dealers are Honda's.
+    const link = await prisma.oemDealer.findUnique({ where: { oemId_oemDealerCode: { oemId: HONDA, oemDealerCode: dealerCode } } });
+    const row = link ? await prisma.dealer.update({ where: { id: link.dealerId }, data: d }) : await prisma.dealer.create({ data: d });
+    if (!link) await prisma.oemDealer.create({ data: { oemId: HONDA, dealerId: row.id, oemDealerCode: dealerCode } });
     dealerIds.push(row.id);
   }
 
@@ -135,6 +139,7 @@ async function main() {
     update: {},
     create: { skuCode: 'JOLT-LITE', modelName: 'BrightBlu Jolt Lite', chargerType: 'JOLTHOME', warrantyPeriodDays: 365, connectors: [{ standard: 'Type 2', type: 'Socket' }] },
   });
+  await prisma.oemChargerSku.upsert({ where: { oemId_chargerSkuId: { oemId: HONDA, chargerSkuId: exampleSku.id } }, update: {}, create: { oemId: HONDA, chargerSkuId: exampleSku.id } });
 
   for (const [i, b] of BOOKINGS.entries()) {
     const bookingId = `HND-SEED-${String(1001 + i)}`;

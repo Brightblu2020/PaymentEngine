@@ -7,7 +7,7 @@ import { getEmailSender, NodemailerSender, setEmailSender, type EmailSender } fr
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { signWebhook } from '../src/services/razorpay/index.js';
-import { resetDb, seedPricing, userWithCookie, bid } from './helpers.js';
+import { resetDb, seedPricing, userWithCookie, bid, createDealer } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -54,7 +54,7 @@ beforeAll(async () => {
   ops = await userWithCookie('OPERATIONS');
   manager = await userWithCookie('MANAGER');
   admin = await userWithCookie('ADMIN');
-  dealerId = (await prisma.dealer.create({ data: { name: 'Thread Honda', dealerCode: 'TH-1', emails: ['accounts@thread.example'], state: 'Maharashtra', gstin: '27AABCA9012G1Z8' } })).id;
+  dealerId = (await createDealer({ name: 'Thread Honda', emails: ['accounts@thread.example'], state: 'Maharashtra', gstin: '27AABCA9012G1Z8' }, 'TH-1')).id;
   for (const id of [B, 'HND-THREAD-2']) await request(app).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ chargerSku: 'JOLT-LITE', bookingId: id, dealerId }).expect(201);
 });
 

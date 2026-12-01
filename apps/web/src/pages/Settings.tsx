@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button, Card, Icon, PageHeader, StatusChip, cx } from '../components/ui';
 import { api, ApiError, type Gst } from '../lib/api';
 import { DealerMaster } from './DealerMaster';
+import { Oems } from './Oems';
 import { ChargerSkus } from './ChargerSkus';
 import { EmailSettings, type EmailData } from './EmailSettings';
 import { GstCompany, type CompanyData } from './GstCompany';
@@ -22,6 +23,7 @@ const TABS = [
   { key: 'invoice', label: 'Invoice numbering', icon: 'tag' },
   { key: 'database', label: 'Read source', icon: 'database' },
   { key: 'email', label: 'Email', icon: 'mail' },
+  { key: 'oems', label: 'OEMs', icon: 'factory' },
   { key: 'dealers', label: 'Dealer master', icon: 'storefront' },
   { key: 'skus', label: 'Charger SKUs', icon: 'ev_station' },
 ] as const;
@@ -211,10 +213,13 @@ export function Settings() {
               <input value={brand} onChange={(e) => setBrand(e.target.value.toUpperCase())} className="bg-surface-container text-on-surface font-data-mono px-3 py-2 rounded-lg outline-none focus:shadow-focus-ring" />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="font-label-caps text-label-caps text-on-surface-variant">{'{CLIENT}'}</span>
+              <span className="font-label-caps text-label-caps text-on-surface-variant">{'{CLIENT}'} (preview only)</span>
               <input value={client} onChange={(e) => setClient(e.target.value.toUpperCase())} className="bg-surface-container text-on-surface font-data-mono px-3 py-2 rounded-lg outline-none focus:shadow-focus-ring" />
             </label>
           </div>
+          <p className="font-body-sm text-body-sm text-on-surface-variant max-w-xl">
+            {'{CLIENT}'} on real invoices is each OEM's invoice client code (Settings → OEMs), and every OEM has its own gap-free counter per financial year. The value here only fills the preview.
+          </p>
           <div className={cx('rounded-xl p-space-md flex items-center justify-between gap-space-md', fmt.errors.length ? 'bg-bb-status-faulted/15' : 'bg-surface-container-lowest')}>
             <div>
               <span className="font-label-caps text-label-caps text-on-surface-variant">PREVIEW (FY {data.invoiceFormat.currentFy})</span>
@@ -269,11 +274,12 @@ export function Settings() {
 
       {tab === 'email' && <EmailSettings email={data.email} onSaved={load} />}
 
+      {tab === 'oems' && <Oems globalPricing={data.pricing} />}
       {tab === 'dealers' && <DealerMaster />}
       {tab === 'skus' && <ChargerSkus />}
       {tab === 'gst' && <GstCompany data={data} onSaved={load} />}
 
-      <Card className={cx('p-space-lg', (tab === 'dealers' || tab === 'skus') && 'hidden')}>
+      <Card className={cx('p-space-lg', (tab === 'dealers' || tab === 'skus' || tab === 'oems') && 'hidden')}>
         <span className="font-label-caps text-label-caps text-on-surface-variant">RECENT CHANGES (ALL SETTINGS)</span>
         {data.history.length === 0 ? (
           <p className="font-body-sm text-body-sm text-outline mt-1">No changes yet.</p>

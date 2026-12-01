@@ -20,7 +20,24 @@ const PricingSchema = z.object({
 export type Pricing = { surveyAmountPaise: number; kitAmountPaise: number; gstRate: number; gstMode: GstMode };
 
 /** Reads the pricing settings. Throws if any key is missing, so a booking is never created with a guessed amount. */
-export async function getPricing(db: Db = prisma): Promise<Pricing> {
+/**
+ * Pricing for new bookings and requests. With an OEM, its own Survey / Kit amounts and GST mode
+ * (Settings → OEMs → Pricing) override the global ones; the GST rate stays global.
+ */
+export async function getPricing(db: Db = prisma, oemId?: string): Promise<Pricing> {
+  const base = await getGlobalPricing(db);
+  if (!oemId) return base;
+  const o = await db.oemPricing.findUnique({ where: { oemId } });
+  if (!o) return base;
+  return {
+    ...base,
+    surveyAmountPaise: o.surveyAmountPaise != null ? Number(o.surveyAmountPaise) : base.surveyAmountPaise,
+    kitAmountPaise: o.kitAmountPaise != null ? Number(o.kitAmountPaise) : base.kitAmountPaise,
+    gstMode: o.gstMode ?? base.gstMode,
+  };
+}
+
+async function getGlobalPricing(db: Db): Promise<Pricing> {
   const rows = await db.setting.findMany({ where: { key: { in: Object.values(SETTING_KEYS) } } });
   const get = (k: string) => rows.find((r) => r.key === k)?.value;
   const parsed = PricingSchema.safeParse({

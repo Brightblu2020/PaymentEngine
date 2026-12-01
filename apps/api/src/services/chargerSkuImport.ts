@@ -115,6 +115,7 @@ export async function importChargerSkus(docs: ImportDoc[], opts: { apply: boolea
     else if (placeholder._count.bookings === 0) {
       report.placeholder = opts.apply ? 'deleted' : 'would delete';
       if (opts.apply) {
+        await tx.oemChargerSku.deleteMany({ where: { chargerSkuId: placeholder.id } });
         await tx.chargerSku.delete({ where: { id: placeholder.id } });
         await tx.auditLog.create({ data: { action: 'CHARGER_SKU_DELETED', entityType: 'charger_sku', entityId: placeholder.id, before: { skuCode: placeholder.skuCode }, after: { reason: 'Placeholder removed after import', actor: { type: 'script', name: 'skus:import-firestore' } } } });
       }

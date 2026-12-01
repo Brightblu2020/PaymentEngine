@@ -8,6 +8,7 @@ import { none, validate } from '../lib/validate.js';
 import { gstBreakdown } from '../services/gst.js';
 import { bookingSkuView } from '../services/charger-sku.mapper.js';
 import { defaultOemId, resolveBooking } from '../services/bookingRef.js';
+import { assertOemTakesBookings } from '../services/oems.js';
 import { resolveChargerSku } from '../services/chargerSkus.js';
 import { canRequestPayment } from '../services/interlock.js';
 import { canDecideRefund } from '../services/refunds.js';
@@ -120,11 +121,18 @@ const istDayStart = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - IST_O
 
 const BOOKING_FIELDS = ['customerName', 'phone', 'email', 'address', 'city', 'state', 'pincode', 'carModel', 'dealerId', 'remarks'] as const;
 
-async function assertActiveDealer(db: Prisma.TransactionClient | typeof prisma, dealerId: string) {
-  const dealer = await db.dealer.findUnique({ where: { id: dealerId }, select: { active: true } });
-  if (!dealer || !dealer.active) {
-    throw new HttpError(422, 'INVALID_DEALER', 'Selected dealer does not exist or is inactive');
+/** The dealer must be active and actively linked to the booking's OEM. */
+async function assertActiveDealer(db: Prisma.TransactionClient | typeof prisma, dealerId: string, oemId: string) {
+  const link = await db.oemDealer.findUnique({ where: { oemId_dealerId: { oemId, dealerId } }, select: { active: true, dealer: { select: { active: true } } } });
+  if (!link || !link.active || !link.dealer.active) {
+    throw new HttpError(422, 'INVALID_DEALER', 'Selected dealer does not exist, is inactive, or does not work with this OEM');
   }
+}
+
+/** The charger SKU must be enabled for the booking's OEM (Settings → OEMs → Charger SKUs). */
+async function assertSkuForOem(db: Prisma.TransactionClient | typeof prisma, chargerSkuId: string, oemId: string) {
+  const link = await db.oemChargerSku.findUnique({ where: { oemId_chargerSkuId: { oemId, chargerSkuId } }, select: { active: true } });
+  if (!link?.active) throw new HttpError(422, 'SKU_NOT_FOR_OEM', 'This charger SKU is not enabled for the booking\'s OEM');
 }
 
 function duplicate(oemBookingId: string, publicId?: string): never {
@@ -148,8 +156,10 @@ function stageView(s: { id: string; stage: string; status: StageStatus; amountPa
 export const bookingRouter = Router();
 
 /** Pricing preview for the New Booking form. */
-bookingRouter.get('/pricing', validate({ query: none }), async (_req, res) => {
-  const p = await getPricing();
+const PricingQuery = z.object({ oemId: z.string().uuid().optional() }).strict();
+bookingRouter.get('/pricing', validate({ query: PricingQuery }), async (req, res) => {
+  const { oemId } = PricingQuery.parse(req.query);
+  const p = await getPricing(undefined, oemId);
   res.json({
     survey: gstBreakdown(p.surveyAmountPaise, p.gstRate, p.gstMode),
     kit: gstBreakdown(p.kitAmountPaise, p.gstRate, p.gstMode),
@@ -191,7 +201,9 @@ bookingRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
       skip: (f.page - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
       include: {
-        dealer: { select: { id: true, name: true, dealerCode: true } },
+        dealer: { select: { id: true, name: true } },
+        oem: { select: { id: true, name: true, code: true } },
+        oemDealer: { select: { oemDealerCode: true } },
         chargerSku: { select: { id: true, skuCode: true, modelName: true } },
         stages: { select: { stage: true, status: true, amountPaise: true, paidAt: true } },
       },
@@ -226,7 +238,8 @@ bookingRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
         carModel: b.carModel,
         chargerSku: { id: b.chargerSku.id, modelCode: b.chargerSku.skuCode, modelName: b.chargerSku.modelName },
         city: b.city,
-        dealer: b.dealer,
+        dealer: { ...b.dealer, dealerCode: b.oemDealer.oemDealerCode },
+        oem: b.oem,
         surveyStatus: survey?.status ?? null,
         surveyAmountPaise: toPaise(survey?.amountPaise),
         surveyPaidAt: survey?.paidAt ?? null,
@@ -250,10 +263,12 @@ bookingRouter.post('/', validate({ body: CreateBookingBody, query: none }), asyn
       const oemId = body.oemId ?? (await defaultOemId(tx));
       const existing = await tx.booking.findUnique({ where: { oemId_oemBookingId: { oemId, oemBookingId: body.bookingId } }, select: { oemBookingId: true, publicId: true } });
       if (existing) duplicate(existing.oemBookingId, existing.publicId);
-      await assertActiveDealer(tx, body.dealerId);
+      await assertOemTakesBookings(oemId, tx);
+      await assertActiveDealer(tx, body.dealerId, oemId);
       const { chargerSku: skuInput, bookingId: oemBookingId, oemId: _oem, ...fields } = body;
       const sku = await resolveChargerSku(tx, skuInput);
-      const pricing = await getPricing(tx);
+      await assertSkuForOem(tx, sku.id, oemId);
+      const pricing = await getPricing(tx, oemId);
       const now = new Date();
 
       const created = await tx.booking.create({
@@ -308,6 +323,7 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
       oem: { select: { id: true, publicId: true, name: true, code: true, status: true } },
       dealer: true,
       chargerSku: true,
+      oemDealer: { select: { oemDealerCode: true } },
       createdBy: { select: { name: true, role: true } },
       stages: {
         include: {
@@ -466,7 +482,7 @@ bookingRouter.get('/:id', validate({ params: IdParams, query: none }), async (re
       createdBy: b.createdBy?.name ?? null,
     },
     oem: b.oem,
-    dealer: { id: b.dealer.id, name: b.dealer.name, dealerCode: b.dealer.dealerCode, state: b.dealer.state, gstin: b.dealer.gstin, active: b.dealer.active },
+    dealer: { id: b.dealer.id, name: b.dealer.name, dealerCode: b.oemDealer.oemDealerCode, state: b.dealer.state, gstin: b.dealer.gstin, active: b.dealer.active },
     stages,
     timeline: events,
   });
@@ -482,7 +498,7 @@ bookingRouter.patch('/:id', validate({ params: IdParams, body: UpdateBookingBody
     const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM bookings WHERE id = ${id}::uuid FOR UPDATE`;
     if (locked.length === 0) throw new HttpError(404, 'NOT_FOUND', 'Booking not found');
     const current = await tx.booking.findUniqueOrThrow({ where: { id } });
-    if (patch.dealerId && patch.dealerId !== current.dealerId) await assertActiveDealer(tx, patch.dealerId);
+    if (patch.dealerId && patch.dealerId !== current.dealerId) await assertActiveDealer(tx, patch.dealerId, current.oemId);
 
     const before: Record<string, unknown> = {};
     const after: Record<string, unknown> = {};
@@ -490,6 +506,7 @@ bookingRouter.patch('/:id', validate({ params: IdParams, body: UpdateBookingBody
     if (patch.chargerSku !== undefined) {
       const sku = await resolveChargerSku(tx, patch.chargerSku, current.chargerSkuId);
       if (sku.id !== current.chargerSkuId) {
+        await assertSkuForOem(tx, sku.id, current.oemId);
         const old = await tx.chargerSku.findUniqueOrThrow({ where: { id: current.chargerSkuId }, select: { skuCode: true } });
         before.chargerSku = old.skuCode;
         after.chargerSku = sku.skuCode;

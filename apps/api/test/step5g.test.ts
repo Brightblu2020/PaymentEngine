@@ -6,7 +6,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/db.js';
 import { financialYear, nextInvoiceNumber } from '../src/services/invoiceNumber.js';
-import { HONDA_OEM_ID, resetDb, seedPricing, userWithCookie } from './helpers.js';
+import { HONDA_OEM_ID, resetDb, seedPricing, userWithCookie, createDealer, EXAMPLE_SKU_ID } from './helpers.js';
 
 const app = createApp();
 let ops = { id: '', cookie: '' };
@@ -17,8 +17,11 @@ beforeAll(async () => {
   await resetDb();
   await seedPricing();
   ops = await userWithCookie('OPERATIONS');
-  dealerId = (await prisma.dealer.create({ data: { name: 'Multi Motors Pune', dealerCode: 'G-01', emails: ['acc@multi.example'], state: 'Maharashtra', gstin: '27AABCM1234F1Z5' } })).id;
+  dealerId = (await createDealer({ name: 'Multi Motors Pune', emails: ['acc@multi.example'], state: 'Maharashtra', gstin: '27AABCM1234F1Z5' }, 'G-01')).id;
   hyundaiId = (await prisma.oem.create({ data: { name: 'Hyundai', code: 'HYUNDAI', invoiceClientCode: 'HY', status: 'DRAFT' } })).id;
+  // The same dealer and SKU also work with Hyundai.
+  await prisma.oemDealer.create({ data: { oemId: hyundaiId, dealerId, oemDealerCode: 'HY-G-01' } });
+  await prisma.oemChargerSku.create({ data: { oemId: hyundaiId, chargerSkuId: EXAMPLE_SKU_ID } });
 });
 
 const create = (bookingId: string, oemId?: string) =>
@@ -37,7 +40,9 @@ describe('booking identifiers', () => {
     const dup = await create('same-1');
     expect(dup.status).toBe(409);
     expect(dup.body.error.code).toBe('DUPLICATE_BOOKING');
+    await prisma.oem.update({ where: { id: hyundaiId }, data: { status: 'ACTIVE' } });
     const other = await create('SAME-1', hyundaiId);
+    await prisma.oem.update({ where: { id: hyundaiId }, data: { status: 'DRAFT' } });
     expect(other.status).toBe(201);
     expect(other.body.publicId).not.toBe(dup.body.error.details.existingPublicId);
     expect(await prisma.booking.count({ where: { oemBookingId: 'SAME-1' } })).toBe(2);

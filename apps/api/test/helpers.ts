@@ -1,4 +1,4 @@
-import type { Role } from '@prisma/client';
+import type { Prisma, Role } from '@prisma/client';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../src/lib/db.js';
 
@@ -12,6 +12,7 @@ export async function resetDb() {
   await prisma.oem.create({ data: { id: HONDA_OEM_ID, name: 'Honda', code: 'HONDA', invoiceClientCode: 'HD', status: 'ACTIVE' } });
   // The example charger SKU that migration 20261130120000 seeds.
   await prisma.chargerSku.create({ data: { id: EXAMPLE_SKU_ID, skuCode: 'JOLT-LITE', modelName: 'BrightBlu Jolt Lite', chargerType: 'JOLTHOME', warrantyPeriodDays: 365, connectors: [{ standard: 'Type 2', type: 'Socket' }] } });
+  await prisma.oemChargerSku.create({ data: { oemId: HONDA_OEM_ID, chargerSkuId: EXAMPLE_SKU_ID } });
 }
 
 export const HONDA_OEM_ID = '00000000-0000-4000-8000-000000000001';
@@ -38,3 +39,10 @@ export async function seedPricing() {
 
 /** Booking uuid for an OEM booking ID (tests create bookings by their OEM ID). */
 export const bid = async (oemBookingId: string) => (await prisma.booking.findFirstOrThrow({ where: { oemBookingId: oemBookingId.toUpperCase() }, select: { id: true } })).id;
+
+/** Creates a dealer linked to Honda with the given dealer code (codes live per OEM in oem_dealers). */
+export async function createDealer(data: Omit<Prisma.DealerUncheckedCreateInput, 'id'>, code: string, oemId = HONDA_OEM_ID) {
+  const dealer = await prisma.dealer.create({ data });
+  await prisma.oemDealer.create({ data: { oemId, dealerId: dealer.id, oemDealerCode: code } });
+  return dealer;
+}
