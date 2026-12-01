@@ -74,8 +74,9 @@ describe('route coverage', () => {
 /* ---------- behaviour ---------- */
 const U: Record<string, { id: string; cookie: string }> = {};
 const me = async (who: string) => (await request(app).get('/api/v1/auth/me').set('Cookie', U[who]!.cookie)).body.permissions as string[];
-const setOverride = (who: string, target: string, key: string, effect: 'ALLOW' | 'DENY' | null, reason = 'Test change for this user') =>
-  request(app).put(`/api/v1/users/${U[target]!.id}/permissions/${key}`).set('Cookie', U[who]!.cookie).send({ effect, reason });
+// Step 5j: access changes take no reason.
+const setOverride = (who: string, target: string, key: string, effect: 'ALLOW' | 'DENY' | null) =>
+  request(app).put(`/api/v1/users/${U[target]!.id}/permissions/${key}`).set('Cookie', U[who]!.cookie).send({ effect });
 let bookingRef = '';
 
 beforeAll(async () => {
@@ -113,16 +114,23 @@ describe('effective permissions', () => {
 
     const access = await request(app).get(`/api/v1/users/${U.ACCOUNTANT!.id}/access`).set('Cookie', U.ADMIN!.cookie);
     const row = (k: string) => access.body.permissions.find((p: { key: string }) => p.key === k);
-    expect(row('bookings.view')).toMatchObject({ source: 'ALLOWED_BY_OVERRIDE', effective: true, override: { effect: 'ALLOW', reason: 'Test change for this user' } });
+    expect(row('bookings.view')).toMatchObject({ source: 'ALLOWED_BY_OVERRIDE', effective: true, override: { effect: 'ALLOW' } });
+    expect(row('bookings.view').override).not.toHaveProperty('reason');
     expect(row('invoices.view')).toMatchObject({ source: 'FROM_ROLE', effective: true, override: null });
     expect(row('audit.view')).toMatchObject({ source: 'NONE', effective: false });
-    const audit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'PERMISSION_OVERRIDE_SET', entityId: U.ACCOUNTANT!.id } });
-    expect(audit.after).toMatchObject({ key: 'bookings.view', override: 'ALLOW', effective: true, reason: 'Test change for this user' });
-    // A reason is required.
-    expect((await request(app).put(`/api/v1/users/${U.ACCOUNTANT!.id}/permissions/audit.view`).set('Cookie', U.ADMIN!.cookie).send({ effect: 'ALLOW' })).status).toBe(400);
-    // Reset to role defaults.
-    await request(app).post(`/api/v1/users/${U.ACCOUNTANT!.id}/permissions/reset`).set('Cookie', U.ADMIN!.cookie).send({ reason: 'Back to the role defaults' }).expect(200);
+    const audit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'PERMISSION_OVERRIDE_SET', entityId: U.ACCOUNTANT!.id, after: { path: ['key'], equals: 'bookings.view' } } });
+    expect(audit).toMatchObject({ actorId: U.ADMIN!.id, before: { key: 'bookings.view', override: null, effective: false } });
+    expect(audit.after).toEqual({ key: 'bookings.view', override: 'ALLOW', effective: true });
+    expect(await prisma.auditLog.count({ where: { action: 'PERMISSION_OVERRIDE_REMOVED', entityId: U.ACCOUNTANT!.id } })).toBe(1);
+    // An old client that still sends a reason is accepted; the reason is ignored.
+    expect((await request(app).put(`/api/v1/users/${U.ACCOUNTANT!.id}/permissions/audit.view`).set('Cookie', U.ADMIN!.cookie).send({ effect: 'ALLOW', reason: 'Old client' })).status).toBe(200);
+    expect((await prisma.userPermissionOverride.findFirstOrThrow({ where: { userId: U.ACCOUNTANT!.id, permissionKey: 'audit.view' } })).reason).toBeNull();
+    // Reset to role defaults: no body needed, still audited.
+    await request(app).post(`/api/v1/users/${U.ACCOUNTANT!.id}/permissions/reset`).set('Cookie', U.ADMIN!.cookie).expect(200);
     expect(await me('ACCOUNTANT')).not.toContain('bookings.view');
+    const reset = await prisma.auditLog.findFirstOrThrow({ where: { action: 'PERMISSIONS_RESET', entityId: U.ACCOUNTANT!.id } });
+    expect(reset.after).toEqual({ overrides: [] });
+    expect((reset.before as { overrides: unknown[] }).overrides).toHaveLength(2);
   });
 
   it('only users with settings.users manage access', async () => {
@@ -135,7 +143,7 @@ describe('guardrails', () => {
     const r = await setOverride('ADMIN', 'DEALER', 'refunds.approve', 'ALLOW');
     expect(r.status).toBe(422);
     expect(r.body.error.code).toBe('NOT_ALLOWED_FOR_ORG');
-    const role = await request(app).put('/api/v1/users/roles/DEALER_USER/permissions').set('Cookie', U.ADMIN!.cookie).send({ keys: ['dashboard.view', 'refunds.approve'], reason: 'Should be refused', confirm: true });
+    const role = await request(app).put('/api/v1/users/roles/DEALER_USER/permissions').set('Cookie', U.ADMIN!.cookie).send({ keys: ['dashboard.view', 'refunds.approve'], confirm: true });
     expect(role.body.error.code).toBe('NOT_ALLOWED_FOR_ORG');
   });
 
@@ -147,7 +155,7 @@ describe('guardrails', () => {
     expect((await request(app).get('/api/v1/users').set('Cookie', U.ADMIN!.cookie)).status).toBe(403);
     // Now Admin 2 is the last one: removing settings.users from the ADMIN role would lock everyone out.
     const keys = (await request(app).get('/api/v1/users/roles/permissions').set('Cookie', U.ADMIN2!.cookie)).body.roles.find((r: { role: string }) => r.role === 'ADMIN').keys.filter((k: string) => k !== 'settings.users');
-    const last = await request(app).put('/api/v1/users/roles/ADMIN/permissions').set('Cookie', U.ADMIN2!.cookie).send({ keys, reason: 'Try to remove users access', confirm: true });
+    const last = await request(app).put('/api/v1/users/roles/ADMIN/permissions').set('Cookie', U.ADMIN2!.cookie).send({ keys, confirm: true });
     expect(['LAST_ADMIN', 'SELF_LOCKOUT']).toContain(last.body.error.code);
     expect((await request(app).patch(`/api/v1/users/${U.ADMIN2!.id}`).set('Cookie', U.ADMIN2!.cookie).send({ active: false })).status).toBe(422);
     await setOverride('ADMIN2', 'ADMIN', 'settings.users', null);
@@ -161,12 +169,14 @@ describe('role defaults', () => {
     const acc = roles.body.roles.find((r: { role: string }) => r.role === 'ACCOUNTANT');
     expect(acc.users).toBe(1);
     const keys = acc.keys.filter((k: string) => k !== 'reports.export');
-    const preview = await request(app).put('/api/v1/users/roles/ACCOUNTANT/permissions').set('Cookie', U.ADMIN!.cookie).send({ keys, reason: 'Accountants view reports only' });
+    const preview = await request(app).put('/api/v1/users/roles/ACCOUNTANT/permissions').set('Cookie', U.ADMIN!.cookie).send({ keys });
     expect(preview.body).toMatchObject({ preview: true, affectedUsers: 1, removed: ['reports.export'], added: [] });
     expect(await me('ACCOUNTANT')).toContain('reports.export'); // nothing changed yet
-    await request(app).put('/api/v1/users/roles/ACCOUNTANT/permissions').set('Cookie', U.ADMIN!.cookie).send({ keys, reason: 'Accountants view reports only', confirm: true }).expect(200);
+    await request(app).put('/api/v1/users/roles/ACCOUNTANT/permissions').set('Cookie', U.ADMIN!.cookie).send({ keys, confirm: true }).expect(200);
     expect((await request(app).get('/api/v1/reports/collections/export.csv').set('Cookie', U.ACCOUNTANT!.cookie)).status).toBe(403);
-    expect(await prisma.auditLog.count({ where: { action: 'ROLE_PERMISSIONS_UPDATED', entityId: 'ACCOUNTANT' } })).toBe(1);
+    const roleAudit = await prisma.auditLog.findMany({ where: { action: 'ROLE_PERMISSIONS_UPDATED', entityId: 'ACCOUNTANT' } });
+    expect(roleAudit).toHaveLength(1);
+    expect(roleAudit[0]!.after).toEqual({ keys: [...keys].sort(), added: [], removed: ['reports.export'], affectedUsers: 1 });
   });
 });
 

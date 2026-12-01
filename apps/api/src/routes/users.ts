@@ -92,10 +92,11 @@ userRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
 
 const RoleParam = z.object({ role: z.enum(['ADMIN', 'MANAGER', 'OPERATIONS', 'ACCOUNTANT', 'OEM_USER', 'OEM_ADMIN', 'DEALER_USER']) }).strict();
 const KeyParams = z.object({ id: z.string().uuid(), key: z.enum(PERMISSION_KEYS as [PermissionKey, ...PermissionKey[]]) }).strict();
-const Reason = z.string().trim().min(5, 'Give a reason (5+ characters)').max(500);
-const OverrideBody = z.object({ effect: z.enum(['ALLOW', 'DENY']).nullable(), reason: Reason }).strict();
-const ReasonBody = z.object({ reason: Reason }).strict();
-const RoleBody = z.object({ keys: z.array(z.enum(PERMISSION_KEYS as [PermissionKey, ...PermissionKey[]])).max(100), reason: Reason, confirm: z.boolean().default(false) }).strict();
+/** Access changes need no reason (Step 5j). Older clients may still send one; it is accepted and ignored. */
+const IgnoredReason = z.string().max(500).optional();
+const OverrideBody = z.object({ effect: z.enum(['ALLOW', 'DENY']).nullable(), reason: IgnoredReason }).strict();
+const ResetBody = z.object({ reason: IgnoredReason }).strict().default({});
+const RoleBody = z.object({ keys: z.array(z.enum(PERMISSION_KEYS as [PermissionKey, ...PermissionKey[]])).max(100), reason: IgnoredReason, confirm: z.boolean().default(false) }).strict();
 
 /**
  * Guardrails, checked on the state AFTER a change (inside its transaction, so a failure rolls it back):
@@ -127,7 +128,7 @@ userRouter.get('/:id/access', validate({ params: IdParams, query: none }), async
         description: p.description,
         allowedForOrg,
         roleDefault: roleKeys.has(p.key),
-        override: o ? { effect: o.effect, reason: o.reason, setBy: o.setBy.name, setAt: o.setAt } : null,
+        override: o ? { effect: o.effect, setBy: o.setBy.name, setAt: o.setAt } : null,
         effective: effective.has(p.key),
         source: o ? (o.effect === 'ALLOW' ? 'ALLOWED_BY_OVERRIDE' : 'DENIED_BY_OVERRIDE') : roleKeys.has(p.key) && allowedForOrg ? 'FROM_ROLE' : 'NONE',
       };
@@ -136,7 +137,7 @@ userRouter.get('/:id/access', validate({ params: IdParams, query: none }), async
   });
 });
 
-/** Set (ALLOW / DENY) or remove (null) one override. A reason is required; audited with before/after. */
+/** Set (ALLOW / DENY) or remove (null) one override. Audited with before/after. */
 userRouter.put('/:id/permissions/:key', validate({ params: KeyParams, body: OverrideBody, query: none }), async (req, res) => {
   const { id, key } = KeyParams.parse(req.params);
   const b = req.body as z.infer<typeof OverrideBody>;
@@ -146,27 +147,26 @@ userRouter.put('/:id/permissions/:key', validate({ params: KeyParams, body: Over
     if (b.effect === 'ALLOW' && !isAllowedFor(key, u.orgType)) throw new HttpError(422, 'NOT_ALLOWED_FOR_ORG', `${key} cannot be given to a ${u.orgType.toLowerCase()} user`);
     const before = await tx.userPermissionOverride.findUnique({ where: { userId_permissionKey: { userId: id, permissionKey: key } } });
     const beforeEff = (await computePermissions(u, tx)).has(key);
-    if (b.effect) await tx.userPermissionOverride.upsert({ where: { userId_permissionKey: { userId: id, permissionKey: key } }, create: { userId: id, permissionKey: key, effect: b.effect, reason: b.reason, setById: req.user!.id }, update: { effect: b.effect, reason: b.reason, setById: req.user!.id, setAt: new Date() } });
+    if (b.effect) await tx.userPermissionOverride.upsert({ where: { userId_permissionKey: { userId: id, permissionKey: key } }, create: { userId: id, permissionKey: key, effect: b.effect, reason: null, setById: req.user!.id }, update: { effect: b.effect, reason: null, setById: req.user!.id, setAt: new Date() } });
     else if (before) await tx.userPermissionOverride.delete({ where: { userId_permissionKey: { userId: id, permissionKey: key } } });
     await tx.user.update({ where: { id }, data: { permissionsVersion: { increment: 1 } } });
     await assertGuardrails(tx, req);
     const afterEff = (await computePermissions(u, tx)).has(key);
-    await audit(tx, req, b.effect ? 'PERMISSION_OVERRIDE_SET' : 'PERMISSION_OVERRIDE_REMOVED', id, { key, override: before?.effect ?? null, effective: beforeEff }, { key, override: b.effect, effective: afterEff, reason: b.reason });
+    await audit(tx, req, b.effect ? 'PERMISSION_OVERRIDE_SET' : 'PERMISSION_OVERRIDE_REMOVED', id, { key, override: before?.effect ?? null, effective: beforeEff }, { key, override: b.effect, effective: afterEff });
   });
   res.json({ ok: true });
 });
 
 /** Remove every override of a user (back to the role defaults). */
-userRouter.post('/:id/permissions/reset', validate({ params: IdParams, body: ReasonBody, query: none }), async (req, res) => {
+userRouter.post('/:id/permissions/reset', validate({ params: IdParams, body: ResetBody, query: none }), async (req, res) => {
   const id = String(req.params.id);
-  const { reason } = req.body as z.infer<typeof ReasonBody>;
   const removed = await prisma.$transaction(async (tx) => {
     const u = await tx.user.findUnique({ where: { id }, include: { permissionOverrides: true } });
     if (!u) throw new HttpError(404, 'NOT_FOUND', 'User not found');
     await tx.userPermissionOverride.deleteMany({ where: { userId: id } });
     await tx.user.update({ where: { id }, data: { permissionsVersion: { increment: 1 } } });
     await assertGuardrails(tx, req);
-    await audit(tx, req, 'PERMISSIONS_RESET', id, { overrides: u.permissionOverrides.map((o) => ({ key: o.permissionKey, effect: o.effect })) }, { overrides: [], reason });
+    await audit(tx, req, 'PERMISSIONS_RESET', id, { overrides: u.permissionOverrides.map((o) => ({ key: o.permissionKey, effect: o.effect })) }, { overrides: [] });
     return u.permissionOverrides.length;
   });
   res.json({ ok: true, removed });
@@ -201,7 +201,7 @@ userRouter.put('/roles/:role/permissions', validate({ params: RoleParam, body: R
     if (keys.length) await tx.rolePermission.createMany({ data: keys.map((permissionKey) => ({ role, permissionKey })) });
     await tx.user.updateMany({ where: { role }, data: { permissionsVersion: { increment: 1 } } });
     await assertGuardrails(tx, req);
-    await tx.auditLog.create({ data: { actorId: req.user!.id, actorRole: req.user!.role, action: 'ROLE_PERMISSIONS_UPDATED', entityType: 'role', entityId: role, before: { keys: current.sort() }, after: { keys: keys.sort(), added, removed: removedKeys, affectedUsers: affected, reason: b.reason }, ip: req.ip } });
+    await tx.auditLog.create({ data: { actorId: req.user!.id, actorRole: req.user!.role, action: 'ROLE_PERMISSIONS_UPDATED', entityType: 'role', entityId: role, before: { keys: current.sort() }, after: { keys: keys.sort(), added, removed: removedKeys, affectedUsers: affected }, ip: req.ip } });
   });
   res.json({ ok: true, role, affectedUsers: affected, added, removed: removedKeys });
 });

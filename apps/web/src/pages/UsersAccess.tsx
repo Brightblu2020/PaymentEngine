@@ -10,7 +10,7 @@ import { UserDialog, type UserRow } from './UserAccess';
 
 /*
  * Settings → Users & access (needs settings.users, Step 5i). Users of every org type with filters; per user
- * an Access matrix (role default, override, effective, with a reason for every change) and a preview of what
+ * an Access matrix (role default, override, effective; every change is audited) and a preview of what
  * the user will see; and the default permissions of every role.
  */
 
@@ -29,7 +29,7 @@ type ListUser = {
   overrides: number;
 };
 type Source = 'FROM_ROLE' | 'ALLOWED_BY_OVERRIDE' | 'DENIED_BY_OVERRIDE' | 'NONE';
-type AccessRow = { key: string; module: string; description: string; allowedForOrg: boolean; roleDefault: boolean; override: { effect: 'ALLOW' | 'DENY'; reason: string; setBy: string; setAt: string } | null; effective: boolean; source: Source };
+type AccessRow = { key: string; module: string; description: string; allowedForOrg: boolean; roleDefault: boolean; override: { effect: 'ALLOW' | 'DENY'; setBy: string; setAt: string } | null; effective: boolean; source: Source };
 type Access = { user: ListUser; permissions: AccessRow[]; effective: string[] };
 type Catalog = { key: string; module: string; description: string; orgTypes: OrgType[] };
 type RoleRow = { role: Role; orgType: OrgType; users: number; keys: string[] };
@@ -101,7 +101,7 @@ function UsersTab() {
       <CardHeader
         title="Users"
         accent="cyan"
-        subtitle="BRIGHTBLU, OEM AND DEALER USERS • OPEN A USER FOR THEIR ACCESS • EVERY CHANGE NEEDS A REASON AND IS AUDITED"
+        subtitle="BRIGHTBLU, OEM AND DEALER USERS • OPEN A USER FOR THEIR ACCESS • EVERY CHANGE IS AUDITED"
         aside={
           <Button variant="primary" icon="person_add" onClick={() => setEdit('new')}>
             Invite BrightBlu user
@@ -190,8 +190,7 @@ function AccessPanel({ user, onClose }: { user: ListUser; onClose: () => void })
   const { user: me, refresh } = useAuth();
   const [a, setA] = useState<Access | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [ask, setAsk] = useState<{ row: AccessRow; want: boolean } | 'reset' | null>(null);
-  const [reason, setReason] = useState('');
+  const [askReset, setAskReset] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => {
@@ -201,21 +200,12 @@ function AccessPanel({ user, onClose }: { user: ListUser; onClose: () => void })
   }, [user.id]);
   useEffect(load, [load]);
 
-  const apply = async () => {
-    if (!ask || reason.trim().length < 5) return;
+  /** Runs one access change; no reason is asked (Step 5j). Every change is still audited by the API. */
+  const run = async (work: () => Promise<unknown>, okText: string) => {
     setBusy(true);
     try {
-      if (ask === 'reset') {
-        await api(`/users/${user.id}/permissions/reset`, { method: 'POST', body: JSON.stringify({ reason: reason.trim() }) });
-        setMsg({ ok: true, text: 'Back to the role defaults.' });
-      } else {
-        // Wanted state equal to the role default → remove the override; otherwise ALLOW or DENY.
-        const effect = ask.want === ask.row.roleDefault ? null : ask.want ? 'ALLOW' : 'DENY';
-        await api(`/users/${user.id}/permissions/${ask.row.key}`, { method: 'PUT', body: JSON.stringify({ effect, reason: reason.trim() }) });
-        setMsg({ ok: true, text: `${ask.row.description}: ${ask.want ? 'on' : 'off'}. Applies on their next request.` });
-      }
-      setAsk(null);
-      setReason('');
+      await work();
+      setMsg({ ok: true, text: okText });
       load();
       if (user.id === me?.id) await refresh();
     } catch (e) {
@@ -223,6 +213,17 @@ function AccessPanel({ user, onClose }: { user: ListUser; onClose: () => void })
     } finally {
       setBusy(false);
     }
+  };
+
+  /** A toggle saves straight away. Wanted state equal to the role default removes the override; otherwise ALLOW or DENY. */
+  const toggle = (row: AccessRow, want: boolean) => {
+    const effect = want === row.roleDefault ? null : want ? 'ALLOW' : 'DENY';
+    return run(() => api(`/users/${user.id}/permissions/${row.key}`, { method: 'PUT', body: JSON.stringify({ effect }) }), `${row.description}: ${want ? 'on' : 'off'}. Applies on their next request.`);
+  };
+
+  const reset = async () => {
+    await run(() => api(`/users/${user.id}/permissions/reset`, { method: 'POST', body: JSON.stringify({}) }), 'Back to the role defaults.');
+    setAskReset(false);
   };
 
   const preview = useMemo(() => {
@@ -264,12 +265,12 @@ function AccessPanel({ user, onClose }: { user: ListUser; onClose: () => void })
                     <span className="min-w-0">
                       <span className="font-body-sm text-body-sm text-on-surface block">{r.description}</span>
                       <span className="font-data-mono text-data-mono text-outline">{r.key}</span>
-                      {r.override && <span className="font-body-sm text-body-sm text-on-surface-variant block">“{r.override.reason}” • {r.override.setBy} • {formatDateTime(r.override.setAt)}</span>}
+                      {r.override && <span className="font-body-sm text-body-sm text-on-surface-variant block">{r.override.setBy} • {formatDateTime(r.override.setAt)}</span>}
                       {!r.allowedForOrg && <span className="font-body-sm text-body-sm text-outline block">Not available for {a.user.orgType.toLowerCase()} users</span>}
                     </span>
                     <span className="flex items-center gap-space-sm shrink-0">
                       <StatusChip tone={SOURCE[r.source].tone}>{SOURCE[r.source].text}</StatusChip>
-                      <input type="checkbox" role="switch" aria-label={r.description} checked={r.effective} disabled={!r.allowedForOrg || busy} onChange={(e) => { setReason(''); setAsk({ row: r, want: e.target.checked }); }} />
+                      <input type="checkbox" role="switch" aria-label={r.description} checked={r.effective} disabled={!r.allowedForOrg || busy} onChange={(e) => void toggle(r, e.target.checked)} />
                     </span>
                   </li>
                 ))}
@@ -277,30 +278,24 @@ function AccessPanel({ user, onClose }: { user: ListUser; onClose: () => void })
             </div>
           ))}
           <div className="flex justify-end">
-            <Button variant="ghost" icon="restart_alt" disabled={!a.permissions.some((p) => p.override)} onClick={() => { setReason(''); setAsk('reset'); }}>
+            <Button variant="ghost" icon="restart_alt" disabled={!a.permissions.some((p) => p.override)} onClick={() => setAskReset(true)}>
               Reset to role defaults
             </Button>
           </div>
         </div>
       )}
-      {ask && (
+      {askReset && (
         <Dialog
-          title={ask === 'reset' ? 'Reset to role defaults?' : `${ask.want ? 'Turn on' : 'Turn off'}: ${ask.row.description}`}
-          onClose={() => setAsk(null)}
+          title="Reset to role defaults?"
+          onClose={() => setAskReset(false)}
           footer={
             <>
-              <Button variant="ghost" onClick={() => setAsk(null)}>Cancel</Button>
-              <Button variant="primary" disabled={busy || reason.trim().length < 5} onClick={apply}>Save</Button>
+              <Button variant="ghost" onClick={() => setAskReset(false)}>Cancel</Button>
+              <Button variant="primary" disabled={busy} onClick={reset}>Reset</Button>
             </>
           }
         >
-          <p className="font-body-sm text-body-sm text-on-surface-variant mb-space-sm">
-            {ask === 'reset' ? `All overrides of ${user.name} are removed; they get exactly the ${user.role} defaults.` : ask.want === ask.row.roleDefault ? `This matches the ${user.role} default, so the override is removed.` : `This becomes an override (${ask.want ? 'ALLOW' : 'DENY'}) on top of the ${user.role} defaults.`}
-          </p>
-          <label className="flex flex-col gap-1">
-            <span className="font-label-caps text-label-caps text-on-surface-variant">REASON (REQUIRED, IN THE AUDIT LOG)</span>
-            <textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} className="bg-surface-container text-on-surface px-3 py-2 rounded-lg outline-none focus:shadow-focus-ring" />
-          </label>
+          <p className="font-body-sm text-body-sm text-on-surface-variant">All overrides of {user.name} are removed; they get exactly the {user.role} defaults.</p>
         </Dialog>
       )}
     </SlideOver>
@@ -315,7 +310,6 @@ function RolesTab() {
   const [role, setRole] = useState<Role>('OPERATIONS');
   const [keys, setKeys] = useState<string[]>([]);
   const [confirm, setConfirm] = useState<{ affectedUsers: number; added: string[]; removed: string[] } | null>(null);
-  const [reason, setReason] = useState('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -332,9 +326,8 @@ function RolesTab() {
   const send = async (confirmIt: boolean) => {
     setBusy(true);
     try {
-      const r = await api<{ affectedUsers: number; added: string[]; removed: string[] }>(`/users/roles/${role}/permissions`, { method: 'PUT', body: JSON.stringify({ keys, reason: confirmIt ? reason.trim() : 'Preview of the change', confirm: confirmIt }) });
+      const r = await api<{ affectedUsers: number; added: string[]; removed: string[] }>(`/users/roles/${role}/permissions`, { method: 'PUT', body: JSON.stringify({ keys, confirm: confirmIt }) });
       if (!confirmIt) {
-        setReason('');
         setConfirm(r);
         return;
       }
@@ -395,7 +388,7 @@ function RolesTab() {
           footer={
             <>
               <Button variant="ghost" onClick={() => setConfirm(null)}>Cancel</Button>
-              <Button variant="primary" disabled={busy || reason.trim().length < 5} onClick={() => send(true)}>Apply to {confirm.affectedUsers} user(s)</Button>
+              <Button variant="primary" disabled={busy} onClick={() => send(true)}>Apply to {confirm.affectedUsers} user(s)</Button>
             </>
           }
         >
@@ -406,10 +399,6 @@ function RolesTab() {
             {confirm.added.map((k) => <li key={k} className="text-bb-status-available">+ {k}</li>)}
             {confirm.removed.map((k) => <li key={k} className="text-error">− {k}</li>)}
           </ul>
-          <label className="flex flex-col gap-1">
-            <span className="font-label-caps text-label-caps text-on-surface-variant">REASON (REQUIRED, IN THE AUDIT LOG)</span>
-            <textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} className="bg-surface-container text-on-surface px-3 py-2 rounded-lg outline-none focus:shadow-focus-ring" />
-          </label>
         </Dialog>
       )}
     </Card>

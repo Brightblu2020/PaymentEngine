@@ -61,7 +61,7 @@ erDiagram
 | `refunds` | Maker-checker refunds (Manager, or the Admin who raised it: `self_approved`), per allocation (null only for bulk-payment excess). |
 | `payment_allocations` | The part of a captured payment applied to one request/stage: one per link payment, one per request in a bulk payment. Invoices, receipts and refunds are per allocation. |
 | `payment_batches` / `payment_batch_items` | A dealer's bulk payment (BTCH-…): one Razorpay Order for several open requests; items PENDING / APPLIED / EXCESS / RELEASED; 30-minute expiry. |
-| `permissions` / `role_permissions` / `user_permission_overrides` | Per-user access control: catalog with allowed org types, role defaults, and ALLOW/DENY overrides with a reason. |
+| `permissions` / `role_permissions` / `user_permission_overrides` | Per-user access control: catalog with allowed org types, role defaults, and ALLOW/DENY overrides (reason nullable, not asked since Step 5j). |
 | `follow_ups` | Dealer follow-ups (CALL/WHATSAPP/EMAIL/VISIT/RESEND), optionally on a booking. |
 | `commissionings` / `commissioning_photos` | Charger commissioning from the mobile app; one active per booking. |
 | `commissioning_counters` | Gap-free commissioning report numbers per FY. |

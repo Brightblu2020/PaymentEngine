@@ -1182,7 +1182,8 @@ model UserPermissionOverride {
   userId        String           @map("user_id") @db.Uuid
   permissionKey String           @map("permission_key")
   effect        PermissionEffect
-  reason        String
+  /// Not asked any more (Step 5j); old overrides keep theirs.
+  reason        String?
   setById       String           @map("set_by") @db.Uuid
   setAt         DateTime         @default(now()) @map("set_at") @db.Timestamptz(6)
 
