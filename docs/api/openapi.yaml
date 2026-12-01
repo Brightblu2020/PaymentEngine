@@ -13,7 +13,11 @@ info:
     - Every POST needs an `Idempotency-Key` header (unique per client). Re-sending the same key with the
       same body returns the first response; the same key with a different body returns 422.
     - Errors: `{ "error": { "code": "...", "message": "...", "details": { ... } } }`.
-    - A client sees only the OEMs in its `allowed_oem_ids` and acts only within its `scopes`.
+    - A client sees only the OEMs in its `allowed_oem_ids` and acts only within its `scopes` (the same central
+      OEM scope as staff users: every query is limited to those OEMs).
+    - Data model (Step 5h): dealers belong to one OEM (`dealer_code` is unique per OEM; the same GSTIN can
+      exist under several OEMs). Survey/Kit amounts and GST mode come from the OEM's pricing; invoice numbers
+      follow the OEM's own pattern (e.g. BB/HD/26-27/0001); dealer emails use the OEM's templates.
 servers:
   - url: https://payments.brightblu.example/api
     description: Placeholder; final host to be agreed.
@@ -25,7 +29,9 @@ paths:
       summary: Create a booking
       description: |
         Creates a booking for an ACTIVE OEM the client may use, with both payment stages
-        (Survey PAUSE, Installation Kit LOCKED). Duplicate `oem_booking_id` within the OEM → 409.
+        (Survey PAUSE, Installation Kit LOCKED) priced from that OEM's pricing. The dealer is looked up by
+        the OEM's `dealer_code` among that OEM's active dealers; the SKU must be enabled for the OEM.
+        Duplicate `oem_booking_id` within the OEM → 409.
         Needs scope `bookings:write`.
       operationId: createBooking
       parameters:
@@ -154,7 +160,7 @@ components:
       properties:
         oem: { type: string, description: OEM code, example: HONDA }
         oem_booking_id: { type: string, maxLength: 40, pattern: '^[A-Za-z0-9][A-Za-z0-9/_-]*$' }
-        dealer_code: { type: string, description: The OEM's code for the dealer }
+        dealer_code: { type: string, description: "The dealer's code within this OEM (dealers are OEM-owned; unique per OEM)" }
         charger_sku: { type: string, description: Charger SKU modelCode, example: J07SBB-W }
         customer:
           type: object
@@ -190,7 +196,7 @@ components:
         status: { type: string, enum: [PAUSE, INITIATE_SURVEY, LOCKED, KIT_PAYMENT_PENDING, INITIATE_INSTALLATION] }
         amount: { $ref: '#/components/schemas/Money' }
         paid_at: { type: [string, 'null'], format: date-time }
-        invoice_number: { type: [string, 'null'], example: BB/HD/26-27/0001 }
+        invoice_number: { type: [string, 'null'], example: BB/HD/26-27/0001, description: "Rendered from the OEM's invoice pattern; never overlaps another OEM's numbers" }
     Booking:
       type: object
       required: [public_id, oem, oem_booking_id, dealer, charger_sku, stages, source, created_at, updated_at, version]
@@ -200,6 +206,7 @@ components:
         oem_booking_id: { type: string, example: HND-2026-0042 }
         dealer:
           type: object
+          description: The booking's dealer, owned by the booking's OEM.
           properties:
             public_id: { type: string, example: dlr_8f3k2m9q1x7a }
             dealer_code: { type: string }

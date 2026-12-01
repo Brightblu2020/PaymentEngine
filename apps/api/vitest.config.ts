@@ -13,6 +13,7 @@ export default defineConfig({
     // one file at a time, in a single forked process.
     fileParallelism: false,
     pool: 'forks',
+    setupFiles: ['./test/setup.ts'],
     poolOptions: { forks: { singleFork: true } },
     env: {
       NODE_ENV: 'test',

@@ -14,7 +14,7 @@ import { DEFAULT_INVOICE_FORMAT } from '../services/settingsStore.js';
 import { testPasswordHash, userView } from '../services/users.js';
 import { Template } from './settings.js';
 import { INVOICE_CLIENT_CODE_RE, oemChecklist, oemView, openRequestCount } from '../services/oems.js';
-import { getOemScope } from '../services/oemScope.js';
+import { assertOemAllowed, getOemScope } from '../services/oemScope.js';
 import { readStored, saveFile } from '../services/storage.js';
 
 const IdParams = z.object({ id: z.string().uuid() }).strict();
@@ -112,6 +112,16 @@ const isUnique = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestErr
 /** /api/v1/oems. Any signed-in role can list OEMs and see logos (OEM switcher); everything else is Admin only. */
 export const oemRouter = Router();
 const ADMIN = requireRole('ADMIN');
+
+// Every /oems/:id/... route: 403 OEM_FORBIDDEN for an OEM outside the user's access (OEM scope).
+oemRouter.param('id', async (req, _res, next, id: string) => {
+  try {
+    assertOemAllowed(await getOemScope(req), id);
+    next();
+  } catch (e) {
+    next(e);
+  }
+});
 
 oemRouter.get('/', validate({ query: none }), async (req, res) => {
   const { allowed } = await getOemScope(req);

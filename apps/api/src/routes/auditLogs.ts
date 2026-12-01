@@ -3,6 +3,8 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { requireRole } from '../auth/middleware.js';
 import { prisma } from '../lib/db.js';
+import { HttpError } from '../lib/errors.js';
+import { getOemScope } from '../services/oemScope.js';
 import { validate } from '../lib/validate.js';
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
@@ -23,6 +25,19 @@ const Query = z
 const istDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - IST_OFFSET_MS);
 
 export const auditLogRouter = Router();
+
+/**
+ * Audit rows are not tagged with an OEM and their before/after data can belong to any OEM, so the log
+ * is only for users with access to ALL OEMs (a user limited to some OEMs gets 403).
+ */
+auditLogRouter.use(async (req, _res, next) => {
+  try {
+    if ((await getOemScope(req)).allowed) throw new HttpError(403, 'AUDIT_LOG_ALL_OEMS_ONLY', 'The audit log needs access to all OEMs');
+    next();
+  } catch (e) {
+    next(e);
+  }
+});
 
 /** Read-only view of the append-only audit trail. ADMIN and MANAGER only. Rows with no actor are "system". */
 auditLogRouter.get('/', requireRole('ADMIN', 'MANAGER'), validate({ query: Query }), async (req, res) => {
