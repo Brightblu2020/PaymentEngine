@@ -218,3 +218,14 @@ async function saveQuoteDoc(r: RequestRow, booking: BookingRow, doc: ZohoDoc, ex
 export async function quoteAndLinkJob(requestId: string) {
   await createQuoteAndLink(requestId, null, { throwRetryable: true });
 }
+
+/** Job DECLINE_QUOTE (ref = payment request id): marks the cancelled request's Zoho quote declined. Idempotent. */
+export async function declineQuote(requestId: string) {
+  const q = await quoteOfRequest(requestId);
+  if (!q?.zohoId || q.zohoStatus === 'declined') return;
+  await zoho().markEstimate(q.zohoId, 'declined');
+  await prisma.$transaction([
+    prisma.zohoDocument.update({ where: { id: q.id }, data: { zohoStatus: 'declined' } }),
+    prisma.auditLog.create({ data: { action: 'QUOTE_DECLINED', entityType: 'zoho_document', entityId: q.id, before: { zohoStatus: q.zohoStatus }, after: { zohoStatus: 'declined', requestId, quoteNumber: q.zohoNumber } } }),
+  ]);
+}

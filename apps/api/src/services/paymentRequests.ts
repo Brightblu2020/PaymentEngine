@@ -309,6 +309,9 @@ export async function cancelRequestTx(tx: Tx, requestId: string, reason: string,
     data: { actorId: actor?.id ?? null, actorRole: actor?.role ?? null, action: 'PAYMENT_REQUEST_CANCELLED', entityType: 'payment_request', entityId: r.id, after: { reason }, ip: ip ?? null },
   });
   if (r.razorpayLinkId) await enqueueJob(tx, 'CANCEL_GATEWAY_REQUEST', r.id);
+  // A cancelled request's Zoho quote is marked declined (manual and automatic cancels alike). A request paid
+  // inside a bulk payment is not cancelled (only its link is), so its quote stays for the tax invoice.
+  if (await tx.zohoDocument.count({ where: { type: 'QUOTE', paymentRequestId: r.id, zohoId: { not: null } } })) await enqueueJob(tx, 'DECLINE_QUOTE', r.id);
   await touchBooking(tx, r.bookingStage.bookingId);
 }
 
