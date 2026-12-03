@@ -42,7 +42,8 @@ async function initiatedAt(refundId: string) {
 /** A SKIPPED row says why a document is not created (bulk excess, invoice not in Zoho, Zoho refused). */
 async function skip(r: RefundRow, type: ZohoDocumentType, reason: string, invoice: ZohoDocument | null) {
   const existing = await refundDoc(r.id, type);
-  if (existing) return existing;
+  if (existing && existing.status !== 'PENDING') return existing;
+  if (existing) return prisma.zohoDocument.update({ where: { id: existing.id }, data: { status: 'SKIPPED', lastError: reason.slice(0, 1000) } });
   const oemId = invoice?.oemId ?? r.allocation?.bookingStage.booking.oemId ?? r.payment.batch?.oemId;
   const dealerId = invoice?.dealerId ?? r.allocation?.bookingStage.booking.dealerId ?? r.payment.batch?.dealerId;
   if (!oemId || !dealerId) return null;
@@ -79,7 +80,10 @@ async function refundLine(r: RefundRow, invoice: ZohoDocument, referenceNumber: 
 
 /** Inserts the row for a document Zoho created, linked to the refund and its invoice. */
 async function saveDoc(r: RefundRow, invoice: ZohoDocument, type: ZohoDocumentType, doc: ZohoDoc, parentId: string, action: string) {
+  // A row left SKIPPED or PENDING by an earlier attempt is filled in, not duplicated.
+  const earlier = await prisma.zohoDocument.findFirst({ where: { refundId: r.id, type, zohoId: null }, select: { id: true } });
   return prisma.$transaction(async (tx) => {
+    if (earlier) await tx.zohoDocument.delete({ where: { id: earlier.id } });
     const row = await tx.zohoDocument.create({
       data: {
         type,
@@ -111,6 +115,22 @@ async function saveDoc(r: RefundRow, invoice: ZohoDocument, type: ZohoDocumentTy
 
 const retryable = (e: unknown) => (e instanceof ZohoError ? e.retryable : true);
 
+/**
+ * Retry of a refund's Zoho documents (Refunds screen): rows that were skipped because Zoho refused, or failed, are
+ * tried again; a skip for a structural reason (bulk excess, invoice not in Zoho) stays. Then the steps are queued.
+ */
+export async function retryRefundDocuments(refundId: string) {
+  const r = await prisma.refund.findUniqueOrThrow({ where: { id: refundId }, select: { id: true, status: true } });
+  await prisma.$transaction(async (tx) => {
+    await tx.zohoDocument.updateMany({ where: { refundId, zohoId: null, OR: [{ status: 'FAILED' }, { status: 'SKIPPED', lastError: { startsWith: 'Zoho refused' } }] }, data: { status: 'PENDING' } });
+    await enqueueJob(tx, 'CREATE_SALES_RETURN', refundId);
+    if (r.status === 'PROCESSED') {
+      await enqueueJob(tx, 'RECORD_CREDIT_NOTE_REFUND', refundId);
+      await enqueueJob(tx, 'SEND_REFUND_PROCESSED', refundId);
+    }
+  });
+}
+
 /** Job CREATE_SALES_RETURN (ref = refund id). Skipped when the setting is OFF; a Zoho refusal is SKIPPED with the reason. */
 export async function createSalesReturn(refundId: string): Promise<void> {
   const r = await loadRefund(refundId);
@@ -127,7 +147,7 @@ export async function createSalesReturn(refundId: string): Promise<void> {
   const inv = target.invoice;
   const rules = await getAccountingRules();
   if (!salesReturnOnRefund(rules, inv.oemId, r.allocation!.bookingStage.stage)) return done();
-  if (await prisma.zohoDocument.count({ where: { refundId: r.id, type: 'SALES_RETURN' } })) return done();
+  if (await prisma.zohoDocument.count({ where: { refundId: r.id, type: 'SALES_RETURN', status: { not: 'PENDING' } } })) return done();
   try {
     const date = await initiatedAt(r.id);
     const found = await zoho().findSalesReturnByReference(r.publicId);

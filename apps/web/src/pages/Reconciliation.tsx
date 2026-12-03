@@ -23,6 +23,8 @@ const KIND: Record<string, { label: string; tone: ChipTone; icon: string }> = {
   BULK_EXCESS_NOT_REFUNDED: { label: 'Bulk excess not refunded', tone: 'warning', icon: 'currency_exchange' },
   ZOHO_PAYMENT_MISSING: { label: 'Zoho payment entry missing', tone: 'warning', icon: 'request_quote' },
   ZOHO_TOTAL_MISMATCH: { label: 'Zoho total differs', tone: 'danger', icon: 'difference' },
+  REFUND_WITHOUT_CREDIT_NOTE: { label: 'Refund without credit note', tone: 'warning', icon: 'receipt_long' },
+  CREDIT_NOTE_WITHOUT_REFUND: { label: 'Credit note without completed refund', tone: 'danger', icon: 'money_off' },
 };
 
 /** Shows expected/actual JSON as short "key: value" text; amounts in paise are shown in ₹. */

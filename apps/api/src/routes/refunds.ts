@@ -9,6 +9,7 @@ import { assertAccessTo } from '../services/bookingRef.js';
 import { toPaise } from '../lib/money.js';
 import { none, validate } from '../lib/validate.js';
 import { canDecideRefund, decideRefund, refundableBalance, requestRefund, submitRefund } from '../services/refunds.js';
+import { retryRefundDocuments } from '../services/creditNotes.js';
 
 /** Manager (not own) or Admin (own only); decideRefund checks the rest. */
 const IdParams = z.object({ id: z.string().uuid() });
@@ -142,6 +143,16 @@ refundRouter.post('/:id/reject', requirePermission('refunds.approve'), validate(
 });
 
 /** Retry a FAILED refund. Same people as approval (a Manager, or the Admin who raised it). */
+/** Retry the Zoho refund documents (sales return, credit note, refund entry) of a refund (Step 6d). Audited. */
+refundRouter.post('/:id/zoho-retry', requirePermission('invoices.retry'), validate({ params: IdParams, query: none }), async (req, res) => {
+  await assertAccessTo(req, 'refund', String(req.params.id));
+  const id = String(req.params.id);
+  if (!(await prisma.refund.findUnique({ where: { id }, select: { id: true } }))) throw new HttpError(404, 'NOT_FOUND', 'Refund not found');
+  await retryRefundDocuments(id);
+  await prisma.auditLog.create({ data: { actorId: req.user!.id, actorRole: req.user!.role, action: 'REFUND_DOCUMENTS_RETRIED', entityType: 'refund', entityId: id, ip: req.ip } });
+  res.json({ ok: true });
+});
+
 refundRouter.post('/:id/retry', requirePermission('refunds.approve'), validate({ params: IdParams, query: none }), async (req, res) => {
   await assertAccessTo(req, 'refund', String(req.params.id));
   const existing = await prisma.refund.findUnique({ where: { id: String(req.params.id) }, select: { requestedById: true } });

@@ -22,6 +22,9 @@ export const MISMATCH_KINDS = [
   // Zoho Books documents (Step 6c)
   'ZOHO_PAYMENT_MISSING',
   'ZOHO_TOTAL_MISMATCH',
+  // Zoho refund documents (Step 6d)
+  'REFUND_WITHOUT_CREDIT_NOTE',
+  'CREDIT_NOTE_WITHOUT_REFUND',
 ] as const;
 export type MismatchKind = (typeof MISMATCH_KINDS)[number];
 
@@ -210,6 +213,29 @@ export async function runReconciliation(input: { type: ReconRunType; from: Date;
     for (const r of stuck) {
       if (findings.some((f) => f.kind === 'REFUND_MISMATCH' && f.razorpayId === r.razorpayRefundId)) continue;
       findings.push({ kind: 'REFUND_MISMATCH', razorpayId: r.razorpayRefundId, bookingId: bookingOfPayment(r.payment), expected: { status: 'PROCESSED within 1 day' }, actual: { status: 'PROCESSING', since: r.updatedAt.toISOString() } });
+    }
+
+    // 4b) Zoho refund documents (Step 6d): a processed refund needs its credit note and the refund entry on it;
+    //     a refund that failed at Razorpay must not leave a credit note behind without a refund.
+    const zohoRefunds = await prisma.refund.findMany({
+      where: { status: { in: ['PROCESSED', 'FAILED'] }, allocationId: { not: null }, updatedAt: { gte: input.from, lt: input.to } },
+      include: { payment: { include: WITH_ALLOC }, zohoDocuments: { select: { type: true, status: true, zohoNumber: true, zohoId: true, lastError: true } } },
+    });
+    for (const r of zohoRefunds) {
+      const cn = r.zohoDocuments.find((d) => d.type === 'CREDIT_NOTE');
+      const entry = r.zohoDocuments.find((d) => d.type === 'CREDIT_NOTE_REFUND' && d.zohoId);
+      const base = { razorpayId: r.razorpayRefundId, bookingId: bookingOfPayment(r.payment) };
+      if (r.status === 'PROCESSED' && now - (r.processedAt ?? r.updatedAt).getTime() > INVOICE_GRACE_MS && (!cn || cn.status !== 'CREATED' || !entry)) {
+        findings.push({
+          kind: 'REFUND_WITHOUT_CREDIT_NOTE',
+          ...base,
+          expected: { creditNote: 'created in Zoho, with the refund recorded on it' },
+          actual: { creditNote: cn ? `${cn.zohoNumber ?? '—'} (${cn.status.toLowerCase()})` : null, refundEntry: !!entry, error: cn?.lastError ?? null, refundId: r.id },
+        });
+      }
+      if (r.status === 'FAILED' && cn?.status === 'CREATED') {
+        findings.push({ kind: 'CREDIT_NOTE_WITHOUT_REFUND', ...base, expected: { refund: 'processed by Razorpay' }, actual: { refund: 'FAILED', creditNote: cn.zohoNumber, refundId: r.id } });
+      }
     }
 
     // 5) Settlements: sync, then flag captured payments not settled in time.
