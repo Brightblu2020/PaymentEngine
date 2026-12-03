@@ -59,7 +59,7 @@ jobs:
       - name: Package the release
         run: |
           tar -czf release.tgz package.json package-lock.json \
-            apps/api/package.json apps/api/dist apps/api/prisma apps/api/scripts \
+            apps/api/package.json apps/api/tsconfig.json apps/api/dist apps/api/src apps/api/prisma apps/api/scripts \
             apps/web/package.json apps/web/dist
           ls -lh release.tgz
       - name: Upload and deploy
