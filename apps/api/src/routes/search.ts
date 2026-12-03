@@ -45,7 +45,7 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
   const invoiceWhere: Prisma.ZohoDocumentWhereInput = {
     type: 'INVOICE',
     ...scopeWhere.invoice(ids),
-    OR: [{ zohoNumber: c }, { referenceNumber: c }, { bookingStage: { booking: { OR: [{ oemBookingId: c }, { publicId: c }] } } }, { payment: { razorpayPaymentId: c } }, { dealer: { OR: [{ name: c }, { dealerCode: c }] } }],
+    OR: [{ zohoNumber: c }, { referenceNumber: c }, { rawResponse: { path: ['legacyInvoiceNumber'], string_contains: q } }, { bookingStage: { booking: { OR: [{ oemBookingId: c }, { publicId: c }] } } }, { payment: { razorpayPaymentId: c } }, { dealer: { OR: [{ name: c }, { dealerCode: c }] } }],
   };
   const dealerWhere: Prisma.DealerWhereInput = {
     ...(ids ? { oemId: { in: ids } } : {}),

@@ -33,7 +33,8 @@ function whereFrom(f: z.infer<typeof Filters>, oemIds: string[] | null): Prisma.
   const and: Prisma.ZohoDocumentWhereInput[] = [{ type: 'INVOICE' }, scopeWhere.invoice(oemIds)];
   if (f.q) {
     const c = { contains: f.q, mode: 'insensitive' as const };
-    and.push({ OR: [{ zohoNumber: c }, { referenceNumber: c }, { bookingStage: { booking: { OR: [{ oemBookingId: c }, { publicId: c }] } } }, { dealer: { name: c } }] });
+    // Rows moved from the retired series keep their old number in raw_response.
+    and.push({ OR: [{ zohoNumber: c }, { referenceNumber: c }, { rawResponse: { path: ['legacyInvoiceNumber'], string_contains: f.q } }, { bookingStage: { booking: { OR: [{ oemBookingId: c }, { publicId: c }] } } }, { dealer: { name: c } }] });
   }
   if (f.status) and.push({ status: f.status });
   if (f.dealerId) and.push({ dealerId: f.dealerId });
