@@ -201,6 +201,7 @@ export function Refunds() {
                       {r.reason}
                     </span>
                     {r.failureReason && <span className="block font-data-mono text-data-mono text-error">{r.failureReason}</span>}
+                    <RefundDocs r={r} canRetry={can('invoices.retry')} onRetried={load} />
                     {r.kitAlreadyPaid && (
                       <span className="block mt-1">
                         <StatusChip tone="warning" icon="warning">
@@ -302,6 +303,48 @@ export function Refunds() {
           </label>
           <textarea id="decision-note" rows={2} value={note} onChange={(e) => setNote(e.target.value)} className="w-full bg-surface-container text-on-surface px-3 py-2 rounded-lg outline-none resize-none focus:shadow-focus-ring" />
         </Dialog>
+      )}
+    </div>
+  );
+}
+
+/** Sales return → credit note (PDF) → refund entry in Zoho for one refund, with Retry when a step is stuck (Step 6d). */
+function RefundDocs({ r, canRetry, onRetried }: { r: RefundRow; canRetry: boolean; onRetried: () => void }) {
+  const { salesReturn, creditNote, refundEntry } = r.zoho;
+  if (!salesReturn && !creditNote && !refundEntry) return null;
+  const errors = [salesReturn, creditNote, refundEntry].filter((d) => d?.error && d.status !== 'CREATED').map((d) => d!.error);
+  const stuck = errors.length > 0 || creditNote?.status === 'FAILED' || (r.status === 'PROCESSED' && creditNote?.status === 'CREATED' && !refundEntry);
+  const tag = (label: string, d: RefundRow['zoho']['creditNote'], href?: string) =>
+    d && (
+      <span className="inline-flex items-center gap-1">
+        <span className="text-outline">{label}</span>
+        {href && d.hasPdf ? (
+          <a href={href} className="text-secondary hover:underline">
+            {d.number ?? 'PDF'}
+          </a>
+        ) : (
+          <span className={d.status === 'SKIPPED' ? 'text-outline italic' : 'text-on-surface'}>{d.status === 'SKIPPED' ? 'skipped' : (d.number ?? d.status.toLowerCase())}</span>
+        )}
+      </span>
+    );
+  return (
+    <div className="mt-1 flex flex-col gap-0.5 font-data-mono text-data-mono">
+      <div className="flex flex-wrap items-center gap-x-2">
+        {tag('SR', salesReturn)}
+        {tag('CN', creditNote, `/api/v1/refunds/${r.id}/credit-note.pdf`)}
+        {tag('Refund entry', refundEntry)}
+      </div>
+      {errors.map((e, i) => (
+        <span key={i} className="font-body-sm text-body-sm text-error">
+          {e}
+        </span>
+      ))}
+      {stuck && canRetry && (
+        <span>
+          <Button size="sm" variant="soft" icon="refresh" onClick={() => void api(`/refunds/${r.id}/zoho-retry`, { method: 'POST' }).then(onRetried, onRetried)}>
+            Retry Zoho
+          </Button>
+        </span>
       )}
     </div>
   );

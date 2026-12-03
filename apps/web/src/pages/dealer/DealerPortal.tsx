@@ -567,7 +567,7 @@ export function DealerInvoices() {
   );
 }
 
-type DealerRefund = { id: string; status: string; amountPaise: number; reason: string; bookingId: string | null; publicId: string | null; stage: Stage | null; batch: { publicId: string } | null; razorpayRefundId: string | null; createdAt: string; processedAt: string | null };
+type DealerRefund = { id: string; status: string; amountPaise: number; reason: string; bookingId: string | null; publicId: string | null; stage: Stage | null; batch: { publicId: string } | null; razorpayRefundId: string | null; createdAt: string; processedAt: string | null; creditNote: { number: string | null; hasPdf: boolean } | null };
 const REFUND_TONE: Record<string, 'success' | 'warning' | 'danger' | 'info' | 'muted'> = { REQUESTED: 'warning', APPROVED: 'info', PROCESSING: 'info', PROCESSED: 'success', REJECTED: 'muted', FAILED: 'danger' };
 
 export function DealerRefunds() {
@@ -580,9 +580,9 @@ export function DealerRefunds() {
     <div className="flex flex-col p-space-lg gap-space-lg">
       <PageHeader title="Refunds" subtitle="Refunds on your payments and their status (view only)." />
       <Card>
-        <Table head={<><Th>Raised</Th><Th>Booking</Th><Th align="right">Amount</Th><Th>Reason</Th><Th>Status</Th><Th>Processed</Th></>} empty={list?.items.length === 0 && <EmptyState icon="currency_exchange" title="No refunds" />}>
+        <Table head={<><Th>Raised</Th><Th>Booking</Th><Th align="right">Amount</Th><Th>Reason</Th><Th>Status</Th><Th>Processed</Th><Th>Credit note</Th></>} empty={list?.items.length === 0 && <EmptyState icon="currency_exchange" title="No refunds" />}>
           {!list ? (
-            <SkeletonRows cols={6} rows={3} />
+            <SkeletonRows cols={7} rows={3} />
           ) : (
             list.items.map((r) => (
               <Tr key={r.id}>
@@ -592,6 +592,7 @@ export function DealerRefunds() {
                 <Td className="font-body-sm text-body-sm max-w-[320px]">{r.reason}</Td>
                 <Td><StatusChip tone={REFUND_TONE[r.status] ?? 'muted'}>{r.status}</StatusChip></Td>
                 <Td className="font-data-mono text-data-mono text-on-surface-variant">{r.processedAt ? formatDate(r.processedAt) : '—'}</Td>
+                <Td className="font-data-mono text-data-mono">{r.creditNote?.hasPdf ? <a href={`/api/v1/dealer/refunds/${r.id}/credit-note.pdf`} className="text-secondary hover:underline">{r.creditNote.number ?? 'PDF'}</a> : <span className="text-outline">{r.creditNote?.number ?? '—'}</span>}</Td>
               </Tr>
             ))
           )}

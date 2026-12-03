@@ -350,7 +350,7 @@ dealerPortalRouter.get('/refunds', requirePermission('refunds.view'), validate({
   const { page } = z.object({ page: Page }).parse(req.query);
   const [total, rows] = await Promise.all([
     prisma.refund.count(),
-    prisma.refund.findMany({ orderBy: { createdAt: 'desc' }, skip: (page - 1) * PAGE_SIZE, take: PAGE_SIZE, include: { payment: { include: { batch: { select: { publicId: true } } } }, allocation: { include: { bookingStage: { include: { booking: { select: { publicId: true, oemBookingId: true } } } } } } } }),
+    prisma.refund.findMany({ orderBy: { createdAt: 'desc' }, skip: (page - 1) * PAGE_SIZE, take: PAGE_SIZE, include: { zohoDocuments: { where: { type: 'CREDIT_NOTE', status: 'CREATED' }, select: { zohoNumber: true, pdfPath: true } }, payment: { include: { batch: { select: { publicId: true } } } }, allocation: { include: { bookingStage: { include: { booking: { select: { publicId: true, oemBookingId: true } } } } } } } }),
   ]);
   res.json({
     page,
@@ -369,8 +369,16 @@ dealerPortalRouter.get('/refunds', requirePermission('refunds.view'), validate({
       razorpayRefundId: r.razorpayRefundId,
       createdAt: r.createdAt,
       processedAt: r.processedAt,
+      creditNote: r.zohoDocuments[0] ? { number: r.zohoDocuments[0].zohoNumber, hasPdf: !!r.zohoDocuments[0].pdfPath } : null,
     })),
   });
+});
+
+/** The credit note PDF of one of the dealer's refunds (dealer-scoped). */
+dealerPortalRouter.get('/refunds/:id/credit-note.pdf', requirePermission('refunds.view'), validate({ params: IdParams, query: none }), async (req, res) => {
+  const cn = await prisma.zohoDocument.findFirst({ where: { refundId: String(req.params.id), type: 'CREDIT_NOTE', pdfPath: { not: null } } });
+  if (!cn?.pdfPath) throw new HttpError(404, 'NOT_FOUND', 'Credit note not found');
+  res.type('application/pdf').attachment(`${(cn.zohoNumber ?? cn.publicId).replace(/[/\\ ]/g, '-')}.pdf`).send(await readStored(cn.pdfPath));
 });
 const EXCESS_REASON_DEALER = 'Already paid via link: the extra amount of a bulk payment is refunded';
 

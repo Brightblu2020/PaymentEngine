@@ -9,7 +9,8 @@ import { assertAccessTo } from '../services/bookingRef.js';
 import { toPaise } from '../lib/money.js';
 import { none, validate } from '../lib/validate.js';
 import { canDecideRefund, decideRefund, refundableBalance, requestRefund, submitRefund } from '../services/refunds.js';
-import { retryRefundDocuments } from '../services/creditNotes.js';
+import { REFUND_DOCS_SELECT, refundDocsView, retryRefundDocuments } from '../services/creditNotes.js';
+import { readStored } from '../services/storage.js';
 
 /** Manager (not own) or Admin (own only); decideRefund checks the rest. */
 const IdParams = z.object({ id: z.string().uuid() });
@@ -79,6 +80,7 @@ refundRouter.get('/', requirePermission('refunds.view'), validate({ query: ListQ
         approvedBy: { select: { name: true } },
         payment: { select: { razorpayPaymentId: true, amountPaise: true } },
         // The paid request this refund is for (null only for bulk-payment excess).
+        zohoDocuments: REFUND_DOCS_SELECT,
         allocation: { select: { amountPaise: true, bookingStage: { select: { stage: true, booking: { select: { publicId: true, oemBookingId: true, oem: { select: { name: true } }, customerName: true, dealer: { select: { name: true } } } } } } } },
       },
     }),
@@ -110,6 +112,7 @@ refundRouter.get('/', requirePermission('refunds.view'), validate({ query: ListQ
       razorpayRefundId: r.razorpayRefundId,
       failureReason: r.failureReason,
       decisionNote: r.decisionNote,
+      zoho: refundDocsView(r.zohoDocuments),
       createdAt: r.createdAt,
       decidedAt: r.decidedAt,
       processedAt: r.processedAt,
@@ -143,6 +146,14 @@ refundRouter.post('/:id/reject', requirePermission('refunds.approve'), validate(
 });
 
 /** Retry a FAILED refund. Same people as approval (a Manager, or the Admin who raised it). */
+/** The Zoho credit note PDF of a refund; only through the API. */
+refundRouter.get('/:id/credit-note.pdf', requirePermission('invoices.download'), validate({ params: IdParams, query: none }), async (req, res) => {
+  await assertAccessTo(req, 'refund', String(req.params.id));
+  const cn = await prisma.zohoDocument.findFirst({ where: { refundId: String(req.params.id), type: 'CREDIT_NOTE', pdfPath: { not: null } } });
+  if (!cn?.pdfPath) throw new HttpError(404, 'NOT_FOUND', 'No credit note PDF for this refund');
+  res.type('application/pdf').attachment(`${(cn.zohoNumber ?? cn.publicId).replace(/[/\\ ]/g, '-')}.pdf`).send(await readStored(cn.pdfPath));
+});
+
 /** Retry the Zoho refund documents (sales return, credit note, refund entry) of a refund (Step 6d). Audited. */
 refundRouter.post('/:id/zoho-retry', requirePermission('invoices.retry'), validate({ params: IdParams, query: none }), async (req, res) => {
   await assertAccessTo(req, 'refund', String(req.params.id));

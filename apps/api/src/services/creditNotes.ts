@@ -265,3 +265,13 @@ export async function recordCreditNoteRefund(refundId: string) {
     await tx.auditLog.create({ data: { action: 'CREDIT_NOTE_REFUND_RECORDED', entityType: 'zoho_document', entityId: row.id, after: { refundId: r.id, creditNote: cn.zohoNumber, razorpayRefundId: r.razorpayRefundId, amountPaise: toPaise(r.amountPaise) } } });
   });
 }
+
+/** Prisma select for a refund's Zoho documents (lists and detail screens). */
+export const REFUND_DOCS_SELECT = { select: { id: true, type: true, zohoNumber: true, status: true, pdfPath: true, lastError: true, documentDate: true } } as const;
+type DocRow = { id: string; type: ZohoDocumentType; zohoNumber: string | null; status: string; pdfPath: string | null; lastError: string | null; documentDate: Date | null };
+const one = (docs: DocRow[], type: ZohoDocumentType) => {
+  const d = docs.find((x) => x.type === type);
+  return d ? { id: d.id, number: d.zohoNumber, status: d.status, hasPdf: !!d.pdfPath, error: d.lastError, date: d.documentDate } : null;
+};
+/** Sales return, credit note and refund entry of a refund, for the API. */
+export const refundDocsView = (docs: DocRow[]) => ({ salesReturn: one(docs, 'SALES_RETURN'), creditNote: one(docs, 'CREDIT_NOTE'), refundEntry: one(docs, 'CREDIT_NOTE_REFUND') });

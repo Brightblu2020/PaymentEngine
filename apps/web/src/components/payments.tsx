@@ -713,7 +713,7 @@ function DocumentChain({ docs, quotePdf }: { docs: ZohoDocView[]; quotePdf: stri
   const quote = docs.find((d) => d.type === 'QUOTE');
   const invoice = docs.find((d) => d.type === 'INVOICE');
   const entry = docs.find((d) => d.type === 'CUSTOMER_PAYMENT');
-  const credit = docs.filter((d) => d.type === 'CREDIT_NOTE');
+  const credit = docs.filter((d) => d.type === 'CREDIT_NOTE' || d.type === 'SALES_RETURN' || d.type === 'CREDIT_NOTE_REFUND');
   const step = (label: string, d: ZohoDocView | undefined, waiting: string, href?: string | null) => (
     <span className="inline-flex items-center gap-1">
       <span className="text-outline">{label}</span>
@@ -749,7 +749,7 @@ function DocumentChain({ docs, quotePdf }: { docs: ZohoDocView[]; quotePdf: stri
         <>
           <Icon name="chevron_right" className="text-outline text-sm" />
           {credit.map((c) => (
-            <span key={c.id}>{step('Credit note', c, '')}</span>
+            <span key={c.id}>{step(DOC_LABEL[c.type], c.status === 'SKIPPED' ? { ...c, number: 'skipped' } : c, '')}</span>
           ))}
         </>
       )}

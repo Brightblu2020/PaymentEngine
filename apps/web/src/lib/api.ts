@@ -300,9 +300,13 @@ export type InvoiceList = { page: number; pageSize: number; total: number; total
 /* ---------- Refunds ---------- */
 
 export type RefundStatus = 'REQUESTED' | 'APPROVED' | 'REJECTED' | 'PROCESSING' | 'PROCESSED' | 'FAILED';
+/** One Zoho refund document (Step 6d). */
+export type RefundZohoDoc = { id: string; number: string | null; status: 'PENDING' | 'CREATED' | 'FAILED' | 'SKIPPED'; hasPdf: boolean; error: string | null; date: string | null } | null;
 export type RefundRow = {
   id: string;
   status: RefundStatus;
+  /** Sales return, credit note and refund entry in Zoho Books. */
+  zoho: { salesReturn: RefundZohoDoc; creditNote: RefundZohoDoc; refundEntry: RefundZohoDoc };
   amountPaise: number;
   reason: string;
   kitAlreadyPaid: boolean;
