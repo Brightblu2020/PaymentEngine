@@ -1,0 +1,78 @@
+# Every push to the "dev" branch: typecheck, API tests (own Postgres), build, then deploy to the DEV droplet.
+# Nothing is deployed when a check fails. The server never builds: it receives the built release.
+#
+# Repository secrets (Settings → Secrets and variables → Actions):
+#   DEV_SSH_HOST  droplet IP or name        DEV_SSH_KEY  private key of the CI deploy key (user "bb")
+#   DEV_SSH_KNOWN_HOSTS  output of `ssh-keyscan <host>` (pins the server's host key)
+name: Deploy dev
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: bb
+          POSTGRES_PASSWORD: bb_ci
+          POSTGRES_DB: bb_payment_engine_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U bb" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://bb:bb_ci@localhost:5432/bb_payment_engine_test?schema=public
+      TEST_USER_PASSWORD: ci-test-password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # The npm scripts read ../../.env; CI has none (all values come from the env above and vitest.config).
+      - run: touch .env
+      - run: npm run typecheck
+      - run: npm run db:test:prepare -w apps/api
+      - run: npm test
+
+  deploy:
+    needs: check
+    runs-on: ubuntu-24.04
+    environment: dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Package the release
+        run: |
+          tar -czf release.tgz package.json package-lock.json \
+            apps/api/package.json apps/api/dist apps/api/prisma apps/api/scripts \
+            apps/web/package.json apps/web/dist
+          ls -lh release.tgz
+      - name: Upload and deploy
+        env:
+          HOST: ${{ secrets.DEV_SSH_HOST }}
+          KEY: ${{ secrets.DEV_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEV_SSH_KNOWN_HOSTS }}
+          SHA: ${{ github.sha }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          SSH="ssh -i $HOME/.ssh/deploy -o BatchMode=yes bb@$HOST"
+          scp -i ~/.ssh/deploy -o BatchMode=yes release.tgz "bb@$HOST:/opt/bb/incoming/$SHA.tgz"
+          scp -i ~/.ssh/deploy -o BatchMode=yes deploy/deploy.sh "bb@$HOST:/opt/bb/incoming/deploy-$SHA.sh"
+          $SSH "bash /opt/bb/incoming/deploy-$SHA.sh $SHA"

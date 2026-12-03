@@ -1,0 +1,32 @@
+# BrightBlu Payment Engine DEV. setup-droplet.sh fills __DOMAIN__ and __MAILPIT_HASH__.
+# Caddy gets and renews the HTTPS certificate itself.
+__DOMAIN__ {
+	encode gzip
+
+	# API (Express on localhost only)
+	handle /api/* {
+		reverse_proxy 127.0.0.1:4000
+	}
+
+	# Mailpit: every email the dev server sends lands here; password protected.
+	handle /mailpit* {
+		basic_auth {
+			bb __MAILPIT_HASH__
+		}
+		reverse_proxy 127.0.0.1:8025
+	}
+
+	# Web app (React build); unknown paths fall back to index.html for client-side routes.
+	handle {
+		root * /opt/bb/current/apps/web/dist
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}
