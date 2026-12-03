@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { ZohoClient, ZohoContact, ZohoContactInput, ZohoDoc, ZohoItem, ZohoLine, ZohoSalesDocInput, ZohoTax } from './types.js';
 
 /** Fixed mock master data, so Settings can map items and taxes without a Zoho org. */
@@ -86,7 +87,7 @@ export class MockZohoClient implements ZohoClient {
     return [...this.contacts.values()].find((c) => c.gstin?.toUpperCase() === gstin.toUpperCase()) ?? null;
   }
   async createContact(input: ZohoContactInput) {
-    const c = { id: `mock-contact-${this.contacts.size + 1}`, name: input.name, gstin: input.gstin, raw: { mock: true } };
+    const c = { id: `mock-contact-${randomUUID().slice(0, 8)}`, name: input.name, gstin: input.gstin, raw: { mock: true } };
     this.contacts.set(c.id, c);
     return c;
   }

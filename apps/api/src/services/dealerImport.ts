@@ -1,3 +1,4 @@
+import { enqueueDealerSync } from './dealerZoho.js';
 import type { Prisma, Role } from '@prisma/client';
 import ExcelJS from 'exceljs';
 import { prisma } from '../lib/db.js';
@@ -195,10 +196,13 @@ export async function commitImport(fileName: string, rows: RawRow[], deactivateM
         const d = r.dealer;
         const data = { name: d.name, gstin: d.gstin, emails: d.emails, phone: d.phone, billingAddress: d.billingAddress, city: d.city, state: d.state, pincode: d.pincode, active: true };
         if (r.action === 'ADD') {
-          await tx.dealer.create({ data: { ...data, oemId, dealerCode: d.dealerCode } });
+          const created = await tx.dealer.create({ data: { ...data, oemId, dealerCode: d.dealerCode } });
+          await enqueueDealerSync(tx, created.id);
           added++;
         } else {
           await tx.dealer.update({ where: { id: r.dealerId! }, data });
+          // An UPDATE row changed something; re-sync the Zoho contact.
+          await enqueueDealerSync(tx, r.dealerId!);
           updated++;
         }
       }

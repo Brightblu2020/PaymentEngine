@@ -121,6 +121,13 @@ enum ZohoDocumentStatus {
   SKIPPED
 }
 
+/// Dealer → Zoho contact sync state (Step 6a).
+enum ZohoSyncStatus {
+  NOT_SYNCED
+  SYNCED
+  FAILED
+}
+
 enum ZohoDocumentType {
   QUOTE
   INVOICE
@@ -244,22 +251,27 @@ model User {
 /// A dealership as one OEM knows it. Each dealer belongs to exactly one OEM; the same GSTIN may exist
 /// under several OEMs as separate rows. Code unique per OEM.
 model Dealer {
-  id             String   @id @default(uuid()) @db.Uuid
-  publicId       String   @unique @default(dbgenerated("gen_public_id('dlr'::text)")) @map("public_id")
-  oemId          String   @map("oem_id") @db.Uuid
-  dealerCode     String   @map("dealer_code")
+  id             String         @id @default(uuid()) @db.Uuid
+  publicId       String         @unique @default(dbgenerated("gen_public_id('dlr'::text)")) @map("public_id")
+  oemId          String         @map("oem_id") @db.Uuid
+  dealerCode     String         @map("dealer_code")
   name           String
   emails         String[]
   gstin          String?
-  billingAddress String?  @map("billing_address")
+  billingAddress String?        @map("billing_address")
   phone          String?
   city           String?
   state          String?
   pincode        String?
-  active         Boolean  @default(true)
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  version        Int      @default(1)
+  active         Boolean        @default(true)
+  /// Zoho Books contact of this dealer (Step 6a). Payment requests need it.
+  zohoContactId  String?        @map("zoho_contact_id")
+  zohoSyncStatus ZohoSyncStatus @default(NOT_SYNCED) @map("zoho_sync_status")
+  zohoSyncError  String?        @map("zoho_sync_error")
+  zohoSyncedAt   DateTime?      @map("zoho_synced_at") @db.Timestamptz(6)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version        Int            @default(1)
 
   oem            Oem            @relation(fields: [oemId], references: [id], onDelete: Restrict)
   bookings       Booking[]

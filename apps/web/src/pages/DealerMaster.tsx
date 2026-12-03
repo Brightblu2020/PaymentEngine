@@ -18,7 +18,12 @@ type Dealer = {
   pincode: string | null;
   active: boolean;
   bookings: number;
+  zohoContactId: string | null;
+  zohoSyncStatus: 'NOT_SYNCED' | 'SYNCED' | 'FAILED';
+  zohoSyncError: string | null;
+  zohoSyncedAt: string | null;
 };
+const ZOHO_CHIP = { SYNCED: { tone: 'success', text: 'Synced' }, FAILED: { tone: 'danger', text: 'Sync failed' }, NOT_SYNCED: { tone: 'warning', text: 'Not synced' } } as const;
 type DealerList = { page: number; total: number; totalPages: number; summary: { active: number; inactive: number }; items: Dealer[] };
 type PreviewRow = { rowNumber: number; values: Record<string, string>; action: 'ADD' | 'UPDATE' | 'UNCHANGED' | 'REJECT'; errors: string[] };
 type Preview = { summary: { total: number; add: number; update: number; unchanged: number; rejected: number; deactivate: number }; rows: PreviewRow[]; toDeactivate: { dealerCode: string; name: string }[] };
@@ -67,6 +72,21 @@ export function DealerMaster({ oem, onImported }: { oem: { id: string; name: str
     const t = setTimeout(load, 250);
     return () => clearTimeout(t);
   }, [load]);
+
+  /** Links the OEM's active dealers (or one dealer) to their Zoho contacts now; payment requests need it. */
+  const syncZoho = async (dealerIds?: string[]) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await api<{ total: number; synced: number; failed: number }>(`/oems/${oem.id}/dealers/zoho-sync`, { method: 'POST', body: JSON.stringify(dealerIds ? { dealerIds } : {}) });
+      setMsg({ ok: r.failed === 0, text: `Zoho sync: ${r.synced} of ${r.total} dealer(s) synced${r.failed ? `, ${r.failed} failed (see the Zoho column)` : ''}.` });
+      load();
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Zoho sync failed' });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const runPreview = async (f = file, deact = deactivateMissing) => {
     if (!f) return;
@@ -240,6 +260,9 @@ export function DealerMaster({ oem, onImported }: { oem: { id: string; name: str
               <Button variant="primary" icon="add" onClick={() => setEdit('new')}>
                 Add dealer
               </Button>
+              <Button variant="soft" icon="sync" disabled={busy} onClick={() => syncZoho()}>
+                Sync with Zoho
+              </Button>
               <div className="relative">
                 <Icon name="search" className="absolute left-3 top-1/2 -translate-y-1/2 text-outline text-lg pointer-events-none" />
                 <input aria-label="Search dealers" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} placeholder="Name, dealer code, GSTIN, city" className="bg-surface-container text-on-surface font-body-sm text-body-sm pl-10 pr-3 py-2 rounded-lg outline-none focus:shadow-focus-ring" />
@@ -261,13 +284,14 @@ export function DealerMaster({ oem, onImported }: { oem: { id: string; name: str
               <Th>Emails</Th>
               <Th align="right">Bookings</Th>
               <Th>Status</Th>
+              <Th>Zoho</Th>
               <Th align="right">Action</Th>
             </>
           }
           empty={list?.items.length === 0 && <EmptyState icon="storefront" title="No dealers match" />}
         >
           {!list ? (
-            <SkeletonRows cols={7} rows={4} />
+            <SkeletonRows cols={8} rows={4} />
           ) : (
             list.items.map((d) => (
               <Tr key={d.id}>
@@ -290,6 +314,20 @@ export function DealerMaster({ oem, onImported }: { oem: { id: string; name: str
                 </Td>
                 <Td>
                   <StatusChip tone={d.active ? 'success' : 'muted'}>{d.active ? 'Active' : 'Inactive'}</StatusChip>
+                </Td>
+                <Td>
+                  <div className="flex flex-col gap-0.5 max-w-[220px]">
+                    <span className="flex items-center gap-1">
+                      <StatusChip tone={ZOHO_CHIP[d.zohoSyncStatus].tone}>{ZOHO_CHIP[d.zohoSyncStatus].text}</StatusChip>
+                      {d.zohoSyncStatus !== 'SYNCED' && (
+                        <Button size="sm" variant="ghost" icon="sync" disabled={busy} onClick={() => syncZoho([d.id])} aria-label={`Sync ${d.name} with Zoho`}>
+                          Retry
+                        </Button>
+                      )}
+                    </span>
+                    {d.zohoSyncError && d.zohoSyncStatus === 'FAILED' && <span className="font-body-sm text-body-sm text-error">{d.zohoSyncError}</span>}
+                    {d.zohoSyncStatus === 'SYNCED' && d.zohoSyncedAt && <span className="font-data-mono text-data-mono text-outline">{formatDateTime(d.zohoSyncedAt)}</span>}
+                  </div>
                 </Td>
                 <Td align="right">
                   <div className="flex justify-end gap-1">
@@ -404,7 +442,7 @@ function saveDealer(d: Dealer, patch: Partial<Dealer>) {
   });
 }
 
-const EMPTY: Omit<Dealer, 'id' | 'bookings'> = { dealerCode: '', name: '', gstin: '', emails: [], phone: '', billingAddress: '', city: '', state: '', pincode: '', active: true };
+const EMPTY: Omit<Dealer, 'id' | 'bookings' | 'zohoContactId' | 'zohoSyncStatus' | 'zohoSyncError' | 'zohoSyncedAt'> = { dealerCode: '', name: '', gstin: '', emails: [], phone: '', billingAddress: '', city: '', state: '', pincode: '', active: true };
 
 /** Add (dealer = null) or edit one of the OEM's dealers. Same checks as the upload: GSTIN must match the state code. */
 function EditDealer({ oem, dealer, onClose, onSaved }: { oem: { id: string; name: string }; dealer: Dealer | null; onClose: () => void; onSaved: (name: string) => void }) {

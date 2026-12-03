@@ -59,6 +59,8 @@ describe('OEM setup and unlock', () => {
     const add = await request(app).post('/api/v1/dealer-master').set('Cookie', as('ADMIN')).send({ ...dealer, oemId: hy, dealerCode: 'hy-pun-1' });
     expect(add.status).toBe(201);
     hyDealerId = add.body.id;
+    // Payment requests need the dealer's Zoho contact (Step 6a).
+    expect((await request(app).post(`/api/v1/oems/${hy}/dealers/zoho-sync`).set('Cookie', as('ADMIN')).send({ dealerIds: [hyDealerId] })).body).toMatchObject({ synced: 1 });
     expect(hyDealerId).not.toBe(hondaDealerId);
     expect(await prisma.dealer.count()).toBe(dealersBefore + 1);
     const dup = await request(app).post('/api/v1/dealer-master').set('Cookie', as('ADMIN')).send({ ...dealer, oemId: hy, dealerCode: 'HY-PUN-1' });

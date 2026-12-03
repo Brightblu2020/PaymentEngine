@@ -57,6 +57,9 @@ describe('Hyundai, end to end', () => {
     const d = await request(app).post('/api/v1/dealer-master').set('Cookie', as('ADMIN')).send({ oemId: hy, dealerCode: 'HYN-PUN-1', name: 'Pune Auto World', emails: ['accounts@puneauto.example'], state: 'Maharashtra', gstin: '27AABCP1234F1Z5', pincode: '411001', billingAddress: '1 FC Road' });
     expect(d.status).toBe(201);
     hyDealerId = d.body.id;
+    // Payment requests need the dealer's Zoho contact (Step 6a): "Sync with Zoho" in OEM settings → Dealers.
+    const sync = await request(app).post(`/api/v1/oems/${hy}/dealers/zoho-sync`).set('Cookie', as('ADMIN')).send({});
+    expect(sync.body).toMatchObject({ total: 1, synced: 1, failed: 0 });
     await request(app).post(`/api/v1/oems/${hy}/charger-skus`).set('Cookie', as('ADMIN')).send({ chargerSkuIds: [EXAMPLE_SKU_ID] }).expect(201);
     await request(app).put(`/api/v1/oems/${hy}/pricing`).set('Cookie', as('ADMIN')).send({ surveyAmountPaise: 236000, kitAmountPaise: 6490000, gstMode: 'INCLUSIVE' }).expect(200);
     const unlocked = await request(app).post(`/api/v1/oems/${hy}/unlock`).set('Cookie', as('ADMIN'));

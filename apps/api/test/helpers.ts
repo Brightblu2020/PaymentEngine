@@ -43,6 +43,8 @@ export async function seedPricing() {
 export const bid = async (oemBookingId: string) => (await prisma.booking.findFirstOrThrow({ where: { oemBookingId: oemBookingId.toUpperCase() }, select: { id: true } })).id;
 
 /** Creates a dealer owned by an OEM (Honda by default) with the given dealer code. */
+/** A dealer already linked to a Zoho contact (payment requests need one since Step 6a); pass zohoContactId: null to skip. */
 export async function createDealer(data: Omit<Prisma.DealerUncheckedCreateInput, 'id' | 'oemId' | 'dealerCode'>, code: string, oemId = HONDA_OEM_ID) {
-  return prisma.dealer.create({ data: { ...data, oemId, dealerCode: code } });
+  const zoho = data.zohoContactId === null ? {} : { zohoContactId: `test-contact-${oemId.slice(0, 4)}-${code}`, zohoSyncStatus: 'SYNCED' as const };
+  return prisma.dealer.create({ data: { ...zoho, ...data, oemId, dealerCode: code } });
 }

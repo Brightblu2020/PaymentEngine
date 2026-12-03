@@ -1,3 +1,4 @@
+import { syncDealerToZoho } from '../services/dealerZoho.js';
 import { Prisma } from '@prisma/client';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
@@ -482,6 +483,34 @@ oemRouter.patch('/:id/dealers/:linkId', DEALERS, validate({ params: LinkParams, 
     if (isUnique(e)) throw new HttpError(409, 'DUPLICATE_DEALER_CODE', 'This OEM already uses this dealer code');
     throw e;
   }
+});
+
+const ZohoSyncBody = z.object({ dealerIds: z.array(z.string().uuid()).min(1).max(500).optional(), onlyUnsynced: z.boolean().default(false) }).strict();
+
+/**
+ * "Sync with Zoho" (OEM settings → Dealers): links the OEM's active dealers (or the given ones) to their
+ * Zoho contacts now, one by one, and returns the status per dealer. Each dealer's result is audited.
+ */
+oemRouter.post('/:id/dealers/zoho-sync', DEALERS, validate({ params: IdParams, body: ZohoSyncBody, query: none }), async (req, res) => {
+  const b = req.body as z.infer<typeof ZohoSyncBody>;
+  const oemId = String(req.params.id);
+  const dealers = await prisma.dealer.findMany({
+    where: { oemId, ...(b.dealerIds ? { id: { in: b.dealerIds } } : { active: true }), ...(b.onlyUnsynced ? { zohoSyncStatus: { not: 'SYNCED' } } : {}) },
+    orderBy: { name: 'asc' },
+    select: { id: true, name: true, dealerCode: true },
+    take: 500,
+  });
+  const results: { id: string; name: string; dealerCode: string; status: 'SYNCED' | 'FAILED'; error: string | null }[] = [];
+  for (const d of dealers) {
+    try {
+      const r = await syncDealerToZoho(d.id, req.user!);
+      results.push({ ...d, status: r.status, error: r.error });
+    } catch (e) {
+      // Saved as FAILED already; Zoho was down or rate-limited. A later click (or a dealer edit) retries.
+      results.push({ ...d, status: 'FAILED', error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  res.json({ total: results.length, synced: results.filter((r) => r.status === 'SYNCED').length, failed: results.filter((r) => r.status === 'FAILED').length, results });
 });
 
 /* ---------- charger SKUs of an OEM ---------- */

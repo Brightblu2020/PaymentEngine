@@ -1,3 +1,4 @@
+import { assertDealerSynced } from './dealerZoho.js';
 import type { GstMode, PaymentChannel, Prisma, Role, StageType } from '@prisma/client';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
@@ -77,8 +78,17 @@ export async function previewRequest(bookingId: string, stage: StageType, channe
   const next = await nextSubject(bookingId, template, requestVars(block));
   const { html } = renderEmail(fill(next.templates[template].body, next.vars), { dealerName: s.booking.dealer.name, supportContact: next.vars.support_contact ?? next.templates.supportContact, brand: next.vars.oem_name || undefined, block });
   return {
-    allowed: check.allowed && !open && oem.status === 'ACTIVE',
-    reason: oem.status !== 'ACTIVE' ? `${oem.name} is ${oem.status.toLowerCase()}: no new payment requests` : !check.allowed ? check.message : open ? 'An open payment link already exists for this stage' : null,
+    allowed: check.allowed && !open && oem.status === 'ACTIVE' && !!s.booking.dealer.zohoContactId,
+    reason:
+      oem.status !== 'ACTIVE'
+        ? `${oem.name} is ${oem.status.toLowerCase()}: no new payment requests`
+        : !check.allowed
+          ? check.message
+          : open
+            ? 'An open payment link already exists for this stage'
+            : !s.booking.dealer.zohoContactId
+              ? 'Dealer not synced with Zoho (OEM settings → Dealers → Sync with Zoho)'
+              : null,
     defaultGstMode: defaultMode,
     gst,
     to: s.booking.dealer.emails,
@@ -124,6 +134,7 @@ export async function createPaymentRequest(input: {
     const open = await tx.paymentRequest.findFirst({ where: { bookingStageId: s.id, channel, status: { in: [...OPEN_STATUSES] } } });
     if (open) throw new HttpError(409, 'OPEN_REQUEST_EXISTS', 'An open payment link already exists for this stage. Resend or cancel it first.');
     if (s.booking.dealer.emails.length === 0) throw new HttpError(422, 'NO_DEALER_EMAIL', 'The dealer has no email address');
+    assertDealerSynced(s.booking.dealer);
 
     const { gst, amount, rate, defaultMode } = await pricingFor(tx, stage, s.booking.oemId, input.gstMode);
     // Keep the stage's price in line with the price actually requested.

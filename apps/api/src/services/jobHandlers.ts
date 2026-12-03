@@ -1,3 +1,4 @@
+import { syncDealerJob } from './dealerZoho.js';
 import { prisma } from '../lib/db.js';
 import { toPaise } from '../lib/money.js';
 import { formatInr } from './email.js';
@@ -82,4 +83,5 @@ export function registerAllJobHandlers() {
   registerJobHandler('SEND_REFUND_PROCESSED', (id) => sendRefundEmail(id, 'REFUND_PROCESSED'));
   registerJobHandler('SEND_REFUND_INITIATED', (id) => sendRefundEmail(id, 'REFUND_INITIATED'));
   registerJobHandler('COMMISSIONING_REPORT', generateCommissioningReport, failCommissioningReport);
+  registerJobHandler('SYNC_DEALER_ZOHO', syncDealerJob);
 }

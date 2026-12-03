@@ -11,6 +11,7 @@ import bcrypt from 'bcryptjs';
 import { importChargerSkus, parseExport } from '../src/services/chargerSkuImport.js';
 import { DEFAULT_TEMPLATES } from '../src/services/email.js';
 import { ensurePermissionCatalog } from '../src/services/permissions.js';
+import { syncDealerToZoho } from '../src/services/dealerZoho.js';
 
 const prisma = new PrismaClient();
 const DAY = 24 * 60 * 60 * 1000;
@@ -165,6 +166,8 @@ async function main() {
     const dealerIds: string[] = [];
     for (const { user, pendingSurveys: _p, ...d } of o.dealers) {
       const dealer = await prisma.dealer.create({ data: { ...d, oemId: oem.id } });
+      // Link the dealer to its Zoho contact (mock Zoho in dev), so payment requests are allowed.
+      await syncDealerToZoho(dealer.id);
       dealerIds.push(dealer.id);
       if (user) await upsertUser({ ...user, role: 'DEALER_USER', orgType: 'DEALER', oemId: oem.id, dealerId: dealer.id, passwordHash });
     }

@@ -1,3 +1,4 @@
+import { ZOHO_DEALER_FIELDS, enqueueDealerSync } from '../services/dealerZoho.js';
 import { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -81,6 +82,7 @@ dealerMasterRouter.post('/', validate({ body: CreateBody, query: none }), async 
   try {
     const created = await prisma.$transaction(async (tx) => {
       const d = await tx.dealer.create({ data: { oemId: b.oemId, dealerCode: dealer.dealerCode, name: dealer.name, gstin: dealer.gstin, emails: dealer.emails, phone: dealer.phone, billingAddress: dealer.billingAddress, city: dealer.city, state: dealer.state, pincode: dealer.pincode } });
+      await enqueueDealerSync(tx, d.id);
       await tx.auditLog.create({ data: { actorId: req.user!.id, actorRole: req.user!.role, action: 'DEALER_CREATED', entityType: 'dealer', entityId: d.id, after: { oemId: b.oemId, dealerCode: d.dealerCode, name: d.name, gstin: d.gstin }, ip: req.ip } });
       return d;
     });
@@ -121,8 +123,11 @@ dealerMasterRouter.patch('/:id', validate({ params: IdParams, body: EditBody, qu
     }
   }
   if (Object.keys(after).length === 0) return res.json({ id, changed: [] });
+  const zohoChanged = ZOHO_DEALER_FIELDS.some((k) => k in after);
   await prisma.$transaction([
     prisma.dealer.update({ where: { id }, data: next }),
+    // A change to a field Zoho holds re-syncs the dealer's Zoho contact.
+    ...(zohoChanged ? [prisma.job.create({ data: { type: 'SYNC_DEALER_ZOHO', refId: id, nextRunAt: new Date() } })] : []),
     prisma.auditLog.create({
       data: {
         actorId: req.user!.id,
