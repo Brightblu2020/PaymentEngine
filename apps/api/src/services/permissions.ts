@@ -33,6 +33,8 @@ export const PERMISSIONS = [
   { key: 'reconciliation.view', module: 'Reconciliation', description: 'See reconciliation runs and items', orgTypes: B },
   { key: 'reconciliation.run', module: 'Reconciliation', description: 'Run reconciliation, poll Razorpay, resolve items', orgTypes: B },
   { key: 'reports.view', module: 'Reports', description: 'See reports', orgTypes: BOD },
+  { key: 'accounts.view', module: 'Accounts', description: 'Accounts view: Zoho documents by day and the document chain of each payment', orgTypes: B },
+  { key: 'accounts.export', module: 'Accounts', description: 'Export the accounts documents (CSV, PDF)', orgTypes: B },
   { key: 'settlements.view', module: 'Settlements', description: 'See Razorpay settlements (expected vs actual, fees, UTR)', orgTypes: B },
   { key: 'settlements.fetch', module: 'Settlements', description: 'Fetch settlements from Razorpay now', orgTypes: B },
   { key: 'reports.export', module: 'Reports', description: 'Export reports and lists (CSV, PDF)', orgTypes: BOD },
@@ -58,9 +60,9 @@ const VIEW_OWN: PermissionKey[] = ['dashboard.view', 'bookings.view', 'customer_
 /** Role defaults, matching the role table before Step 5i (CLAUDE.md). */
 export const ROLE_DEFAULTS: Record<Role, PermissionKey[]> = {
   ADMIN: PERMISSIONS.filter((p) => (p.orgTypes as readonly OrgType[]).includes('BRIGHTBLU')).map((p) => p.key),
-  MANAGER: ['dashboard.view', 'bookings.view', 'bookings.create', 'bookings.edit', 'customer_pii.view', 'requests.send', 'requests.cancel', 'payments.view', 'batches.view', 'invoices.view', 'invoices.download', 'invoices.retry', 'refunds.view', 'refunds.request', 'refunds.approve', 'dealer_dues.view', 'followups.create', 'reconciliation.view', 'reconciliation.run', 'reports.view', 'reports.export', 'audit.view', 'settlements.view', 'settlements.fetch'],
+  MANAGER: ['dashboard.view', 'bookings.view', 'bookings.create', 'bookings.edit', 'customer_pii.view', 'requests.send', 'requests.cancel', 'payments.view', 'batches.view', 'invoices.view', 'invoices.download', 'invoices.retry', 'refunds.view', 'refunds.request', 'refunds.approve', 'dealer_dues.view', 'followups.create', 'reconciliation.view', 'reconciliation.run', 'reports.view', 'reports.export', 'audit.view', 'settlements.view', 'settlements.fetch', 'accounts.view', 'accounts.export'],
   OPERATIONS: ['dashboard.view', 'bookings.view', 'bookings.create', 'bookings.edit', 'customer_pii.view', 'requests.send', 'requests.cancel', 'payments.view', 'invoices.view', 'invoices.download', 'invoices.retry', 'refunds.view', 'refunds.request', 'dealer_dues.view', 'followups.create', 'reports.view', 'reports.export'],
-  ACCOUNTANT: ['dashboard.view', 'payments.view', 'batches.view', 'invoices.view', 'invoices.download', 'reports.view', 'reports.export', 'settlements.view'],
+  ACCOUNTANT: ['dashboard.view', 'payments.view', 'batches.view', 'invoices.view', 'invoices.download', 'reports.view', 'reports.export', 'settlements.view', 'accounts.view', 'accounts.export'],
   OEM_USER: VIEW_OWN,
   OEM_ADMIN: [],
   DEALER_USER: [...VIEW_OWN, 'dealer_portal.pay'],

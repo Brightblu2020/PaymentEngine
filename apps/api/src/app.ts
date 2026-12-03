@@ -1,3 +1,4 @@
+import { accountsRouter } from './routes/accounts.js';
 import { settlementRouter } from './routes/settlements.js';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
@@ -65,6 +66,7 @@ export function createApp() {
   app.use('/api/v1/invoices', requireAuth, invoiceRouter);
   app.use('/api/v1/razorpay', requireAuth, requirePermission('reconciliation.run'), razorpayAdminRouter);
   app.use('/api/v1/admin/zoho', requireAuth, zohoAdminRouter);
+  app.use('/api/v1/accounts', requireAuth, accountsRouter); // accounts.view / accounts.export per route
   app.use('/api/v1/settlements', requireAuth, settlementRouter); // settlements.view / settlements.fetch per route // each route checks its own settings permission
   app.use('/api/v1/reconciliation', requireAuth, reconciliationRouter);
   app.use('/api/v1/reports', requireAuth, reportRouter);
