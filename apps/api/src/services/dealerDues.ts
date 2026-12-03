@@ -196,7 +196,7 @@ export async function dealerDuesDetail(dealerId: string, oemIds: string[] | null
     prisma.paymentRequest.findMany({
       where: { status: 'SENT', bookingStage: { booking: { dealerId, ...scopeWhere.booking(oemIds) } } },
       orderBy: { createdAt: 'asc' },
-      include: { bookingStage: { include: { booking: { select: { id: true, publicId: true, oemBookingId: true, customerName: true, chargerSku: { select: { skuCode: true, modelName: true } } } } } } },
+      include: { zohoDocuments: { where: { type: 'QUOTE' }, orderBy: { createdAt: 'desc' }, take: 1, select: { zohoNumber: true } }, bookingStage: { include: { booking: { select: { id: true, publicId: true, oemBookingId: true, customerName: true, chargerSku: { select: { skuCode: true, modelName: true } } } } } } },
     }),
     prisma.followUp.findMany({ where: { dealerId }, orderBy: { createdAt: 'desc' }, take: 50, include: { createdBy: { select: { name: true } } } }),
     // Paid requests (allocations): a bulk payment shows one row per booking it paid.
@@ -222,6 +222,7 @@ export async function dealerDuesDetail(dealerId: string, oemIds: string[] | null
       createdAt: r.createdAt,
       lastSentAt: r.lastSentAt,
       sendCount: r.sendCount,
+      quoteNumber: r.zohoDocuments[0]?.zohoNumber ?? null,
       ageDays: Math.floor((Date.now() - r.createdAt.getTime()) / DAY),
     })),
     followUps: followUps.map((f) => ({

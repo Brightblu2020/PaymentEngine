@@ -28,6 +28,7 @@ const KIND: Record<string, { label: string; tone: ChipTone; icon: string }> = {
   ZOHO_TOTAL_MISMATCH: { label: 'Zoho total differs', tone: 'danger', icon: 'difference' },
   REFUND_WITHOUT_CREDIT_NOTE: { label: 'Refund without credit note', tone: 'warning', icon: 'receipt_long' },
   CREDIT_NOTE_WITHOUT_REFUND: { label: 'Credit note without completed refund', tone: 'danger', icon: 'money_off' },
+  QUOTE_LINK_FAILED: { label: 'Quote or link failed', tone: 'warning', icon: 'link_off' },
 };
 
 /** Shows expected/actual JSON as short "key: value" text; amounts in paise are shown in ₹. */

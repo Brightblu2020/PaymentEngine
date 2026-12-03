@@ -6,7 +6,7 @@ import { HttpError } from '../lib/errors.js';
 import { toPaise } from '../lib/money.js';
 import { none, validate } from '../lib/validate.js';
 import { invoiceLabel } from '../services/invoices.js';
-import { runSettlementCheck } from '../services/settlements.js';
+import { runSettlementCheck, settlementTiming } from '../services/settlements.js';
 
 /**
  * Razorpay settlements (Step 6e). Settlements are not split by OEM (one bank account), so the screen is for
@@ -23,11 +23,6 @@ const IdParams = z.object({ id: z.string().trim().min(1).max(60) }).strict();
 const PAGE = 20;
 
 const istDay = (d: Date) => new Date(d.getTime() + IST_MS).toISOString().slice(0, 10);
-/** On time when it reached the bank on or before the expected date (IST); Late after it. */
-export function settlementTiming(s: { settledAt: Date | null; expectedDate: Date | null }): 'ON_TIME' | 'LATE' | 'UNKNOWN' {
-  if (!s.settledAt || !s.expectedDate) return 'UNKNOWN';
-  return istDay(s.settledAt) <= s.expectedDate.toISOString().slice(0, 10) ? 'ON_TIME' : 'LATE';
-}
 const view = (s: { id: string; amountPaise: bigint; grossPaise: bigint; feesPaise: bigint; taxPaise: bigint; utr: string | null; status: string; settledAt: Date | null; expectedDate: Date | null; zohoExpenseId: string | null; fetchedAt: Date }, items?: number) => ({
   id: s.id,
   expectedDate: s.expectedDate?.toISOString().slice(0, 10) ?? null,

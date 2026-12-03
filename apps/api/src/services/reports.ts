@@ -1,3 +1,4 @@
+import { settlementTiming } from './settlements.js';
 import { invoiceLabel } from './invoices.js';
 import type { Prisma } from '@prisma/client';
 import type { Response } from 'express';
@@ -177,6 +178,8 @@ const DEFS: Record<ReportType, Def> = {
       { key: 'stage', label: 'Stage', type: 'text' },
       { key: 'sku', label: 'Charger SKU', type: 'text' },
       { key: 'method', label: 'Method', type: 'text' },
+      { key: 'kind', label: 'Single / batch', type: 'text' },
+      { key: 'invoice', label: 'Tax invoice', type: 'text' },
       { key: 'amount', label: 'Amount (₹)', type: 'money' },
       { key: 'refunded', label: 'Refunded (₹)', type: 'money' },
       { key: 'net', label: 'Net (₹)', type: 'money' },
@@ -190,7 +193,7 @@ const DEFS: Record<ReportType, Def> = {
           orderBy: [{ payment: { capturedAt: 'asc' } }, { id: 'asc' }],
           skip,
           take,
-          include: { payment: true, bookingStage: { include: { booking: BOOKING_SKU } } },
+          include: { payment: { include: { batch: { select: { publicId: true } } } }, bookingStage: { include: { booking: BOOKING_SKU } }, zohoDocuments: { where: { type: 'INVOICE' }, take: 1, select: { zohoNumber: true, rawResponse: true } } },
         })
       ).map((a) => ({
         date: a.payment.capturedAt?.toISOString() ?? null,
@@ -201,6 +204,8 @@ const DEFS: Record<ReportType, Def> = {
         stage: stageName(a.bookingStage.stage),
         sku: skuLabel(a.bookingStage.booking.chargerSku),
         method: a.payment.method,
+        kind: a.payment.batch ? `Batch ${a.payment.batch.publicId}` : 'Single',
+        invoice: a.zohoDocuments[0] ? invoiceLabel(a.zohoDocuments[0]) : null,
         amount: toPaise(a.amountPaise),
         refunded: toPaise(a.amountRefundedPaise),
         net: toPaise(a.amountPaise) - toPaise(a.amountRefundedPaise),
@@ -262,6 +267,9 @@ const DEFS: Record<ReportType, Def> = {
       { key: 'stage', label: 'Stage', type: 'text' },
       { key: 'amount', label: 'Amount (₹)', type: 'money' },
       { key: 'status', label: 'Status', type: 'text' },
+      { key: 'salesReturn', label: 'Sales return', type: 'text' },
+      { key: 'creditNote', label: 'Credit note', type: 'text' },
+      { key: 'refundEntry', label: 'Zoho refund entry', type: 'text' },
       { key: 'reason', label: 'Reason', type: 'text' },
       { key: 'requestedBy', label: 'Requested by', type: 'text' },
       { key: 'approvedBy', label: 'Decided by', type: 'text' },
@@ -275,7 +283,7 @@ const DEFS: Record<ReportType, Def> = {
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
           skip,
           take,
-          include: { requestedBy: true, approvedBy: true, payment: true, allocation: { include: { bookingStage: { include: { booking: { include: { dealer: true, oem: { select: { name: true } } } } } } } } },
+          include: { zohoDocuments: { select: { type: true, zohoNumber: true, status: true } }, requestedBy: true, approvedBy: true, payment: true, allocation: { include: { bookingStage: { include: { booking: { include: { dealer: true, oem: { select: { name: true } } } } } } } } },
         })
       ).map((r) => ({
         date: r.createdAt.toISOString(),
@@ -288,6 +296,9 @@ const DEFS: Record<ReportType, Def> = {
         stage: r.allocation ? stageName(r.allocation.bookingStage.stage) : 'Excess',
         amount: toPaise(r.amountPaise),
         status: r.status,
+        salesReturn: zohoNo(r.zohoDocuments, 'SALES_RETURN'),
+        creditNote: zohoNo(r.zohoDocuments, 'CREDIT_NOTE'),
+        refundEntry: zohoNo(r.zohoDocuments, 'CREDIT_NOTE_REFUND'),
         reason: r.reason,
         requestedBy: r.requestedBy.name,
         approvedBy: r.approvedBy?.name ?? null,
@@ -296,28 +307,32 @@ const DEFS: Record<ReportType, Def> = {
 
   settlements: {
     title: 'Razorpay settlements',
-    note: 'Synced by reconciliation. Settlements span all OEMs; stage, dealer, SKU and OEM filters do not apply.',
+    note: 'Synced daily and by reconciliation (T+2 rule, Step 6e). Settlements span all OEMs; stage, dealer, SKU and OEM filters do not apply.',
     columns: [
+      { key: 'expected', label: 'Expected', type: 'date' },
       { key: 'date', label: 'Settled (IST)', type: 'datetime' },
+      { key: 'timing', label: 'On time / Late', type: 'text' },
       { key: 'id', label: 'Settlement', type: 'text' },
       { key: 'utr', label: 'UTR', type: 'text' },
-      { key: 'status', label: 'Status', type: 'text' },
       { key: 'payments', label: 'Payments', type: 'number' },
-      { key: 'amount', label: 'Settled (₹)', type: 'money' },
+      { key: 'gross', label: 'Gross (₹)', type: 'money' },
       { key: 'fees', label: 'Fees (₹)', type: 'money' },
-      { key: 'tax', label: 'Tax on fees (₹)', type: 'money' },
+      { key: 'tax', label: 'GST on fees (₹)', type: 'money' },
+      { key: 'amount', label: 'Net (₹)', type: 'money' },
     ],
-    totalKeys: ['amount', 'fees', 'tax', 'payments'],
+    totalKeys: ['gross', 'fees', 'tax', 'amount', 'payments'],
     count: (f) => prisma.razorpaySettlement.count({ where: settlementWhere(f) }),
     rows: async (f, skip, take) =>
       (
         await prisma.razorpaySettlement.findMany({ where: settlementWhere(f), orderBy: [{ settledAt: 'asc' }, { id: 'asc' }], skip, take, include: { _count: { select: { payments: true } } } })
       ).map((s) => ({
+        expected: s.expectedDate?.toISOString() ?? null,
         date: s.settledAt?.toISOString() ?? null,
+        timing: { ON_TIME: 'On time', LATE: 'Late', UNKNOWN: '' }[settlementTiming(s)],
         id: s.id,
         utr: s.utr,
-        status: s.status,
         payments: s._count.payments,
+        gross: toPaise(s.grossPaise),
         amount: toPaise(s.amountPaise),
         fees: toPaise(s.feesPaise),
         tax: toPaise(s.taxPaise),
@@ -336,6 +351,7 @@ const DEFS: Record<ReportType, Def> = {
       { key: 'oem', label: 'OEM', type: 'text' },
       { key: 'stage', label: 'Stage', type: 'text' },
       { key: 'sends', label: 'Times sent', type: 'number' },
+      { key: 'quote', label: 'Zoho quote', type: 'text' },
       { key: 'amount', label: 'Amount (₹)', type: 'money' },
     ],
     totalKeys: ['amount'],
@@ -347,7 +363,7 @@ const DEFS: Record<ReportType, Def> = {
           orderBy: [{ lastSentAt: 'asc' }, { id: 'asc' }],
           skip,
           take,
-          include: { bookingStage: { include: { booking: { include: { dealer: true, oem: { select: { name: true } } } } } } },
+          include: { zohoDocuments: { where: { type: 'QUOTE' }, orderBy: { createdAt: 'desc' }, take: 1, select: { zohoNumber: true } }, bookingStage: { include: { booking: { include: { dealer: true, oem: { select: { name: true } } } } } } },
         })
       ).map((r) => ({
         sentAt: r.lastSentAt?.toISOString() ?? null,
@@ -358,9 +374,16 @@ const DEFS: Record<ReportType, Def> = {
         oem: r.bookingStage.booking.oem.name,
         stage: stageName(r.bookingStage.stage),
         sends: r.sendCount,
+        quote: r.zohoDocuments[0]?.zohoNumber ?? null,
         amount: toPaise(r.amountPaise),
       })),
   },
+};
+
+/** Zoho number of a refund's document of one type ('skipped' when Zoho was not used). */
+const zohoNo = (docs: { type: string; zohoNumber: string | null; status: string }[], type: string) => {
+  const d = docs.find((x) => x.type === type);
+  return d ? (d.status === 'SKIPPED' ? 'skipped' : (d.zohoNumber ?? d.status.toLowerCase())) : null;
 };
 
 function duesFilters(f: Filters) {

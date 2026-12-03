@@ -184,3 +184,9 @@ export function paymentSettlement(p: { expectedSettlementDate: Date | null; sett
   const status = p.settlementId ? 'SETTLED' : expected && expected < today ? 'LATE' : 'PENDING';
   return { status, expectedDate: expected, settlementId: p.settlementId, settledAt: p.settlement?.settledAt ?? null, utr: p.settlement?.utr ?? null } as const;
 }
+
+/** On time when the settlement reached the bank on or before its expected date (IST); Late after it. */
+export function settlementTiming(s: { settledAt: Date | null; expectedDate: Date | null }): 'ON_TIME' | 'LATE' | 'UNKNOWN' {
+  if (!s.settledAt || !s.expectedDate) return 'UNKNOWN';
+  return istDay(s.settledAt.getTime()) <= s.expectedDate.toISOString().slice(0, 10) ? 'ON_TIME' : 'LATE';
+}

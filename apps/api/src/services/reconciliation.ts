@@ -29,6 +29,8 @@ export const MISMATCH_KINDS = [
   // Zoho refund documents (Step 6d)
   'REFUND_WITHOUT_CREDIT_NOTE',
   'CREDIT_NOTE_WITHOUT_REFUND',
+  // Quotes (Step 6f): a request stuck at the quote or link step, or a link sent without its quote
+  'QUOTE_LINK_FAILED',
 ] as const;
 export type MismatchKind = (typeof MISMATCH_KINDS)[number];
 
@@ -239,6 +241,30 @@ export async function runReconciliation(input: { type: ReconRunType; from: Date;
       if (r.status === 'FAILED' && cn?.status === 'CREATED') {
         findings.push({ kind: 'CREDIT_NOTE_WITHOUT_REFUND', ...base, expected: { refund: 'processed by Razorpay' }, actual: { refund: 'FAILED', creditNote: cn.zohoNumber, refundId: r.id } });
       }
+    }
+
+    // 4c) Quotes (Step 6f). A request stuck at the Zoho quote or the Razorpay link for over an hour, or the reverse:
+    //     a request of the quote flow (it has a CREATE_QUOTE_AND_LINK job) whose link exists without a quote.
+    //     Zoho totals that differ on a quote or a credit note (tax invoices are checked per allocation above).
+    const hourAgo = new Date(now - INVOICE_GRACE_MS);
+    const stuckRequests = await prisma.paymentRequest.findMany({
+      where: { status: { in: ['FAILED_QUOTE', 'FAILED_LINK'] }, createdAt: { lt: hourAgo } },
+      include: { bookingStage: { select: { bookingId: true } } },
+    });
+    for (const r of stuckRequests) {
+      findings.push({ kind: 'QUOTE_LINK_FAILED', bookingId: r.bookingStage.bookingId, razorpayId: r.referenceId, expected: { quote: 'created', link: 'created' }, actual: { status: r.status, error: r.lastError, requestId: r.publicId } });
+    }
+    const quoteFlow = await prisma.job.findMany({ where: { type: 'CREATE_QUOTE_AND_LINK', createdAt: { gte: input.from, lt: input.to } }, select: { refId: true } });
+    const linkNoQuote = await prisma.paymentRequest.findMany({
+      where: { id: { in: quoteFlow.map((j) => j.refId) }, razorpayLinkId: { not: null }, status: { in: ['CREATED', 'SENT', 'PAID'] }, zohoDocuments: { none: { type: 'QUOTE', status: 'CREATED' } } },
+      include: { bookingStage: { select: { bookingId: true } } },
+    });
+    for (const r of linkNoQuote) {
+      findings.push({ kind: 'QUOTE_LINK_FAILED', bookingId: r.bookingStage.bookingId, razorpayId: r.referenceId, expected: { quote: 'created before the link' }, actual: { quote: null, link: r.razorpayLinkId, requestId: r.publicId } });
+    }
+    const wrongTotals = await prisma.zohoDocument.findMany({ where: { type: { in: ['QUOTE', 'CREDIT_NOTE'] }, status: 'FAILED', lastError: { contains: 'differs' }, createdAt: { gte: input.from, lt: input.to } } });
+    for (const d of wrongTotals) {
+      findings.push({ kind: 'ZOHO_TOTAL_MISMATCH', bookingId: d.bookingId, razorpayId: d.zohoNumber ?? d.referenceNumber, expected: { document: d.type, appTotal: 'see error' }, actual: { zohoTotalPaise: toPaise(d.amountPaise), error: d.lastError, documentId: d.id } });
     }
 
     // 5) Settlements: sync, then flag captured payments not settled in time.

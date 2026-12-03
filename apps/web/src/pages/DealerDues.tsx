@@ -325,7 +325,7 @@ export function DealerDues() {
 type Detail = {
   dealer: { id: string; name: string; dealerCode: string; gstin: string | null; emails: string[]; phone: string | null; city: string | null; state: string | null; active: boolean };
   summary: Row | null;
-  pending: { requestId: string; bookingId: string; publicId: string; customerName: string | null; stage: 'SURVEY' | 'INSTALLATION_KIT'; chargerSku: { skuCode: string; modelName: string }; amountPaise: number; createdAt: string; lastSentAt: string | null; sendCount: number; ageDays: number }[];
+  pending: { requestId: string; bookingId: string; publicId: string; customerName: string | null; stage: 'SURVEY' | 'INSTALLATION_KIT'; chargerSku: { skuCode: string; modelName: string }; amountPaise: number; createdAt: string; lastSentAt: string | null; sendCount: number; quoteNumber: string | null; ageDays: number }[];
   followUps: { id: string; type: string; note: string | null; bookingId: string | null; nextFollowUpDate: string | null; createdAt: string; createdBy: string }[];
   payments: { id: string; razorpayPaymentId: string; bookingId: string; publicId: string; stage: string; amountPaise: number; capturedAt: string | null; invoiceNumber: string | null }[];
 };
@@ -440,7 +440,7 @@ export function DealerDuesDetail() {
                 <StatusChip tone={ageTone(p.ageDays)}>{p.ageDays} days</StatusChip>
               </Td>
               <Td className="font-data-mono text-data-mono text-on-surface-variant whitespace-nowrap">
-                {formatDateTime(p.lastSentAt)} ({p.sendCount}×)
+                {formatDateTime(p.lastSentAt)} ({p.sendCount}×){p.quoteNumber && <span className="block text-outline">Quote {p.quoteNumber}</span>}
               </Td>
               <Td align="right">
                 <div className="flex justify-end gap-1">
