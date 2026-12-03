@@ -243,6 +243,8 @@ export type PaymentView = {
   paymentTotalPaise: number;
   /** Set when the stage was paid in a dealer's bulk payment. */
   batch: { id: string; publicId: string } | null;
+  /** Razorpay settlement against the T+2 expected date (Step 6e). */
+  settlement: SettlementStatus;
   razorpayPaymentId: string;
   method: string | null;
   vpa: string | null;
@@ -401,3 +403,6 @@ export type CommissioningView = {
   };
   history: { id: string; status: CommissioningStatus; failureReason: string | null; engineerName: string; createdAt: string }[];
 };
+
+/** A payment's Razorpay settlement (Step 6e): SETTLED, LATE (past the expected date) or PENDING. */
+export type SettlementStatus = { status: 'SETTLED' | 'LATE' | 'PENDING'; expectedDate: string | null; settlementId: string | null; settledAt: string | null; utr: string | null };

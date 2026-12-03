@@ -176,3 +176,11 @@ export async function postSettlementFees(settlementId: string) {
     prisma.auditLog.create({ data: { action: 'SETTLEMENT_FEES_POSTED', entityType: 'settlement', entityId: s.id, after: { zohoExpenseId: doc.id, amountPaise: total } } }),
   ]);
 }
+
+/** A payment's settlement status for Booking Detail and the dealer portal: SETTLED, LATE (past the expected date) or PENDING. */
+export function paymentSettlement(p: { expectedSettlementDate: Date | null; settlementId: string | null; settlement?: { settledAt: Date | null; utr: string | null } | null }) {
+  const expected = p.expectedSettlementDate?.toISOString().slice(0, 10) ?? null;
+  const today = istDay(Date.now());
+  const status = p.settlementId ? 'SETTLED' : expected && expected < today ? 'LATE' : 'PENDING';
+  return { status, expectedDate: expected, settlementId: p.settlementId, settledAt: p.settlement?.settledAt ?? null, utr: p.settlement?.utr ?? null } as const;
+}

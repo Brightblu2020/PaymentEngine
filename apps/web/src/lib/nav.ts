@@ -17,6 +17,7 @@ export const NAV_ITEMS: NavItem[] = [
   { path: '/reconciliation', label: 'Reconciliation', icon: 'account_balance', perms: ['reconciliation.view'], org: 'STAFF' },
   { path: '/reports', label: 'Reports', icon: 'insights', perms: ['reports.view'], org: 'STAFF' },
   { path: '/payment-batches', label: 'Payment batches', icon: 'stacks', perms: ['batches.view'], org: 'STAFF' },
+  { path: '/settlements', label: 'Settlements', icon: 'account_balance', perms: ['settlements.view'], org: 'STAFF' },
   { path: '/audit-log', label: 'Audit Log', icon: 'verified_user', perms: ['audit.view'], org: 'STAFF' },
   { path: '/settings', label: 'Settings', icon: 'settings', perms: SETTINGS_PERMS, org: 'STAFF' },
   // Dealer portal (Step 5i): a dealer user's own screens.

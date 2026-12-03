@@ -33,6 +33,8 @@ export const PERMISSIONS = [
   { key: 'reconciliation.view', module: 'Reconciliation', description: 'See reconciliation runs and items', orgTypes: B },
   { key: 'reconciliation.run', module: 'Reconciliation', description: 'Run reconciliation, poll Razorpay, resolve items', orgTypes: B },
   { key: 'reports.view', module: 'Reports', description: 'See reports', orgTypes: BOD },
+  { key: 'settlements.view', module: 'Settlements', description: 'See Razorpay settlements (expected vs actual, fees, UTR)', orgTypes: B },
+  { key: 'settlements.fetch', module: 'Settlements', description: 'Fetch settlements from Razorpay now', orgTypes: B },
   { key: 'reports.export', module: 'Reports', description: 'Export reports and lists (CSV, PDF)', orgTypes: BOD },
   { key: 'audit.view', module: 'Audit', description: 'See the audit log', orgTypes: B },
   { key: 'settings.company', module: 'Settings', description: 'Company & GST', orgTypes: B },
@@ -56,9 +58,9 @@ const VIEW_OWN: PermissionKey[] = ['dashboard.view', 'bookings.view', 'customer_
 /** Role defaults, matching the role table before Step 5i (CLAUDE.md). */
 export const ROLE_DEFAULTS: Record<Role, PermissionKey[]> = {
   ADMIN: PERMISSIONS.filter((p) => (p.orgTypes as readonly OrgType[]).includes('BRIGHTBLU')).map((p) => p.key),
-  MANAGER: ['dashboard.view', 'bookings.view', 'bookings.create', 'bookings.edit', 'customer_pii.view', 'requests.send', 'requests.cancel', 'payments.view', 'batches.view', 'invoices.view', 'invoices.download', 'invoices.retry', 'refunds.view', 'refunds.request', 'refunds.approve', 'dealer_dues.view', 'followups.create', 'reconciliation.view', 'reconciliation.run', 'reports.view', 'reports.export', 'audit.view'],
+  MANAGER: ['dashboard.view', 'bookings.view', 'bookings.create', 'bookings.edit', 'customer_pii.view', 'requests.send', 'requests.cancel', 'payments.view', 'batches.view', 'invoices.view', 'invoices.download', 'invoices.retry', 'refunds.view', 'refunds.request', 'refunds.approve', 'dealer_dues.view', 'followups.create', 'reconciliation.view', 'reconciliation.run', 'reports.view', 'reports.export', 'audit.view', 'settlements.view', 'settlements.fetch'],
   OPERATIONS: ['dashboard.view', 'bookings.view', 'bookings.create', 'bookings.edit', 'customer_pii.view', 'requests.send', 'requests.cancel', 'payments.view', 'invoices.view', 'invoices.download', 'invoices.retry', 'refunds.view', 'refunds.request', 'dealer_dues.view', 'followups.create', 'reports.view', 'reports.export'],
-  ACCOUNTANT: ['dashboard.view', 'payments.view', 'batches.view', 'invoices.view', 'invoices.download', 'reports.view', 'reports.export'],
+  ACCOUNTANT: ['dashboard.view', 'payments.view', 'batches.view', 'invoices.view', 'invoices.download', 'reports.view', 'reports.export', 'settlements.view'],
   OEM_USER: VIEW_OWN,
   OEM_ADMIN: [],
   DEALER_USER: [...VIEW_OWN, 'dealer_portal.pay'],
@@ -75,12 +77,20 @@ const INIT_KEY = 'role_permissions_initialized';
  * Runs at server start, in the seed and in test resets.
  */
 export async function ensurePermissionCatalog(db: Db = prisma) {
+  const known = new Set((await db.permission.findMany({ select: { key: true } })).map((p) => p.key));
   for (const [i, p] of PERMISSIONS.entries()) {
     const data = { module: p.module, description: p.description, allowedOrgTypes: [...p.orgTypes], sortOrder: i };
     await db.permission.upsert({ where: { key: p.key }, update: data, create: { key: p.key, ...data } });
   }
   const done = await db.setting.findUnique({ where: { key: INIT_KEY } });
-  if (done) return;
+  if (done) {
+    // A key added to the catalog later (e.g. settlements.* in Step 6e) gets its role defaults once, when it
+    // first appears; Admin edits of the existing keys are never touched.
+    const added = PERMISSION_KEYS.filter((k) => !known.has(k));
+    const rows = (Object.entries(ROLE_DEFAULTS) as [Role, PermissionKey[]][]).flatMap(([role, keys]) => keys.filter((k) => added.includes(k)).map((permissionKey) => ({ role, permissionKey })));
+    if (rows.length) await db.rolePermission.createMany({ data: rows, skipDuplicates: true });
+    return;
+  }
   await db.rolePermission.createMany({ data: (Object.entries(ROLE_DEFAULTS) as [Role, PermissionKey[]][]).flatMap(([role, keys]) => keys.map((permissionKey) => ({ role, permissionKey }))), skipDuplicates: true });
   await db.setting.create({ data: { key: INIT_KEY, value: true } });
 }

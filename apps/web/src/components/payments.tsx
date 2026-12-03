@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { api, ApiError, getConfig, type BookingDetail, type PaymentRequestView, type PaymentView, type RequestPreview, type StageDetail, type ZohoDocView } from '../lib/api';
+import { api, ApiError, getConfig, type BookingDetail, type PaymentRequestView, type PaymentView, type RequestPreview, type SettlementStatus, type StageDetail, type ZohoDocView } from '../lib/api';
 import { formatDate, formatDateTime, formatINR } from '../lib/format';
 import { useAuth } from '../lib/auth';
 import { CHANNEL_LABEL, INVOICE_STATUS, REFUND_STATUS, REQUEST_STATUS } from '../lib/status';
@@ -474,6 +474,7 @@ export function PaymentList({ payments, canRefund, kitPaid, isSurvey, onChanged 
                     Paid via bulk payment {p.batch.publicId}
                   </Link>
                 )}
+                <SettlementChip s={p.settlement} />
               </span>
               <span className="font-data-mono text-data-mono text-on-surface font-semibold">{formatINR(p.amountPaise)}</span>
             </div>
@@ -761,4 +762,13 @@ function DocumentChain({ docs, quotePdf }: { docs: ZohoDocView[]; quotePdf: stri
       )}
     </div>
   );
+}
+
+/** Settlement status of a payment (Step 6e): settled (with UTR), pending until the expected date, or late. */
+export function SettlementChip({ s }: { s: SettlementStatus | undefined }) {
+  if (!s) return null;
+  const when = s.expectedDate ? formatDate(s.expectedDate) : '—';
+  if (s.status === 'SETTLED') return <StatusChip tone="success" icon="account_balance" title={`Settlement ${s.settlementId ?? ''}${s.utr ? ` • UTR ${s.utr}` : ''}`}>Settled{s.settledAt ? ` ${formatDate(s.settledAt)}` : ''}</StatusChip>;
+  if (s.status === 'LATE') return <StatusChip tone="warning" icon="schedule" title={`Expected ${when}`}>Settlement late (exp. {when})</StatusChip>;
+  return <StatusChip tone="muted" icon="schedule" title="Razorpay settles T+2 working days">Settles {when}</StatusChip>;
 }

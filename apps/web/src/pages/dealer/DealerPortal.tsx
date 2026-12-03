@@ -1,3 +1,5 @@
+import { SettlementChip } from '../../components/payments';
+import type { SettlementStatus } from '../../lib/api';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Dialog } from '../../components/payments';
@@ -464,7 +466,7 @@ export function DealerPending() {
 
 /* ---------------------------------------------------------------- Payments, invoices, refunds */
 
-type DealerPayment = { id: string; razorpayPaymentId: string; kind: 'SINGLE' | 'BULK'; batch: { publicId: string; excessPaise: number } | null; status: string; method: string | null; amountPaise: number; refundedPaise: number; capturedAt: string | null; covers: { bookingId: string; publicId: string; stage: Stage; amountPaise: number; invoice: { id: string; invoiceNumber: string } | null }[] };
+type DealerPayment = { id: string; razorpayPaymentId: string; kind: 'SINGLE' | 'BULK'; batch: { publicId: string; excessPaise: number } | null; status: string; method: string | null; amountPaise: number; refundedPaise: number; capturedAt: string | null; settlement?: SettlementStatus; covers: { bookingId: string; publicId: string; stage: Stage; amountPaise: number; invoice: { id: string; invoiceNumber: string } | null }[] };
 type Paged<T> = { items: T[]; total: number; totalPages: number };
 
 export function DealerPayments() {
@@ -483,7 +485,12 @@ export function DealerPayments() {
           ) : (
             list.items.map((p) => (
               <Tr key={p.id}>
-                <Td className="font-data-mono text-data-mono text-on-surface-variant">{formatDateTime(p.capturedAt)}</Td>
+                <Td className="font-data-mono text-data-mono text-on-surface-variant">
+                  {formatDateTime(p.capturedAt)}
+                  <div className="mt-1">
+                    <SettlementChip s={p.settlement} />
+                  </div>
+                </Td>
                 <Td>
                   <div className="font-data-mono text-data-mono text-on-surface">{p.razorpayPaymentId}</div>
                   {p.batch ? <StatusChip tone="info">Bulk {p.batch.publicId}</StatusChip> : <span className="font-body-sm text-body-sm text-outline">Single • {p.method ?? 'online'}</span>}

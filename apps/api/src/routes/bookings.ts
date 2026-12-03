@@ -1,3 +1,4 @@
+import { paymentSettlement } from '../services/settlements.js';
 import { INVOICE_OF_ALLOCATION, invoiceLabel } from '../services/invoices.js';
 import { Prisma, type StageStatus } from '@prisma/client';
 import { Router } from 'express';
@@ -356,7 +357,7 @@ bookingRouter.get('/:id', requirePermission('bookings.view'), validate({ params:
           allocations: {
             orderBy: { createdAt: 'desc' },
             include: {
-              payment: { include: { batch: { select: { id: true, publicId: true } } } },
+              payment: { include: { batch: { select: { id: true, publicId: true } }, settlement: { select: { settledAt: true, utr: true } } } },
               zohoDocuments: { ...INVOICE_OF_ALLOCATION, select: { id: true, zohoNumber: true, rawResponse: true, status: true, pdfPath: true } },
               refunds: { orderBy: { createdAt: 'desc' }, include: { requestedBy: { select: { id: true, name: true } }, approvedBy: { select: { name: true } } } },
             },
@@ -487,6 +488,8 @@ bookingRouter.get('/:id', requirePermission('bookings.view'), validate({ params:
               createdAt: p.createdAt,
               // "Paid via bulk payment BTCH-…"
               batch: p.batch,
+              // Razorpay settlement (Step 6e): SETTLED, LATE or PENDING against the T+2 expected date.
+              settlement: paymentSettlement(p),
               invoice: a.zohoDocuments[0] ? { id: a.zohoDocuments[0].id, invoiceNumber: invoiceLabel(a.zohoDocuments[0]), zohoNumber: a.zohoDocuments[0].zohoNumber, status: a.zohoDocuments[0].status, hasPdf: !!a.zohoDocuments[0].pdfPath } : null,
               refunds: a.refunds.map((r) => ({
                 id: r.id,

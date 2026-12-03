@@ -1,3 +1,4 @@
+import { paymentSettlement } from '../services/settlements.js';
 import { INVOICE_OF_ALLOCATION, invoiceLabel } from '../services/invoices.js';
 import type { Prisma } from '@prisma/client';
 import { Router } from 'express';
@@ -276,7 +277,7 @@ dealerPortalRouter.get('/payments', requirePermission('payments.view'), validate
       orderBy: { capturedAt: 'desc' },
       skip: (page - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
-      include: { batch: { select: { id: true, publicId: true, excessPaise: true } }, allocations: { include: { bookingStage: { include: { booking: { select: { publicId: true, oemBookingId: true } } } }, zohoDocuments: { ...INVOICE_OF_ALLOCATION, select: { id: true, zohoNumber: true, rawResponse: true } } } } },
+      include: { batch: { select: { id: true, publicId: true, excessPaise: true } }, settlement: { select: { settledAt: true, utr: true } }, allocations: { include: { bookingStage: { include: { booking: { select: { publicId: true, oemBookingId: true } } } }, zohoDocuments: { ...INVOICE_OF_ALLOCATION, select: { id: true, zohoNumber: true, rawResponse: true } } } } },
     }),
   ]);
   res.json({
@@ -288,6 +289,7 @@ dealerPortalRouter.get('/payments', requirePermission('payments.view'), validate
       razorpayPaymentId: p.razorpayPaymentId,
       kind: p.batch ? 'BULK' : 'SINGLE',
       batch: p.batch ? { id: p.batch.id, publicId: p.batch.publicId, excessPaise: toPaise(p.batch.excessPaise) } : null,
+      settlement: paymentSettlement(p),
       status: p.status,
       method: p.method,
       amountPaise: toPaise(p.amountPaise),
