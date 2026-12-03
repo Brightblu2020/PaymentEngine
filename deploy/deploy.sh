@@ -14,7 +14,10 @@ TGZ="$BASE/incoming/$SHA.tgz"
 PREV="$(readlink -f "$BASE/current" 2>/dev/null || true)"
 
 [ -f "$TGZ" ] || { echo "Missing $TGZ"; exit 1; }
-grep -q 'CHANGE_ME' "$BASE/shared/.env" && { echo "Fill the CHANGE_ME values in $BASE/shared/.env first."; exit 1; }
+# Only real values count (comment lines mention CHANGE_ME too).
+if grep -nE '^[A-Z_]+=.*CHANGE_ME' "$BASE/shared/.env"; then
+  echo "Fill the CHANGE_ME values above in $BASE/shared/.env first."; exit 1
+fi
 
 echo "== unpack $SHA"
 rm -rf "$REL" && mkdir -p "$REL"
