@@ -101,7 +101,7 @@ beforeAll(async () => {
   setEmailSender(new Recorder());
   ops = (await userWithCookie('OPERATIONS')).cookie;
   manager = (await userWithCookie('MANAGER')).cookie;
-  dealerId = (await createDealer({ name: 'Pune Motors', emails: ['acc@pune.example'], gstin: '27AABCP1234F1Z5', state: 'Maharashtra' }, 'CN-MH')).id;
+  dealerId = (await createDealer({ name: 'Pune Motors', emails: ['acc@pune.example'], gstin: '27AABCP1234F1ZU', state: 'Maharashtra' }, 'CN-MH')).id;
 });
 afterAll(() => {
   setZohoClient(new MockZohoClient());

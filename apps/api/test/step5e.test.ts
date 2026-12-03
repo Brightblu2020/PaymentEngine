@@ -50,7 +50,7 @@ beforeAll(async () => {
   await seedPricing();
   for (const role of ['ADMIN', 'MANAGER', 'OPERATIONS', 'ACCOUNTANT'] as const) U[role] = await userWithCookie(role);
   U.ADMIN2 = await userWithCookie('ADMIN', 'admin2@test.local');
-  dealerId = (await createDealer({ name: 'Sky Honda Pune', emails: ['acc@sky.example'], state: 'Maharashtra', gstin: '27AABCS1234F1Z5' }, 'E-01')).id;
+  dealerId = (await createDealer({ name: 'Sky Honda Pune', emails: ['acc@sky.example'], state: 'Maharashtra', gstin: '27AABCS1234F1ZR' }, 'E-01')).id;
 });
 
 describe('charger SKU master', () => {

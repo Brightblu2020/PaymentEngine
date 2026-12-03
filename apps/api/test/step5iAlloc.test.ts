@@ -34,7 +34,7 @@ beforeAll(async () => {
   await resetDb();
   await seedPricing();
   for (const role of ['ADMIN', 'MANAGER', 'OPERATIONS'] as const) U[role] = await userWithCookie(role);
-  dealerId = (await createDealer({ name: 'Alloc Motors', emails: ['acc@alloc.example'], state: 'Maharashtra', gstin: '27AABCL1234F1Z5' }, 'AL-1')).id;
+  dealerId = (await createDealer({ name: 'Alloc Motors', emails: ['acc@alloc.example'], state: 'Maharashtra', gstin: '27AABCL1234F1ZY' }, 'AL-1')).id;
 });
 
 describe('link payment', () => {

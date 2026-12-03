@@ -79,8 +79,8 @@ beforeAll(async () => {
   setRazorpayClient(rzp);
   setEmailSender(new Recorder());
   ops = (await userWithCookie('OPERATIONS')).cookie;
-  mhDealer = (await createDealer({ name: 'Pune Motors', emails: ['acc@pune.example'], gstin: '27AABCP1234F1Z5', state: 'Maharashtra' }, 'QT-MH')).id;
-  kaDealer = (await createDealer({ name: 'Bengaluru Motors', emails: ['acc@blr.example'], gstin: '29AABCB1234F1Z5', state: 'Karnataka' }, 'QT-KA')).id;
+  mhDealer = (await createDealer({ name: 'Pune Motors', emails: ['acc@pune.example'], gstin: '27AABCP1234F1ZU', state: 'Maharashtra' }, 'QT-MH')).id;
+  kaDealer = (await createDealer({ name: 'Bengaluru Motors', emails: ['acc@blr.example'], gstin: '29AABCB1234F1Z4', state: 'Karnataka' }, 'QT-KA')).id;
 });
 afterAll(() => {
   setZohoClient(new MockZohoClient());

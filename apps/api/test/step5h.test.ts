@@ -34,7 +34,7 @@ beforeAll(async () => {
   hy = (await prisma.oem.create({ data: { name: 'Hyundai', code: 'HYUNDAI', invoiceClientCode: 'HY', status: 'ACTIVE' } })).id;
   await prisma.oemPricing.create({ data: { oemId: hy, surveyAmountPaise: 236000n, kitAmountPaise: 6490000n, ...ZOHO_ITEMS } });
   await prisma.oemChargerSku.create({ data: { oemId: hy, chargerSkuId: EXAMPLE_SKU_ID } });
-  const company = { name: 'Shared Motors', emails: ['acc@shared.example'], state: 'Maharashtra', gstin: '27AABCS1234F1Z5', pincode: '411001', billingAddress: '1 Road' };
+  const company = { name: 'Shared Motors', emails: ['acc@shared.example'], state: 'Maharashtra', gstin: '27AABCS1234F1ZR', pincode: '411001', billingAddress: '1 Road' };
   hondaDealerId = (await createDealer(company, 'SM-1')).id;
   hyDealerId = (await createDealer(company, 'SM-1', hy)).id; // same code and GSTIN, other OEM: allowed
   const book = async (bookingId: string, oemId: string, dealerId: string) => {

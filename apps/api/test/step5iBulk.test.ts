@@ -46,8 +46,8 @@ beforeAll(async () => {
   await resetDb();
   await seedPricing();
   for (const role of ['ADMIN', 'MANAGER', 'OPERATIONS', 'ACCOUNTANT'] as const) U[role] = await userWithCookie(role);
-  aarya = (await createDealer({ name: 'Aarya Honda', emails: ['acc@aarya.example'], state: 'Maharashtra', gstin: '27AAACA1111K1Z4' }, 'HND-PUN-01')).id;
-  const other = (await createDealer({ name: 'Other Honda', emails: ['acc@other.example'], state: 'Maharashtra', gstin: '27AAACO2222K1Z4' }, 'HND-OTH-01')).id;
+  aarya = (await createDealer({ name: 'Aarya Honda', emails: ['acc@aarya.example'], state: 'Maharashtra', gstin: '27AAACA1111K1Z7' }, 'HND-PUN-01')).id;
+  const other = (await createDealer({ name: 'Other Honda', emails: ['acc@other.example'], state: 'Maharashtra', gstin: '27AAACO2222K1ZN' }, 'HND-OTH-01')).id;
   dealerCookie = await dealerUser(aarya, 'dealer.aarya@test.local');
   otherDealerCookie = await dealerUser(other, 'dealer.other@test.local');
 }, 60_000);

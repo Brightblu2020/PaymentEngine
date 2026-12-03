@@ -15,6 +15,8 @@
     "db:reset": "dotenv -e ../../.env -- node scripts/db-reset.mjs",
     "db:seed": "dotenv -e ../../.env -- node scripts/with-owner-db.mjs tsx prisma/seed.ts",
     "db:verify-multi-oem": "dotenv -e ../../.env -- node scripts/with-owner-db.mjs tsx scripts/verify-multi-oem.ts",
+    "zoho:token": "dotenv -e ../../.env -- tsx scripts/zoho-token.ts",
+    "zoho:gstin": "tsx scripts/gstin.ts",
     "skus:import-firestore": "dotenv -e ../../.env -- tsx scripts/import-charger-skus.ts",
     "db:seed:commissioning": "dotenv -e ../../.env -- node scripts/with-owner-db.mjs tsx prisma/seed-commissioning.ts",
     "postinstall": "prisma generate",

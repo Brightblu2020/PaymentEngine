@@ -77,7 +77,7 @@ beforeAll(async () => {
   await prisma.oemChargerSku.create({ data: { oemId: hy, chargerSkuId: EXAMPLE_SKU_ID } });
 
   // Honda: dealer, booking, paid survey with invoice, a pending refund request, a follow-up.
-  const hd = await createDealer({ name: `${MARK} Motors`, emails: ['acc@secret.example'], state: 'Maharashtra', gstin: '27AABCS9999F1Z5', city: `${MARK} City` }, `${MARK}-D1`);
+  const hd = await createDealer({ name: `${MARK} Motors`, emails: ['acc@secret.example'], state: 'Maharashtra', gstin: '27AABCS9999F1ZN', city: `${MARK} City` }, `${MARK}-D1`);
   H.dealerId = hd.id;
   const b = await request(server).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ bookingId: `${MARK}-1`, oemId: HONDA_OEM_ID, dealerId: hd.id, chargerSku: 'JOLT-LITE', customerName: `${MARK} Customer`, phone: '9820099999' });
   expect(b.status).toBe(201);
@@ -98,11 +98,11 @@ beforeAll(async () => {
   H.refund = rf.body.id;
 
   // Hyundai: its own dealer and booking (must stay visible).
-  const hyDealer = await createDealer({ name: 'Hyundai Visible Motors', emails: ['acc@visible.example'], state: 'Maharashtra', gstin: '27AABCV1234F1Z5' }, 'HY-V1', hy);
+  const hyDealer = await createDealer({ name: 'Hyundai Visible Motors', emails: ['acc@visible.example'], state: 'Maharashtra', gstin: '27AABCV1234F1ZO' }, 'HY-V1', hy);
   const hb = await request(server).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ bookingId: 'HY-VISIBLE-1', oemId: hy, dealerId: hyDealer.id, chargerSku: 'JOLT-LITE' });
   expect(hb.status).toBe(201);
   // A second Hyundai dealer with a dealer-portal user: it must not see Hyundai Visible Motors' booking either.
-  const hyDealer2 = await createDealer({ name: 'Hyundai Dealer Two', emails: ['acc@two.example'], state: 'Maharashtra', gstin: '27AABCT1234F1Z5' }, 'HY-T2', hy);
+  const hyDealer2 = await createDealer({ name: 'Hyundai Dealer Two', emails: ['acc@two.example'], state: 'Maharashtra', gstin: '27AABCT1234F1ZQ' }, 'HY-T2', hy);
   const dealerUser = await prisma.user.create({ data: { email: 'guard.dealer@test.local', name: 'Guard dealer', role: 'DEALER_USER', orgType: 'DEALER', oemId: hy, dealerId: hyDealer2.id } });
   users.push({ label: 'DEALER_USER (Hyundai Dealer Two)', cookie: cookie(dealerUser.id, 'DEALER_USER'), extra: ['HY-VISIBLE-1', 'Hyundai Visible Motors'] });
 

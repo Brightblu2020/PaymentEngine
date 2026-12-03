@@ -54,7 +54,7 @@ beforeAll(async () => {
   ops = await userWithCookie('OPERATIONS');
   manager = await userWithCookie('MANAGER');
   admin = await userWithCookie('ADMIN');
-  dealerId = (await createDealer({ name: 'Thread Honda', emails: ['accounts@thread.example'], state: 'Maharashtra', gstin: '27AABCA9012G1Z8' }, 'TH-1')).id;
+  dealerId = (await createDealer({ name: 'Thread Honda', emails: ['accounts@thread.example'], state: 'Maharashtra', gstin: '27AABCA9012G1ZZ' }, 'TH-1')).id;
   for (const id of [B, 'HND-THREAD-2']) await request(app).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ chargerSku: 'JOLT-LITE', bookingId: id, dealerId }).expect(201);
 });
 

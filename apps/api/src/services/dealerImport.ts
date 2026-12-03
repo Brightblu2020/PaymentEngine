@@ -1,9 +1,10 @@
+import { gstinProblem } from '../lib/gstin.js';
 import { enqueueDealerSync } from './dealerZoho.js';
 import type { Prisma, Role } from '@prisma/client';
 import ExcelJS from 'exceljs';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
-import { GSTIN_PATTERN, resolveState } from './gstStates.js';
+import { resolveState } from './gstStates.js';
 
 export const DEALER_COLUMNS = ['dealer_code', 'dealer_name', 'gstin', 'emails', 'phone', 'billing_address', 'city', 'state', 'pincode'] as const;
 const REQUIRED = new Set(['dealer_code', 'dealer_name', 'gstin', 'emails', 'billing_address', 'state']);
@@ -126,7 +127,9 @@ export function validateRow(v: RawRow): { errors: string[]; dealer?: CleanDealer
   const errors: string[] = [];
   for (const c of REQUIRED) if (!v[c as Col]) errors.push(`${c} is required`);
   const gstin = v.gstin.toUpperCase().replace(/\s/g, '');
-  if (gstin && (gstin.length !== 15 || !GSTIN_PATTERN.test(gstin))) errors.push('GSTIN must be a valid 15-character GSTIN');
+  // Format and check digit (Zoho Books refuses a GSTIN whose last character is wrong).
+  const gstinError = gstin ? gstinProblem(gstin) : null;
+  if (gstinError) errors.push(gstinError);
   const state = v.state ? resolveState(v.state) : null;
   if (v.state && !state) errors.push(`Unknown state "${v.state}"`);
   if (state && gstin.length >= 2 && gstin.slice(0, 2) !== state.code) errors.push(`GSTIN starts with ${gstin.slice(0, 2)} but ${state.name} is ${state.code}`);

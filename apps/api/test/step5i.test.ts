@@ -21,8 +21,8 @@ beforeAll(async () => {
   await resetDb();
   await seedPricing();
   for (const role of ['ADMIN', 'MANAGER', 'OPERATIONS'] as const) U[role] = await userWithCookie(role);
-  aarya = (await createDealer({ name: 'Aarya Honda', emails: ['acc@aarya.example'], state: 'Maharashtra', gstin: '27AAACA1111K1Z4' }, 'HND-PUN-01')).id;
-  other = (await createDealer({ name: 'Other Honda Dealer', emails: ['acc@other.example'], state: 'Maharashtra', gstin: '27AAACO2222K1Z4' }, 'HND-OTH-01')).id;
+  aarya = (await createDealer({ name: 'Aarya Honda', emails: ['acc@aarya.example'], state: 'Maharashtra', gstin: '27AAACA1111K1Z7' }, 'HND-PUN-01')).id;
+  other = (await createDealer({ name: 'Other Honda Dealer', emails: ['acc@other.example'], state: 'Maharashtra', gstin: '27AAACO2222K1ZN' }, 'HND-OTH-01')).id;
   for (const [id, dealerId] of [['AARYA-1', aarya], ['AARYA-2', aarya], ['OTHER-1', other]] as const) {
     const r = await request(app).post('/api/v1/bookings').set('Cookie', U.OPERATIONS!.cookie).send({ bookingId: id, oemId: HONDA_OEM_ID, dealerId, chargerSku: 'JOLT-LITE' });
     expect(r.status).toBe(201);

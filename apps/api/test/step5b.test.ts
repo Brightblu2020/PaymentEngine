@@ -44,7 +44,7 @@ beforeAll(async () => {
   manager = await userWithCookie('MANAGER');
   ops = await userWithCookie('OPERATIONS');
   accountant = await userWithCookie('ACCOUNTANT');
-  dealerId = (await createDealer({ name: 'Base Honda', emails: ['a@base.example'], state: 'Karnataka', gstin: '29ABCDE1234F1Z5' }, 'BASE-1')).id;
+  dealerId = (await createDealer({ name: 'Base Honda', emails: ['a@base.example'], state: 'Karnataka', gstin: '29ABCDE1234F1ZW' }, 'BASE-1')).id;
 });
 
 describe('optional customer details', () => {
@@ -73,10 +73,10 @@ describe('optional customer details', () => {
 });
 
 describe('dealer master import', () => {
-  const good = `${HEADER}\nHND-A-1,Alpha Honda,27AABCA9012G1Z8,a@alpha.in; b@alpha.in,9820000001,1 Road,Mumbai,Maharashtra,400001\nHND-B-1,Beta Honda,29AABCD1234E1Z5,b@beta.in,,2 Road,Bengaluru,Karnataka,560001`;
+  const good = `${HEADER}\nHND-A-1,Alpha Honda,27AABCA9012G1ZZ,a@alpha.in; b@alpha.in,9820000001,1 Road,Mumbai,Maharashtra,400001\nHND-B-1,Beta Honda,29AABCD1234E1Z4,b@beta.in,,2 Road,Bengaluru,Karnataka,560001`;
 
   it('previews valid rows and rejects bad GSTIN, state mismatch and duplicate codes', async () => {
-    const csv = `${good}\nHND-C-1,Gamma Honda,BADGSTIN,c@g.in,,3 Road,Pune,Maharashtra,\nHND-D-1,Delta Honda,29AABCD1234E1Z5,d@d.in,,4 Road,Mumbai,Maharashtra,\nHND-A-1,Alpha Again,27AABCA9012G1Z8,x@x.in,,5 Road,Mumbai,Maharashtra,`;
+    const csv = `${good}\nHND-C-1,Gamma Honda,BADGSTIN,c@g.in,,3 Road,Pune,Maharashtra,\nHND-D-1,Delta Honda,29AABCD1234E1Z4,d@d.in,,4 Road,Mumbai,Maharashtra,\nHND-A-1,Alpha Again,27AABCA9012G1ZZ,x@x.in,,5 Road,Mumbai,Maharashtra,`;
     const res = await upload('preview', csv);
     expect(res.status).toBe(200);
     const byRow = Object.fromEntries(res.body.rows.map((r: { rowNumber: number; action: string; errors: string[] }) => [r.rowNumber, r]));
@@ -101,7 +101,7 @@ describe('dealer master import', () => {
 
   it('can deactivate the OEM\'s dealers missing from the file, never deletes them', async () => {
     await prisma.booking.create({ data: { chargerSkuId: EXAMPLE_SKU_ID, oemId: HONDA_OEM_ID, oemBookingId: 'HND-USES-B', dealerId: (await prisma.dealer.findFirstOrThrow({ where: { dealerCode: 'HND-B-1' } })).id } });
-    const onlyA = `${HEADER}\nHND-A-1,Alpha Honda Prabhadevi,27AABCA9012G1Z8,a@alpha.in; b@alpha.in,9820000001,1 Road,Mumbai,Maharashtra,400001`;
+    const onlyA = `${HEADER}\nHND-A-1,Alpha Honda Prabhadevi,27AABCA9012G1ZZ,a@alpha.in; b@alpha.in,9820000001,1 Road,Mumbai,Maharashtra,400001`;
     const res = await upload('commit', onlyA, true);
     expect(res.body.deactivated).toBeGreaterThanOrEqual(2); // HND-B-1 and BASE-1
     const b = await prisma.dealer.findFirstOrThrow({ where: { dealerCode: 'HND-B-1' } });

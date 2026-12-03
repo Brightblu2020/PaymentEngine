@@ -33,8 +33,8 @@ beforeAll(async () => {
   await resetDb();
   await seedPricing();
   ops = (await userWithCookie('OPERATIONS')).cookie;
-  const a = (await createDealer({ name: 'Mine Honda', emails: ['acc@mine.example'], state: 'Maharashtra', gstin: '27AAACM1111K1Z4' }, 'MINE-1')).id;
-  const b = (await createDealer({ name: 'Theirs Honda', emails: ['acc@theirs.example'], state: 'Maharashtra', gstin: '27AAACT2222K1Z4' }, 'THEIRS-1')).id;
+  const a = (await createDealer({ name: 'Mine Honda', emails: ['acc@mine.example'], state: 'Maharashtra', gstin: '27AAACM1111K1ZV' }, 'MINE-1')).id;
+  const b = (await createDealer({ name: 'Theirs Honda', emails: ['acc@theirs.example'], state: 'Maharashtra', gstin: '27AAACT2222K1ZI' }, 'THEIRS-1')).id;
   mine = await dealerCookie(a, 'mine@test.local');
   theirs = await dealerCookie(b, 'theirs@test.local');
   for (const id of ['MINE-1', 'MINE-2', 'MINE-3']) await sentSurvey(id, a);

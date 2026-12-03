@@ -63,7 +63,7 @@ beforeAll(async () => {
   U.MANAGER = (await userWithCookie('MANAGER')).cookie;
   U.ACCOUNTANT = (await userWithCookie('ACCOUNTANT')).cookie;
   U.OPS = (await userWithCookie('OPERATIONS')).cookie;
-  dealerId = (await createDealer({ name: 'Pune Motors', emails: ['acc@pune.example'], gstin: '27AABCP1234F1Z5', state: 'Maharashtra' }, 'ST-MH')).id;
+  dealerId = (await createDealer({ name: 'Pune Motors', emails: ['acc@pune.example'], gstin: '27AABCP1234F1ZU', state: 'Maharashtra' }, 'ST-MH')).id;
 });
 afterAll(() => {
   setRazorpayClient(new MockRazorpayClient());

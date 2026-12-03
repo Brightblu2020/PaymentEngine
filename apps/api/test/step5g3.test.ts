@@ -59,8 +59,8 @@ beforeAll(async () => {
   U.HY_OPS = await userWithCookie('OPERATIONS', 'hy-ops@test.local');
   U.HY_ACC = await userWithCookie('ACCOUNTANT', 'hy-acc@test.local');
   hy = (await prisma.oem.create({ data: { name: 'Hyundai', code: 'HYUNDAI', invoiceClientCode: 'HY', status: 'ACTIVE', supportContact: 'hyundai-help@brightblu.test' } })).id;
-  dealerId = (await createDealer({ name: 'Multi Motors', emails: ['acc@multi.example'], state: 'Maharashtra', gstin: '27AABCM1234F1Z5' }, 'HND-M-1')).id;
-  hyDealerId = (await createDealer({ name: 'Multi Motors', emails: ['hy@multi.example'], state: 'Maharashtra', gstin: '27AABCM1234F1Z5' }, 'HY-M-1', hy)).id;
+  dealerId = (await createDealer({ name: 'Multi Motors', emails: ['acc@multi.example'], state: 'Maharashtra', gstin: '27AABCM1234F1ZX' }, 'HND-M-1')).id;
+  hyDealerId = (await createDealer({ name: 'Multi Motors', emails: ['hy@multi.example'], state: 'Maharashtra', gstin: '27AABCM1234F1ZX' }, 'HY-M-1', hy)).id;
   await prisma.oemPricing.create({ data: { oemId: hy, surveyAmountPaise: 177000n, kitAmountPaise: 5723000n, ...ZOHO_ITEMS } });
   await prisma.oemChargerSku.create({ data: { oemId: hy, chargerSkuId: EXAMPLE_SKU_ID } });
   await paidBooking('HD-1', HONDA_OEM_ID, 'pay_hd_1');

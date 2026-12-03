@@ -1,3 +1,4 @@
+import { gstinCheckOk } from '../lib/gstin';
 import { useMemo, useState } from 'react';
 import { Button, Card, Icon, StatusChip, cx } from '../components/ui';
 import { api, ApiError } from '../lib/api';
@@ -24,7 +25,7 @@ const GSTIN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 /** Same derivation as the API: PAN = characters 3-12, state = first 2 digits. */
 function derive(gstin: string) {
   const g = gstin.trim().toUpperCase();
-  if (!GSTIN.test(g) || !STATES[g.slice(0, 2)]) return null;
+  if (!GSTIN.test(g) || !STATES[g.slice(0, 2)] || !gstinCheckOk(g)) return null;
   return { pan: g.slice(2, 12), stateCode: g.slice(0, 2), stateName: STATES[g.slice(0, 2)]! };
 }
 
@@ -62,7 +63,7 @@ export function GstCompany({ data, onSaved }: { data: CompanyData; onSaved: () =
   const [busy, setBusy] = useState(false);
 
   const d = useMemo(() => derive(c.gstin), [c.gstin]);
-  const gstinError = c.gstin && !d ? 'Enter a valid 15-character GSTIN (first 2 digits = state code)' : null;
+  const gstinError = c.gstin && !d ? 'Enter a valid 15-character GSTIN (first 2 digits = state code, correct last character)' : null;
   const sacError = (v: string) => (v && !/^\d{4,8}$/.test(v) ? 'SAC/HSN must be 4-8 digits' : null);
   const r = Number(rate);
   const companyOk = !!d && c.legalName.trim().length >= 2 && c.address.trim().length >= 3 && c.city.trim().length >= 2 && /^[1-9]\d{5}$/.test(c.pincode) && /^\S+@\S+\.\S+$/.test(c.email) && c.phone.trim().length >= 6;

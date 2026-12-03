@@ -55,7 +55,7 @@ describe('email templates per OEM', () => {
     expect(await prisma.auditLog.count({ where: { action: 'OEM_EMAIL_TEMPLATE_UPDATED' } })).toBe(1);
     expect(await prisma.settingsHistory.count({ where: { key: `oem:${HONDA_OEM_ID}:email:PAYMENT_REQUEST_LINK` } })).toBe(1);
 
-    const dealer = await createDealer({ name: 'Honda Pune', emails: ['acc@hondapune.example'], state: 'Maharashtra', gstin: '27AABCH1234F1Z5' }, 'HP-1');
+    const dealer = await createDealer({ name: 'Honda Pune', emails: ['acc@hondapune.example'], state: 'Maharashtra', gstin: '27AABCH1234F1Z2' }, 'HP-1');
     const b = await request(app).post('/api/v1/bookings').set('Cookie', as('OPERATIONS')).send({ bookingId: 'HND-MAIL-1', oemId: HONDA_OEM_ID, dealerId: dealer.id, chargerSku: 'JOLT-LITE' });
     expect(b.status).toBe(201);
     await request(app).post(`/api/v1/bookings/${b.body.publicId}/stages/SURVEY/requests`).set('Cookie', as('OPERATIONS')).send({}).expect(201);

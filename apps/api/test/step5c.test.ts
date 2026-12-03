@@ -44,8 +44,8 @@ beforeAll(async () => {
   admin = await userWithCookie('ADMIN');
   ops = await userWithCookie('OPERATIONS');
   accountant = await userWithCookie('ACCOUNTANT');
-  dealerA = (await createDealer({ name: 'Alpha Honda', emails: ['a@alpha.example'], state: 'Maharashtra', gstin: '27AABCA9012G1Z8' }, 'A-1')).id;
-  dealerB = (await createDealer({ name: 'Beta Honda', emails: ['b@beta.example'], state: 'Karnataka', gstin: '29AABCD1234E1Z5' }, 'B-1')).id;
+  dealerA = (await createDealer({ name: 'Alpha Honda', emails: ['a@alpha.example'], state: 'Maharashtra', gstin: '27AABCA9012G1ZZ' }, 'A-1')).id;
+  dealerB = (await createDealer({ name: 'Beta Honda', emails: ['b@beta.example'], state: 'Karnataka', gstin: '29AABCD1234E1Z4' }, 'B-1')).id;
 });
 
 describe('dashboard today / this month (IST)', () => {
@@ -113,19 +113,19 @@ describe('dealer dues', () => {
 
 describe('GST & company settings', () => {
   it('validates the GSTIN and derives PAN and state', () => {
-    expect(deriveFromGstin('29ABCDE1234F1Z5')).toEqual({ pan: 'ABCDE1234F', stateCode: '29', stateName: 'Karnataka' });
+    expect(deriveFromGstin('29ABCDE1234F1ZW')).toEqual({ pan: 'ABCDE1234F', stateCode: '29', stateName: 'Karnataka' });
     expect(deriveFromGstin('29ABCDE1234F1Z')).toBeNull(); // 14 characters
-    expect(deriveFromGstin('99ABCDE1234F1Z5')).toBeNull(); // not a state code
-    expect(dealerStateCode({ gstin: '07AABCR5678F1Z2', state: 'Maharashtra' })).toBe('07'); // GSTIN wins over the state field
+    expect(deriveFromGstin('99ABCDE1234F1ZP')).toBeNull(); // not a state code
+    expect(dealerStateCode({ gstin: '07AABCR5678F1Z6', state: 'Maharashtra' })).toBe('07'); // GSTIN wins over the state field
     expect(dealerStateCode({ gstin: null, state: 'Karnataka' })).toBe('29');
   });
 
   it('company details save with derived PAN/state; bad GSTIN or SAC is rejected; non-admin 403', async () => {
     const bad = await request(app).put('/api/v1/settings/company').set('Cookie', admin.cookie).send({ legalName: 'BrightBlu Charging Pvt Ltd', gstin: '29BAD', address: '1 MG Road', city: 'Bengaluru', pincode: '560001', email: 'a@b.in', phone: '9845000000' });
     expect(bad.status).toBe(400);
-    const ok = await request(app).put('/api/v1/settings/company').set('Cookie', admin.cookie).send({ legalName: 'BrightBlu Charging Pvt Ltd', gstin: '29abcde1234f1z5', address: '1 MG Road', city: 'Bengaluru', pincode: '560001', email: 'a@b.in', phone: '9845000000' });
+    const ok = await request(app).put('/api/v1/settings/company').set('Cookie', admin.cookie).send({ legalName: 'BrightBlu Charging Pvt Ltd', gstin: '29abcde1234f1zw', address: '1 MG Road', city: 'Bengaluru', pincode: '560001', email: 'a@b.in', phone: '9845000000' });
     expect(ok.status).toBe(200);
-    expect(ok.body.company).toMatchObject({ gstin: '29ABCDE1234F1Z5', pan: 'ABCDE1234F', stateCode: '29', stateName: 'Karnataka' });
+    expect(ok.body.company).toMatchObject({ gstin: '29ABCDE1234F1ZW', pan: 'ABCDE1234F', stateCode: '29', stateName: 'Karnataka' });
     expect(await prisma.settingsHistory.count({ where: { key: 'company' } })).toBe(1);
     expect(await prisma.auditLog.count({ where: { action: 'SETTINGS_UPDATED', entityId: 'company' } })).toBe(1);
 
@@ -138,7 +138,7 @@ describe('GST & company settings', () => {
 
   it('CGST/SGST vs IGST uses the company state from settings', async () => {
     expect(await companyStateCode()).toBe('29'); // set by the previous test (Karnataka)
-    expect(splitGst(27000, dealerStateCode({ gstin: '29AABCD1234E1Z5', state: null }), '29')).toEqual({ cgstPaise: 13500, sgstPaise: 13500, igstPaise: 0 });
+    expect(splitGst(27000, dealerStateCode({ gstin: '29AABCD1234E1Z4', state: null }), '29')).toEqual({ cgstPaise: 13500, sgstPaise: 13500, igstPaise: 0 });
 
     // End to end: a Maharashtra dealer is now inter-state -> IGST on the invoice.
     await request(app).post('/api/v1/bookings').set('Cookie', ops.cookie).send({ chargerSku: 'JOLT-LITE', bookingId: 'HND-GST-1', dealerId: dealerA }).expect(201);

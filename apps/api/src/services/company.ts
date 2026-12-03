@@ -1,3 +1,4 @@
+import { isValidGstin } from '../lib/gstin.js';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { prisma } from '../lib/db.js';
 import { GST_STATE_CODES, GSTIN_PATTERN, resolveState } from './gstStates.js';
@@ -31,7 +32,7 @@ const EMPTY_COMPANY: Company = { legalName: '', tradeName: '', gstin: '', pan: '
 /** PAN = GSTIN characters 3-12; state = first 2 digits. Null when the GSTIN is not valid. */
 export function deriveFromGstin(gstin: string): { pan: string; stateCode: string; stateName: string } | null {
   const g = gstin.trim().toUpperCase();
-  if (!GSTIN_PATTERN.test(g)) return null;
+  if (!GSTIN_PATTERN.test(g) || !isValidGstin(g)) return null;
   const stateCode = g.slice(0, 2);
   const stateName = GST_STATE_CODES[stateCode];
   if (!stateName) return null;

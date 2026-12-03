@@ -37,7 +37,7 @@ function fakeFetch(api: (Response | Error)[]) {
   return { fn, calls, tokens: () => tokens };
 }
 const ok = (body: object) => new Response(JSON.stringify({ code: 0, ...body }));
-const ORG = { organizations: [{ organization_id: '60001', name: 'BrightBlu Test Org', currency_code: 'INR', gst_no: '27AABCB1234F1Z5' }] };
+const ORG = { organizations: [{ organization_id: '60001', name: 'BrightBlu Test Org', currency_code: 'INR', gst_no: '27AABCB1234F1Z8' }] };
 
 function realClient(f: ReturnType<typeof fakeFetch>, logs: string[] = [], sleeps: number[] = []) {
   return new RealZohoClient({
@@ -104,15 +104,15 @@ describe('dealer → Zoho contact', () => {
   it('finds an existing contact by GSTIN, otherwise creates one; both are audited', async () => {
     const mock = new MockZohoClient();
     setZohoClient(mock);
-    const existing = await mock.createContact({ name: 'Pune Auto World', gstin: '27AABCP1234F1Z5', placeOfSupply: 'MH', emails: [] });
-    const known = await createDealer({ name: 'Pune Auto World', emails: ['a@pune.example'], gstin: '27AABCP1234F1Z5', state: 'Maharashtra', zohoContactId: null }, 'SYNC-1');
-    const fresh = await createDealer({ name: 'Bengaluru Motors', emails: ['a@blr.example'], gstin: '29AABCB1234F1Z5', state: 'Karnataka', zohoContactId: null }, 'SYNC-2');
+    const existing = await mock.createContact({ name: 'Pune Auto World', gstin: '27AABCP1234F1ZU', placeOfSupply: 'MH', emails: [] });
+    const known = await createDealer({ name: 'Pune Auto World', emails: ['a@pune.example'], gstin: '27AABCP1234F1ZU', state: 'Maharashtra', zohoContactId: null }, 'SYNC-1');
+    const fresh = await createDealer({ name: 'Bengaluru Motors', emails: ['a@blr.example'], gstin: '29AABCB1234F1Z4', state: 'Karnataka', zohoContactId: null }, 'SYNC-2');
 
     expect(await syncDealerToZoho(known.id)).toMatchObject({ status: 'SYNCED', contactId: existing.id });
     const r2 = await syncDealerToZoho(fresh.id);
     expect(r2.status).toBe('SYNCED');
     expect(r2.contactId).not.toBe(existing.id);
-    expect((await mock.findContactByGstin('29AABCB1234F1Z5'))?.id).toBe(r2.contactId);
+    expect((await mock.findContactByGstin('29AABCB1234F1Z4'))?.id).toBe(r2.contactId);
 
     const audits = await prisma.auditLog.findMany({ where: { action: 'DEALER_ZOHO_SYNCED', entityId: { in: [known.id, fresh.id] } } });
     expect(audits.map((a) => (a.after as { how: string }).how).sort()).toEqual(['created', 'found']);
@@ -129,18 +129,18 @@ describe('dealer → Zoho contact', () => {
       throw new ZohoError('Zoho is not responding (GET /contacts, HTTP 503)', 503, null, null, true);
     };
     setZohoClient(down);
-    const d = await createDealer({ name: 'Outage Motors', emails: ['a@out.example'], gstin: '27AABCO1234F1Z5', zohoContactId: null }, 'SYNC-4');
+    const d = await createDealer({ name: 'Outage Motors', emails: ['a@out.example'], gstin: '27AABCO1234F1ZV', zohoContactId: null }, 'SYNC-4');
     await expect(syncDealerToZoho(d.id)).rejects.toThrow(/not responding/);
     expect(await prisma.dealer.findUniqueOrThrow({ where: { id: d.id } })).toMatchObject({ zohoSyncStatus: 'FAILED', zohoSyncError: expect.stringMatching(/not responding/) });
     setZohoClient(new MockZohoClient());
   });
 
   it('creating a dealer queues a sync; an edit re-syncs only when a Zoho field changes', async () => {
-    const add = await request(app).post('/api/v1/dealer-master').set('Cookie', as('ADMIN')).send({ oemId: HONDA_OEM_ID, dealerCode: 'SYNC-5', name: 'Queue Motors', emails: ['a@queue.example'], gstin: '27AABCQ1234F1Z5', state: 'Maharashtra', billingAddress: '1 Road' });
+    const add = await request(app).post('/api/v1/dealer-master').set('Cookie', as('ADMIN')).send({ oemId: HONDA_OEM_ID, dealerCode: 'SYNC-5', name: 'Queue Motors', emails: ['a@queue.example'], gstin: '27AABCQ1234F1ZT', state: 'Maharashtra', billingAddress: '1 Road' });
     expect(add.status).toBe(201);
     const jobs = () => prisma.job.count({ where: { type: 'SYNC_DEALER_ZOHO', refId: add.body.id } });
     expect(await jobs()).toBe(1);
-    const base = { name: 'Queue Motors', emails: ['a@queue.example'], gstin: '27AABCQ1234F1Z5', state: 'Maharashtra', billingAddress: '1 Road', active: true };
+    const base = { name: 'Queue Motors', emails: ['a@queue.example'], gstin: '27AABCQ1234F1ZT', state: 'Maharashtra', billingAddress: '1 Road', active: true };
     await request(app).patch(`/api/v1/dealer-master/${add.body.id}`).set('Cookie', as('ADMIN')).send({ ...base, phone: '9820012345' }).expect(200);
     expect(await jobs()).toBe(1); // phone is not on the Zoho contact
     await request(app).patch(`/api/v1/dealer-master/${add.body.id}`).set('Cookie', as('ADMIN')).send({ ...base, phone: '9820012345', name: 'Queue Motors Pvt Ltd' }).expect(200);
@@ -159,7 +159,7 @@ describe('dealer → Zoho contact', () => {
 
 describe('payment requests need a synced dealer', () => {
   it('blocks the request (and says why in the preview) until the dealer has a Zoho contact', async () => {
-    const d = await createDealer({ name: 'Unsynced Motors', emails: ['a@unsynced.example'], gstin: '27AABCU1234F1Z5', state: 'Maharashtra', zohoContactId: null }, 'SYNC-6');
+    const d = await createDealer({ name: 'Unsynced Motors', emails: ['a@unsynced.example'], gstin: '27AABCU1234F1ZP', state: 'Maharashtra', zohoContactId: null }, 'SYNC-6');
     const b = await request(app).post('/api/v1/bookings').set('Cookie', as('OPERATIONS')).send({ bookingId: 'ZOHO-1', oemId: HONDA_OEM_ID, dealerId: d.id, chargerSku: 'JOLT-LITE' });
     expect(b.status).toBe(201);
     const preview = await request(app).get(`/api/v1/bookings/${b.body.publicId}/stages/SURVEY/requests/preview?channel=RAZORPAY_LINK`).set('Cookie', as('OPERATIONS'));

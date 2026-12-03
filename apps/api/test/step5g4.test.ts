@@ -46,7 +46,7 @@ beforeAll(async () => {
   U.MANAGER = await userWithCookie('MANAGER');
   U.OPS = await userWithCookie('OPERATIONS');
   // An existing Honda dealer (same company will also sell Hyundai).
-  dealerId = (await createDealer({ name: 'Pune Auto World', emails: ['accounts@puneauto.example'], state: 'Maharashtra', gstin: '27AABCP1234F1Z5', pincode: '411001', billingAddress: '1 FC Road' }, 'HND-PUN-7')).id;
+  dealerId = (await createDealer({ name: 'Pune Auto World', emails: ['accounts@puneauto.example'], state: 'Maharashtra', gstin: '27AABCP1234F1ZU', pincode: '411001', billingAddress: '1 FC Road' }, 'HND-PUN-7')).id;
 });
 
 describe('Hyundai, end to end', () => {
@@ -54,7 +54,7 @@ describe('Hyundai, end to end', () => {
     const created = await request(app).post('/api/v1/oems').set('Cookie', as('ADMIN')).send({ name: 'Hyundai', code: 'HYUNDAI', invoiceClientCode: 'HY', supportContact: 'hyundai@brightblu.test' });
     expect(created.status).toBe(201);
     hy = created.body.id;
-    const d = await request(app).post('/api/v1/dealer-master').set('Cookie', as('ADMIN')).send({ oemId: hy, dealerCode: 'HYN-PUN-1', name: 'Pune Auto World', emails: ['accounts@puneauto.example'], state: 'Maharashtra', gstin: '27AABCP1234F1Z5', pincode: '411001', billingAddress: '1 FC Road' });
+    const d = await request(app).post('/api/v1/dealer-master').set('Cookie', as('ADMIN')).send({ oemId: hy, dealerCode: 'HYN-PUN-1', name: 'Pune Auto World', emails: ['accounts@puneauto.example'], state: 'Maharashtra', gstin: '27AABCP1234F1ZU', pincode: '411001', billingAddress: '1 FC Road' });
     expect(d.status).toBe(201);
     hyDealerId = d.body.id;
     // Payment requests need the dealer's Zoho contact (Step 6a): "Sync with Zoho" in OEM settings → Dealers.

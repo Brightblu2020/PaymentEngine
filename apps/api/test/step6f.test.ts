@@ -54,7 +54,7 @@ beforeAll(async () => {
   setRazorpayClient(new MockRazorpayClient());
   for (const r of ['ADMIN', 'MANAGER', 'ACCOUNTANT'] as const) U[r] = (await userWithCookie(r)).cookie;
   U.OPS = (await userWithCookie('OPERATIONS')).cookie;
-  dealerId = (await createDealer({ name: 'Pune Motors', emails: ['acc@pune.example'], gstin: '27AABCP1234F1Z5', state: 'Maharashtra' }, 'AC-MH')).id;
+  dealerId = (await createDealer({ name: 'Pune Motors', emails: ['acc@pune.example'], gstin: '27AABCP1234F1ZU', state: 'Maharashtra' }, 'AC-MH')).id;
 });
 afterAll(() => {
   setZohoClient(new MockZohoClient());
@@ -82,7 +82,7 @@ describe('date filters (IST)', () => {
     expect(ids(y)).not.toContain(early.razorpayPaymentId);
     expect(ids(t)).toContain(early.razorpayPaymentId);
     expect(ids(t)).not.toContain(late.razorpayPaymentId);
-    expect(t.body.items[0]).toMatchObject({ type: 'INVOICE', dealer: { name: 'Pune Motors', gstin: '27AABCP1234F1Z5' }, stage: 'SURVEY', hasPdf: true, settlement: { status: 'PENDING' } });
+    expect(t.body.items[0]).toMatchObject({ type: 'INVOICE', dealer: { name: 'Pune Motors', gstin: '27AABCP1234F1ZU' }, stage: 'SURVEY', hasPdf: true, settlement: { status: 'PENDING' } });
     expect((await docs('CUSTOM', '&from=2026-12-08&to=2026-12-01')).status).toBe(400);
   });
 

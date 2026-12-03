@@ -45,7 +45,7 @@ beforeAll(async () => {
   await seedPricing();
   for (const role of ['ADMIN', 'MANAGER', 'OPERATIONS', 'ACCOUNTANT'] as const) U[role] = await userWithCookie(role);
   U.MANAGER2 = await userWithCookie('MANAGER', 'manager2@test.local');
-  const dealer = await createDealer({ name: 'Arya Honda Mumbai', emails: ['accounts@arya.example'], state: 'Maharashtra', gstin: '27AABCA9012G1Z8' }, 'P-01');
+  const dealer = await createDealer({ name: 'Arya Honda Mumbai', emails: ['accounts@arya.example'], state: 'Maharashtra', gstin: '27AABCA9012G1ZZ' }, 'P-01');
   const res = await request(app)
     .post('/api/v1/bookings')
     .set('Cookie', U.OPERATIONS!.cookie)

@@ -71,7 +71,7 @@ const OEMS: OemSeed[] = [
         dealerCode: 'HND-PUN-01',
         name: 'Aarya Honda',
         emails: ['accounts@aaryahonda.example'],
-        gstin: '27AAACA1111K1Z4',
+        gstin: '27AAACA1111K1Z7',
         billingAddress: 'Baner Road',
         city: 'Pune',
         state: 'Maharashtra',
@@ -79,9 +79,9 @@ const OEMS: OemSeed[] = [
         user: { email: 'dealer.aaryahonda@brightblu.com', name: 'Aarya Honda Accounts' },
         pendingSurveys: 19,
       },
-      { dealerCode: 'HND-BLR-01', name: 'Dakshin Honda Bangalore', emails: ['accounts@dakshinhonda.example'], gstin: '29AABCD1234E1Z5', billingAddress: 'Whitefield Main Road', city: 'Bengaluru', state: 'Karnataka', pincode: '560066', user: { email: 'dealer.dakshinhonda@brightblu.com', name: 'Dakshin Honda Accounts' } },
-      { dealerCode: 'HND-DEL-01', name: 'Ring Road Honda Delhi', emails: ['finance@ringroadhonda.example'], gstin: '07AABCR5678F1Z2', billingAddress: 'Ring Road, Lajpat Nagar', city: 'New Delhi', state: 'Delhi', pincode: '110024' },
-      { dealerCode: 'HND-MUM-01', name: 'Arya Motors Mumbai', emails: ['accounts@aryamotors.example'], gstin: '27AABCA9012G1Z8', billingAddress: 'Prabhadevi', city: 'Mumbai', state: 'Maharashtra', pincode: '400025' },
+      { dealerCode: 'HND-BLR-01', name: 'Dakshin Honda Bangalore', emails: ['accounts@dakshinhonda.example'], gstin: '29AABCD1234E1Z4', billingAddress: 'Whitefield Main Road', city: 'Bengaluru', state: 'Karnataka', pincode: '560066', user: { email: 'dealer.dakshinhonda@brightblu.com', name: 'Dakshin Honda Accounts' } },
+      { dealerCode: 'HND-DEL-01', name: 'Ring Road Honda Delhi', emails: ['finance@ringroadhonda.example'], gstin: '07AABCR5678F1Z6', billingAddress: 'Ring Road, Lajpat Nagar', city: 'New Delhi', state: 'Delhi', pincode: '110024' },
+      { dealerCode: 'HND-MUM-01', name: 'Arya Motors Mumbai', emails: ['accounts@aryamotors.example'], gstin: '27AABCA9012G1ZZ', billingAddress: 'Prabhadevi', city: 'Mumbai', state: 'Maharashtra', pincode: '400025' },
     ],
   },
   {
@@ -96,10 +96,10 @@ const OEMS: OemSeed[] = [
     support: 'hyundai.support@brightblu.com',
     cars: ['Hyundai Creta Electric', 'Hyundai Ioniq 5'],
     dealers: [
-      { dealerCode: 'HYN-PUN-01', name: 'Pune Hyundai Motors', emails: ['accounts@punehyundai.example'], gstin: '27AABCP4321H1Z3', billingAddress: 'FC Road', city: 'Pune', state: 'Maharashtra', pincode: '411004', user: { email: 'dealer.punehyundai@brightblu.com', name: 'Pune Hyundai Accounts' } },
-      { dealerCode: 'HYN-CHN-01', name: 'Chennai Hyundai Plaza', emails: ['finance@chennaihyundai.example'], gstin: '33AABCC2468J1Z1', billingAddress: 'Anna Salai', city: 'Chennai', state: 'Tamil Nadu', pincode: '600002', user: { email: 'dealer.chennaihyundai@brightblu.com', name: 'Chennai Hyundai Accounts' } },
+      { dealerCode: 'HYN-PUN-01', name: 'Pune Hyundai Motors', emails: ['accounts@punehyundai.example'], gstin: '27AABCP4321H1ZO', billingAddress: 'FC Road', city: 'Pune', state: 'Maharashtra', pincode: '411004', user: { email: 'dealer.punehyundai@brightblu.com', name: 'Pune Hyundai Accounts' } },
+      { dealerCode: 'HYN-CHN-01', name: 'Chennai Hyundai Plaza', emails: ['finance@chennaihyundai.example'], gstin: '33AABCC2468J1ZR', billingAddress: 'Anna Salai', city: 'Chennai', state: 'Tamil Nadu', pincode: '600002', user: { email: 'dealer.chennaihyundai@brightblu.com', name: 'Chennai Hyundai Accounts' } },
       // Same company and GSTIN as a Honda dealer: a separate row under Hyundai (dealers are OEM-owned).
-      { dealerCode: 'HYN-MUM-01', name: 'Arya Motors Mumbai', emails: ['hyundai@aryamotors.example'], gstin: '27AABCA9012G1Z8', billingAddress: 'Prabhadevi', city: 'Mumbai', state: 'Maharashtra', pincode: '400025' },
+      { dealerCode: 'HYN-MUM-01', name: 'Arya Motors Mumbai', emails: ['hyundai@aryamotors.example'], gstin: '27AABCA9012G1ZZ', billingAddress: 'Prabhadevi', city: 'Mumbai', state: 'Maharashtra', pincode: '400025' },
     ],
   },
 ];

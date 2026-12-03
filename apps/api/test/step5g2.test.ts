@@ -30,7 +30,7 @@ beforeAll(async () => {
   await resetDb();
   await seedPricing();
   for (const role of ['ADMIN', 'MANAGER', 'OPERATIONS'] as const) U[role] = await userWithCookie(role);
-  hondaDealerId = (await createDealer({ name: 'Shared Motors Pune', emails: ['acc@shared.example'], state: 'Maharashtra', gstin: '27AABCS1234F1Z5', pincode: '411001', billingAddress: '1 Road' }, 'HND-PUN-1')).id;
+  hondaDealerId = (await createDealer({ name: 'Shared Motors Pune', emails: ['acc@shared.example'], state: 'Maharashtra', gstin: '27AABCS1234F1ZR', pincode: '411001', billingAddress: '1 Road' }, 'HND-PUN-1')).id;
 });
 
 describe('OEM setup and unlock', () => {
@@ -54,7 +54,7 @@ describe('OEM setup and unlock', () => {
 
     await request(app).put(`/api/v1/oems/${hy}/pricing`).set('Cookie', as('ADMIN')).send({ surveyAmountPaise: 200000, kitAmountPaise: 6000000, gstMode: 'INCLUSIVE', ...ZOHO_ITEMS }).expect(200);
     // Dealers are OEM-owned: the same company (same GSTIN) gets its own Hyundai dealer row.
-    const dealer = { name: 'Shared Motors Pune', gstin: '27AABCS1234F1Z5', emails: ['acc@shared.example'], billingAddress: '1 Road', state: 'Maharashtra', pincode: '411001' };
+    const dealer = { name: 'Shared Motors Pune', gstin: '27AABCS1234F1ZR', emails: ['acc@shared.example'], billingAddress: '1 Road', state: 'Maharashtra', pincode: '411001' };
     const dealersBefore = await prisma.dealer.count();
     const add = await request(app).post('/api/v1/dealer-master').set('Cookie', as('ADMIN')).send({ ...dealer, oemId: hy, dealerCode: 'hy-pun-1' });
     expect(add.status).toBe(201);
@@ -123,7 +123,7 @@ describe('bookings, prices and invoices per OEM', () => {
     expect(del.status).toBe(409);
     expect(del.body.error.code).toBe('OEM_IN_USE');
     const empty = await request(app).post('/api/v1/oems').set('Cookie', as('ADMIN')).send({ name: 'Temp', code: 'TEMP', invoiceClientCode: 'TMP' });
-    const t = await request(app).post('/api/v1/dealer-master').set('Cookie', as('ADMIN')).send({ oemId: empty.body.id, dealerCode: 'T-1', name: 'Temp Dealer', gstin: '27AABCS1234F1Z5', emails: ['t@temp.example'], billingAddress: '1 Road', state: 'Maharashtra' });
+    const t = await request(app).post('/api/v1/dealer-master').set('Cookie', as('ADMIN')).send({ oemId: empty.body.id, dealerCode: 'T-1', name: 'Temp Dealer', gstin: '27AABCS1234F1ZR', emails: ['t@temp.example'], billingAddress: '1 Road', state: 'Maharashtra' });
     expect(t.status).toBe(201);
     await request(app).delete(`/api/v1/oems/${empty.body.id}`).set('Cookie', as('ADMIN')).expect(200);
     expect(await prisma.dealer.count({ where: { id: t.body.id } })).toBe(0); // its own dealers go with it
@@ -133,7 +133,7 @@ describe('bookings, prices and invoices per OEM', () => {
 
 describe('dealer upload per OEM', () => {
   const HEADER = 'dealer_code,dealer_name,gstin,emails,phone,billing_address,city,state,pincode';
-  const csv = `${HEADER}\nKIA-PUN-1,Shared Motors Pune,27AABCS1234F1Z5,acc@shared.example,,1 Road,Pune,Maharashtra,411001\nKIA-NEW-1,New Kia Dealer,29AABCD1234E1Z5,n@new.example,,2 Road,Bengaluru,Karnataka,560001`;
+  const csv = `${HEADER}\nKIA-PUN-1,Shared Motors Pune,27AABCS1234F1ZR,acc@shared.example,,1 Road,Pune,Maharashtra,411001\nKIA-NEW-1,New Kia Dealer,29AABCD1234E1Z4,n@new.example,,2 Road,Bengaluru,Karnataka,560001`;
   const upload = (oemId: string, path: 'preview' | 'commit') =>
     request(app).post(`/api/v1/dealer-master/import/${path}`).set('Cookie', as('ADMIN')).send({ oemId, fileName: 'kia.csv', contentBase64: Buffer.from(csv).toString('base64'), deactivateMissing: false });
 
@@ -145,7 +145,7 @@ describe('dealer upload per OEM', () => {
     const c = await upload(kia, 'commit');
     expect(c.body).toMatchObject({ added: 2 });
     expect(await prisma.dealer.count()).toBe(before + 2);
-    const sameGstin = await prisma.dealer.findMany({ where: { gstin: '27AABCS1234F1Z5' }, select: { dealerCode: true } });
+    const sameGstin = await prisma.dealer.findMany({ where: { gstin: '27AABCS1234F1ZR' }, select: { dealerCode: true } });
     expect(sameGstin.map((d) => d.dealerCode).sort()).toEqual(['HND-PUN-1', 'HY-PUN-1', 'KIA-PUN-1']);
     const again = await upload(kia, 'preview');
     expect(again.body.summary).toMatchObject({ add: 0, unchanged: 2 });

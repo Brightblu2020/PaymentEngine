@@ -34,7 +34,7 @@ beforeAll(async () => {
   await resetDb();
   await seedPricing();
   for (const role of ['ADMIN', 'OPERATIONS'] as const) U[role] = await userWithCookie(role);
-  dealerId = (await createDealer({ name: 'Sky Honda Pune', emails: ['acc@sky.example'], state: 'Maharashtra', gstin: '27AABCS1234F1Z5' }, 'F-01')).id;
+  dealerId = (await createDealer({ name: 'Sky Honda Pune', emails: ['acc@sky.example'], state: 'Maharashtra', gstin: '27AABCS1234F1ZR' }, 'F-01')).id;
 });
 
 describe('mapper', () => {
