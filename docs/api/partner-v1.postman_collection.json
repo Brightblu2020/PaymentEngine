@@ -1,0 +1,215 @@
+{
+  "info": {
+    "name": "BrightBlu Partner API v1 (Tata Power)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Set the variables base_url, api_key and case_id. Contract: docs/api/partner-v1.md."
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://64.227.172.247.sslip.io/api/partner/v1"
+    },
+    {
+      "key": "api_key",
+      "value": "PASTE_YOUR_KEY"
+    },
+    {
+      "key": "case_id",
+      "value": "TP-TEST-0001"
+    },
+    {
+      "key": "booking_id",
+      "value": "HND-TEST-0001"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Ping (check the key)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-API-Key",
+            "value": "{{api_key}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/ping",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "ping"
+          ]
+        },
+        "description": ""
+      }
+    },
+    {
+      "name": "1. Create booking",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-API-Key",
+            "value": "{{api_key}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{$guid}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/bookings",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "bookings"
+          ]
+        },
+        "description": "Stores the case and emails the dealer the Survey payment link.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"case_id\": \"{{case_id}}\",\n  \"booking_id\": \"{{booking_id}}\",\n  \"booked_at\": \"2026-12-03T10:15:00+05:30\",\n  \"expected_delivery_date\": \"2026-12-20\",\n  \"dealer\": {\n    \"code\": \"HND-MUM-01\",\n    \"name\": \"Arya Motors Mumbai\"\n  },\n  \"car_model\": \"Honda e:N1\",\n  \"charger_model\": \"JH07SBB-W-E\",\n  \"customer\": {\n    \"name\": \"Neha Kulkarni\",\n    \"phone\": \"9820022233\",\n    \"email\": \"neha@example.com\",\n    \"address\": \"Flat 12, Shanti Apartments, FC Road\",\n    \"city\": \"Pune\",\n    \"state\": \"Maharashtra\",\n    \"pincode\": \"411004\"\n  },\n  \"remarks\": \"Test booking\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "2a. Site readiness NG",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-API-Key",
+            "value": "{{api_key}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{$guid}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/cases/{{case_id}}/site-readiness",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "cases",
+            "{{case_id}}",
+            "site-readiness"
+          ]
+        },
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"site_readiness_status\": \"NG\",\n  \"site_readiness_datetime\": \"3/12/2026 2:11 PM\",\n  \"site_readiness_comments\": \"Meter board not ready\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "2b. Site readiness OK",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-API-Key",
+            "value": "{{api_key}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{$guid}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/cases/{{case_id}}/site-readiness",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "cases",
+            "{{case_id}}",
+            "site-readiness"
+          ]
+        },
+        "description": "OK sends the Installation Kit payment link now (Survey paid) or as soon as the Survey is paid.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"site_readiness_status\": \"OK\",\n  \"site_readiness_datetime\": \"2026-12-04T11:00:00+05:30\",\n  \"site_readiness_comments\": \"Meter board and earthing ready\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "3. Cancel case",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-API-Key",
+            "value": "{{api_key}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{$guid}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/cases/{{case_id}}/status",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "cases",
+            "{{case_id}}",
+            "status"
+          ]
+        },
+        "description": "Cancels open payment links (dealer emailed) and raises refund requests for paid stages.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"status\": \"CANCELLED\",\n  \"cancelled_at\": \"2026-12-06T11:00:00+05:30\",\n  \"reason\": \"Customer cancelled the car booking\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    }
+  ]
+}
