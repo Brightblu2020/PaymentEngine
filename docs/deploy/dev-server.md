@@ -33,8 +33,9 @@ PostgreSQL 16 (owner `bb_owner`, app `bb_app`), Caddy (HTTPS), Mailpit, systemd 
 6. **Push the `dev` branch** → Actions runs "Deploy dev". The first deploy creates all tables.
 7. **Demo data** (once, after the first deploy), as root on the server:
    ```
-   sudo -u bb bash -c 'cd /opt/bb/current && npm run db:seed -w apps/api'
+   sudo -u bb bash -c 'cd /opt/bb/current && NODE_ENV=development npm run db:seed -w apps/api'
    ```
+   The seed refuses `NODE_ENV=production` (the server's setting), so this one command overrides it.
    With `ZOHO_MODE=test` the seed syncs the dealers to the Zoho test org. Then, as admin in the app: OEM settings →
    Pricing (Zoho items) and Company & GST → Accounting rules (GST18, IGST18, deposit account "Razorpay Clearing").
 8. **Razorpay test dashboard** → Webhooks: add the URL above with the events listed in `.env`.
