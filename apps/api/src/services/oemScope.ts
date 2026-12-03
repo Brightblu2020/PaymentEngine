@@ -54,7 +54,7 @@ export const scopeWhere = {
   request: (ids: string[] | null): Prisma.PaymentRequestWhereInput => (ids ? { bookingStage: { booking: { oemId: { in: ids } } } } : {}),
   payment: (ids: string[] | null): Prisma.PaymentWhereInput => (ids ? paymentIn(ids) : {}),
   refund: (ids: string[] | null): Prisma.RefundWhereInput => (ids ? { payment: paymentIn(ids) } : {}),
-  invoice: (ids: string[] | null): Prisma.InvoiceWhereInput => (ids ? { oemId: { in: ids } } : {}),
+  invoice: (ids: string[] | null): Prisma.ZohoDocumentWhereInput => (ids ? { oemId: { in: ids } } : {}),
 };
 
 /** SQL condition on an oem_id column, e.g. scopeSql(ids, 'b.oem_id'). */

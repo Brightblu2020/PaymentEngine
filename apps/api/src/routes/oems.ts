@@ -8,9 +8,7 @@ import { none, validate } from '../lib/validate.js';
 import { skuView } from '../services/chargerSkus.js';
 import { defaultTemplateRows, loadOemTemplates, PLACEHOLDERS, TEMPLATE_KEYS, TEMPLATE_LABELS, THREAD_STARTERS, IN_THREAD_SUBJECT, unknownPlaceholders, type TemplateKey } from '../services/email.js';
 import { sendTestThread, SUBJECT_WARNING } from '../services/emailThread.js';
-import { financialYear, invoiceBrand, otherOemPatterns, renderInvoiceNumber, validateOemPattern } from '../services/invoiceNumber.js';
 import { getGstRate } from '../services/settings.js';
-import { DEFAULT_INVOICE_FORMAT } from '../services/settingsStore.js';
 import { testPasswordHash, userView } from '../services/users.js';
 import { Template } from './settings.js';
 import { INVOICE_CLIENT_CODE_RE, oemChecklist, oemView, openRequestCount } from '../services/oems.js';
@@ -68,7 +66,6 @@ const DealerListQuery = z.object({ q: z.string().trim().max(100).optional(), sta
 const AddSkusBody = z.object({ chargerSkuIds: z.array(z.string().uuid()).min(1).max(200) }).strict();
 const SkuLinkBody = z.object({ active: z.boolean() }).strict();
 
-const InvoiceSettingsBody = z.object({ pattern: z.string().trim().min(1, 'Required').max(60) }).strict();
 const OemEmailBody = z
   .object({
     senderName: z.string().trim().max(100).nullish().transform((v) => v || null),
@@ -116,12 +113,11 @@ export const oemRouter = Router();
 // Each OEM settings area has its own permission (Step 5i); the OEM list and logos are for every signed-in user.
 const OEMS = requirePermission('settings.oems');
 const PRICING = requirePermission('settings.pricing');
-const INVOICE = requirePermission('settings.invoice_format');
 const EMAIL = requirePermission('settings.email_templates');
 const USERS = requirePermission('settings.users');
 const DEALERS = requirePermission('settings.dealers');
 /** The OEM settings page header and checklist: any OEM settings area opens it. */
-const ANY_OEM_SETTING = requirePermission('settings.oems', 'settings.pricing', 'settings.invoice_format', 'settings.email_templates', 'settings.dealers', 'settings.users');
+const ANY_OEM_SETTING = requirePermission('settings.oems', 'settings.pricing', 'settings.email_templates', 'settings.dealers', 'settings.users');
 
 // Every /oems/:id/... route: 403 OEM_FORBIDDEN for an OEM outside the user's access (OEM scope).
 // A plain path middleware (not router.param): an async param callback sometimes left the request hanging.
@@ -156,7 +152,7 @@ oemRouter.get('/:id', ANY_OEM_SETTING, validate({ params: IdParams, query: none 
     prisma.oemPricing.findUnique({ where: { oemId: o.id } }),
     oemChecklist(o.id),
     prisma.booking.count({ where: { oemId: o.id } }),
-    prisma.invoice.count({ where: { oemId: o.id } }),
+    prisma.zohoDocument.count({ where: { oemId: o.id, type: 'INVOICE' } }),
     openRequestCount(o.id),
   ]);
   res.json({
@@ -178,10 +174,9 @@ oemRouter.post('/', OEMS, validate({ body: CreateBody, query: none }), async (re
   try {
     const o = await prisma.$transaction(async (tx) => {
       const created = await tx.oem.create({ data: { name: b.name, code: b.code, invoiceClientCode: b.invoiceClientCode, supportContact: b.supportContact, status: 'DRAFT', createdById: req.user!.id } });
-      // Starting copies: the default invoice pattern and the global default email templates.
-      await tx.oemInvoiceSettings.create({ data: { oemId: created.id, pattern: DEFAULT_INVOICE_FORMAT, updatedById: req.user!.id } });
+      // Starting copies of the global default email templates.
       await tx.oemEmailTemplate.createMany({ data: await defaultTemplateRows(created.id, req.user!.id) });
-      await audit(tx, req, 'OEM_CREATED', 'oem', created.id, null, { ...oemView(created), invoicePattern: DEFAULT_INVOICE_FORMAT, emailTemplates: 'default copies' });
+      await audit(tx, req, 'OEM_CREATED', 'oem', created.id, null, { ...oemView(created), emailTemplates: 'default copies' });
       return created;
     });
     res.status(201).json(oemView(o));
@@ -196,15 +191,8 @@ oemRouter.patch('/:id', OEMS, validate({ params: IdParams, body: UpdateBody, que
   try {
     const o = await prisma.$transaction(async (tx) => {
       const current = await loadOem(String(req.params.id), tx);
-      if (b.invoiceClientCode && b.invoiceClientCode !== current.invoiceClientCode && (await tx.invoice.count({ where: { oemId: current.id } })) > 0) {
+      if (b.invoiceClientCode && b.invoiceClientCode !== current.invoiceClientCode && (await tx.zohoDocument.count({ where: { oemId: current.id } })) > 0) {
         throw new HttpError(409, 'INVOICE_CODE_LOCKED', 'Invoices already use this client code; it cannot change');
-      }
-      if (b.invoiceClientCode && b.invoiceClientCode !== current.invoiceClientCode) {
-        const cfg = await tx.oemInvoiceSettings.findUnique({ where: { oemId: current.id } });
-        if (cfg) {
-          const check = validateOemPattern(cfg.pattern, await invoiceBrand(tx), b.invoiceClientCode, await otherOemPatterns(tx, current.id));
-          if (!check.ok) throw new HttpError(422, 'INVALID_PATTERN', check.errors.join('; '), { errors: check.errors });
-        }
       }
       const updated = await tx.oem.update({ where: { id: current.id }, data: { ...b, version: { increment: 1 } } });
       const before = oemView(current);
@@ -259,9 +247,8 @@ oemRouter.delete('/:id', OEMS, validate({ params: IdParams, query: none }), asyn
     await tx.dealer.deleteMany({ where: { oemId: current.id } }); // no bookings, so its dealers can go
     await tx.oemChargerSku.deleteMany({ where: { oemId: current.id } });
     await tx.dealerImport.deleteMany({ where: { oemId: current.id } });
-    await tx.invoiceCounter.deleteMany({ where: { oemId: current.id } });
     await tx.user.updateMany({ where: { preferredOemId: current.id }, data: { preferredOemId: null } });
-    await tx.oem.delete({ where: { id: current.id } }); // pricing, invoice settings, email templates and user_oem_access cascade
+    await tx.oem.delete({ where: { id: current.id } }); // pricing, email templates and user_oem_access cascade
     await audit(tx, req, 'OEM_DELETED', 'oem', current.id, oemView(current), null);
   });
   res.json({ ok: true });
@@ -301,58 +288,6 @@ oemRouter.put('/:id/pricing', PRICING, validate({ params: IdParams, body: Pricin
   res.json({ ok: true });
 });
 
-/* ---------- invoice numbering of an OEM ---------- */
-
-async function invoiceSettingsView(oemId: string) {
-  const [oem, cfg, brand, others] = await Promise.all([
-    loadOem(oemId),
-    prisma.oemInvoiceSettings.findUnique({ where: { oemId } }),
-    invoiceBrand(),
-    prisma.$transaction((tx) => otherOemPatterns(tx, oemId)),
-  ]);
-  const pattern = cfg?.pattern ?? null;
-  const fy = financialYear(new Date());
-  const counter = await prisma.invoiceCounter.findUnique({ where: { oemId_fy: { oemId, fy } } });
-  return {
-    pattern,
-    version: cfg?.version ?? null,
-    updatedAt: cfg?.updatedAt ?? null,
-    updatedBy: cfg?.updatedById ? ((await prisma.user.findUnique({ where: { id: cfg.updatedById }, select: { name: true } }))?.name ?? null) : null,
-    brand,
-    client: oem.invoiceClientCode,
-    currentFy: fy,
-    nextNumber: pattern ? renderInvoiceNumber(pattern, { brand, client: oem.invoiceClientCode, fy, seq: (counter?.lastSeq ?? 0) + 1 }) : null,
-    check: pattern ? validateOemPattern(pattern, brand, oem.invoiceClientCode, others) : null,
-    otherOems: others,
-  };
-}
-
-oemRouter.get('/:id/invoice-settings', INVOICE, validate({ params: IdParams, query: none }), async (req, res) => {
-  res.json(await invoiceSettingsView(String(req.params.id)));
-});
-
-/**
- * Tokens {BRAND} {CLIENT} {FY} {SEQ:n} and fixed text; <= 16 characters; must never be able to produce
- * another OEM's number. Applies to new invoices only (the version is stored on each invoice); the
- * (OEM, FY) counter never resets.
- */
-oemRouter.put('/:id/invoice-settings', INVOICE, validate({ params: IdParams, body: InvoiceSettingsBody, query: none }), async (req, res) => {
-  const { pattern } = req.body as z.infer<typeof InvoiceSettingsBody>;
-  const oemId = String(req.params.id);
-  await prisma.$transaction(async (tx) => {
-    // Serialise pattern saves so two OEMs cannot pass the collision check at the same moment.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('oem-invoice-patterns'))`;
-    const oem = await loadOem(oemId, tx);
-    const check = validateOemPattern(pattern, await invoiceBrand(tx), oem.invoiceClientCode, await otherOemPatterns(tx, oemId));
-    if (!check.ok) throw new HttpError(422, 'INVALID_PATTERN', check.errors.join('; '), { errors: check.errors, example: check.example, clashes: check.clashes });
-    const before = await tx.oemInvoiceSettings.findUnique({ where: { oemId } });
-    if (before?.pattern === pattern) return;
-    await tx.oemInvoiceSettings.upsert({ where: { oemId }, create: { oemId, pattern, updatedById: req.user!.id }, update: { pattern, updatedById: req.user!.id, version: { increment: 1 } } });
-    await tx.settingsHistory.create({ data: { key: `oem:${oemId}:invoice_pattern`, oldValue: before ? { pattern: before.pattern, version: before.version } : undefined, newValue: { pattern, version: (before?.version ?? 0) + 1 }, changedById: req.user!.id } });
-    await audit(tx, req, 'OEM_INVOICE_PATTERN_UPDATED', 'oem', oemId, before ? { pattern: before.pattern, version: before.version } : null, { pattern, version: (before?.version ?? 0) + 1 });
-  });
-  res.json(await invoiceSettingsView(oemId));
-});
 
 /* ---------- email templates of an OEM ---------- */
 

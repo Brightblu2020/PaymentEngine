@@ -113,10 +113,21 @@ enum PaymentStatus {
   PARTIALLY_REFUNDED
 }
 
-enum InvoiceStatus {
+/// Our sync state of a Zoho document (Zoho's own status is in zoho_status).
+enum ZohoDocumentStatus {
   PENDING
   CREATED
   FAILED
+  SKIPPED
+}
+
+enum ZohoDocumentType {
+  QUOTE
+  INVOICE
+  CUSTOMER_PAYMENT
+  SALES_RETURN
+  CREDIT_NOTE
+  CREDIT_NOTE_REFUND
 }
 
 enum RefundStatus {
@@ -252,7 +263,7 @@ model Dealer {
 
   oem            Oem            @relation(fields: [oemId], references: [id], onDelete: Restrict)
   bookings       Booking[]
-  invoices       Invoice[]
+  zohoDocuments  ZohoDocument[]
   followUps      FollowUp[]
   users          User[]         @relation("DealerUsers")
   paymentBatches PaymentBatch[]
@@ -307,6 +318,7 @@ model Booking {
   stages         BookingStage[]
   followUps      FollowUp[]
   commissionings Commissioning[]
+  zohoDocuments  ZohoDocument[]
 
   @@unique([oemId, oemBookingId])
   @@index([dealerId])
@@ -338,7 +350,7 @@ model BookingStage {
   booking         Booking             @relation(fields: [bookingId], references: [id], onDelete: Cascade)
   paymentRequests PaymentRequest[]
   payments        Payment[]
-  invoices        Invoice[]
+  zohoDocuments   ZohoDocument[]
   allocations     PaymentAllocation[]
 
   @@unique([bookingId, stage])
@@ -376,13 +388,14 @@ model PaymentRequest {
   updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   version             Int       @default(1)
 
-  bookingStage BookingStage        @relation(fields: [bookingStageId], references: [id], onDelete: Cascade)
-  createdBy    User?               @relation("RequestCreatedBy", fields: [createdById], references: [id])
-  cancelledBy  User?               @relation("RequestCancelledBy", fields: [cancelledById], references: [id])
-  payments     Payment[]
-  allocations  PaymentAllocation[]
-  batchItems   PaymentBatchItem[]
-  followUps    FollowUp[]
+  bookingStage  BookingStage        @relation(fields: [bookingStageId], references: [id], onDelete: Cascade)
+  createdBy     User?               @relation("RequestCreatedBy", fields: [createdById], references: [id])
+  cancelledBy   User?               @relation("RequestCancelledBy", fields: [cancelledById], references: [id])
+  payments      Payment[]
+  allocations   PaymentAllocation[]
+  batchItems    PaymentBatchItem[]
+  followUps     FollowUp[]
+  zohoDocuments ZohoDocument[]
 
   @@index([status, lastSentAt])
   @@index([status, createdAt])
@@ -451,7 +464,7 @@ model Payment {
   settlement     RazorpaySettlement? @relation(fields: [settlementId], references: [id])
   paymentRequest PaymentRequest?     @relation(fields: [paymentRequestId], references: [id], onDelete: Restrict)
   bookingStage   BookingStage?       @relation(fields: [bookingStageId], references: [id], onDelete: Restrict)
-  invoices       Invoice[]
+  zohoDocuments  ZohoDocument[]
   refunds        Refund[]
   allocations    PaymentAllocation[]
   batch          PaymentBatch?
@@ -531,7 +544,7 @@ model PaymentAllocation {
   payment        Payment           @relation(fields: [paymentId], references: [id], onDelete: Restrict)
   paymentRequest PaymentRequest?   @relation(fields: [paymentRequestId], references: [id], onDelete: Restrict)
   bookingStage   BookingStage      @relation(fields: [bookingStageId], references: [id], onDelete: Restrict)
-  invoice        Invoice?
+  zohoDocuments  ZohoDocument[]
   refunds        Refund[]
   batchItem      PaymentBatchItem?
 
@@ -539,60 +552,6 @@ model PaymentAllocation {
   @@index([bookingStageId])
   @@index([paymentRequestId])
   @@map("payment_allocations")
-}
-
-model Invoice {
-  id             String        @id @default(uuid()) @db.Uuid
-  publicId       String        @unique @default(dbgenerated("gen_public_id('inv'::text)")) @map("public_id")
-  /// Invoice series owner: {CLIENT} = this OEM's invoice_client_code; counter per (oem_id, fy).
-  oemId          String        @map("oem_id") @db.Uuid
-  invoiceNumber  String        @unique @map("invoice_number")
-  fy             String
-  seq            Int
-  bookingStageId String        @map("booking_stage_id") @db.Uuid
-  paymentId      String        @map("payment_id") @db.Uuid
-  /// The allocation this invoice is for: one invoice per paid request, also inside a bulk payment.
-  allocationId   String        @unique @map("allocation_id") @db.Uuid
-  dealerId       String        @map("dealer_id") @db.Uuid
-  taxablePaise   BigInt        @map("taxable")
-  cgstPaise      BigInt        @default(0) @map("cgst")
-  sgstPaise      BigInt        @default(0) @map("sgst")
-  igstPaise      BigInt        @default(0) @map("igst")
-  totalPaise     BigInt        @map("total")
-  zohoInvoiceId  String?       @map("zoho_invoice_id")
-  status         InvoiceStatus @default(PENDING)
-  pdfPath        String?       @map("pdf_path")
-  pdfSha256      String?       @map("pdf_sha256")
-  /// Invoice number format version used for this invoice (Settings > Invoice number format).
-  formatVersion  Int           @default(1) @map("format_version")
-  lastError      String?       @map("last_error")
-  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
-  version        Int           @default(1)
-
-  oem          Oem               @relation(fields: [oemId], references: [id], onDelete: Restrict)
-  bookingStage BookingStage      @relation(fields: [bookingStageId], references: [id], onDelete: Restrict)
-  payment      Payment           @relation(fields: [paymentId], references: [id], onDelete: Restrict)
-  allocation   PaymentAllocation @relation(fields: [allocationId], references: [id], onDelete: Restrict)
-  dealer       Dealer            @relation(fields: [dealerId], references: [id], onDelete: Restrict)
-
-  @@unique([oemId, fy, seq])
-  @@index([paymentId])
-  @@index([createdAt])
-  @@index([invoiceNumber(ops: raw("gin_trgm_ops"))], type: Gin, map: "invoices_number_trgm")
-  @@map("invoices")
-}
-
-/// Gap-free invoice sequence per OEM and financial year. Locked with SELECT ... FOR UPDATE.
-model InvoiceCounter {
-  oemId   String @map("oem_id") @db.Uuid
-  fy      String
-  lastSeq Int    @default(0) @map("last_seq")
-
-  oem Oem @relation(fields: [oemId], references: [id], onDelete: Restrict)
-
-  @@id([oemId, fy])
-  @@map("invoice_counters")
 }
 
 model Refund {
@@ -624,6 +583,8 @@ model Refund {
   allocation  PaymentAllocation? @relation(fields: [allocationId], references: [id], onDelete: Restrict)
   requestedBy User               @relation("RefundRequestedBy", fields: [requestedById], references: [id])
   approvedBy  User?              @relation("RefundDecidedBy", fields: [approvedById], references: [id])
+
+  zohoDocuments ZohoDocument[]
 
   @@index([status])
   @@index([processedAt])
@@ -775,20 +736,18 @@ model Oem {
   updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   version           Int       @default(1)
 
-  createdBy       User?               @relation("OemCreatedBy", fields: [createdById], references: [id])
+  createdBy       User?              @relation("OemCreatedBy", fields: [createdById], references: [id])
   dealerImports   DealerImport[]
   dealers         Dealer[]
-  users           User[]              @relation("OemUsers")
+  users           User[]             @relation("OemUsers")
   paymentBatches  PaymentBatch[]
-  invoiceSettings OemInvoiceSettings?
   emailTemplates  OemEmailTemplate[]
   chargerSkuLinks OemChargerSku[]
   pricing         OemPricing?
   bookings        Booking[]
-  invoices        Invoice[]
-  invoiceCounters InvoiceCounter[]
+  zohoDocuments   ZohoDocument[]
   userAccess      UserOemAccess[]
-  preferredBy     User[]              @relation("UserPreferredOem")
+  preferredBy     User[]             @relation("UserPreferredOem")
 
   @@map("oems")
 }
@@ -824,20 +783,6 @@ model OemPricing {
   oem Oem @relation(fields: [oemId], references: [id], onDelete: Cascade)
 
   @@map("oem_pricing")
-}
-
-/// Invoice number pattern of an OEM: tokens {BRAND} {CLIENT} {FY} {SEQ:n} and fixed text.
-/// Counter per (oem_id, fy) in invoice_counters. History in settings_history (key oem:<id>:invoice).
-model OemInvoiceSettings {
-  oemId       String   @id @map("oem_id") @db.Uuid
-  pattern     String
-  version     Int      @default(1)
-  updatedById String?  @map("updated_by") @db.Uuid
-  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-
-  oem Oem @relation(fields: [oemId], references: [id], onDelete: Cascade)
-
-  @@map("oem_invoice_settings")
 }
 
 /// Email templates of an OEM (copied from the defaults when the OEM is created). Sending always uses these.
@@ -1193,4 +1138,66 @@ model UserPermissionOverride {
 
   @@id([userId, permissionKey])
   @@map("user_permission_overrides")
+}
+
+/// Every Zoho Books document the app creates (Step 6a): quotes, tax invoices, customer payments, sales returns,
+/// credit notes and credit note refunds. Numbers come only from Zoho auto-numbering. A tax invoice and its
+/// customer payment belong to one payment allocation; a quote to one payment request; refund documents to one
+/// refund. parent_document_id links the chain (invoice → quote, credit note → invoice, refund entry → credit note).
+model ZohoDocument {
+  id                  String             @id @default(uuid()) @db.Uuid
+  publicId            String             @unique @default(dbgenerated("gen_public_id('zdoc'::text)")) @map("public_id")
+  type                ZohoDocumentType
+  /// Zoho's IDs and number; null until Zoho created it (or for documents migrated from the retired custom series).
+  zohoId              String?            @map("zoho_id")
+  zohoNumber          String?            @map("zoho_number")
+  status              ZohoDocumentStatus @default(PENDING)
+  /// Zoho's own status text (draft, sent, invoiced, paid, …).
+  zohoStatus          String?            @map("zoho_status")
+  documentDate        DateTime?          @map("document_date") @db.Date
+  amountPaise         BigInt             @map("amount_paise")
+  taxablePaise        BigInt             @default(0) @map("taxable_paise")
+  cgstPaise           BigInt             @default(0) @map("cgst_paise")
+  sgstPaise           BigInt             @default(0) @map("sgst_paise")
+  igstPaise           BigInt             @default(0) @map("igst_paise")
+  pdfPath             String?            @map("pdf_path")
+  sha256              String?
+  oemId               String             @map("oem_id") @db.Uuid
+  dealerId            String             @map("dealer_id") @db.Uuid
+  bookingId           String?            @map("booking_id") @db.Uuid
+  bookingStageId      String?            @map("booking_stage_id") @db.Uuid
+  paymentRequestId    String?            @map("payment_request_id") @db.Uuid
+  paymentId           String?            @map("payment_id") @db.Uuid
+  paymentAllocationId String?            @map("payment_allocation_id") @db.Uuid
+  refundId            String?            @map("refund_id") @db.Uuid
+  parentDocumentId    String?            @map("parent_document_id") @db.Uuid
+  /// What we sent as Zoho's reference_number (request public_id, refund public_id, Razorpay IDs); used for idempotent lookups.
+  referenceNumber     String?            @map("reference_number")
+  rawResponse         Json?              @map("raw_response")
+  lastError           String?            @map("last_error")
+  createdAt           DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version             Int                @default(1)
+
+  oem            Oem                @relation(fields: [oemId], references: [id], onDelete: Restrict)
+  dealer         Dealer             @relation(fields: [dealerId], references: [id], onDelete: Restrict)
+  booking        Booking?           @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  bookingStage   BookingStage?      @relation(fields: [bookingStageId], references: [id], onDelete: Restrict)
+  paymentRequest PaymentRequest?    @relation(fields: [paymentRequestId], references: [id], onDelete: Restrict)
+  payment        Payment?           @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  allocation     PaymentAllocation? @relation(fields: [paymentAllocationId], references: [id], onDelete: Restrict)
+  refund         Refund?            @relation(fields: [refundId], references: [id], onDelete: Restrict)
+  parent         ZohoDocument?      @relation("ZohoDocumentChain", fields: [parentDocumentId], references: [id], onDelete: Restrict)
+  children       ZohoDocument[]     @relation("ZohoDocumentChain")
+
+  @@unique([type, zohoId])
+  @@index([type, paymentAllocationId])
+  @@index([type, paymentRequestId])
+  @@index([refundId])
+  @@index([paymentId])
+  @@index([bookingId])
+  @@index([documentDate])
+  @@index([createdAt])
+  @@index([zohoNumber(ops: raw("gin_trgm_ops"))], type: Gin, map: "zoho_documents_number_trgm")
+  @@map("zoho_documents")
 }

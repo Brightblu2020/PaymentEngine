@@ -3,8 +3,6 @@ import { prisma } from '../lib/db.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
-/** Default invoice pattern for a new OEM. */
-export const DEFAULT_INVOICE_FORMAT = '{BRAND}/{CLIENT}/{FY}/{SEQ:4}';
 /** Mobile commissioning app config. Same SKUs as migration 20261130100000_commissioning_skus_barcode. */
 export const DEFAULT_COMMISSIONING_CONFIG = {
   minAppVersion: '1.0.0',
@@ -20,8 +18,6 @@ export const DEFAULT_COMMISSIONING_CONFIG = {
 };
 
 export const DEFAULTS: Record<string, Prisma.InputJsonValue> = {
-  // {BRAND} in invoice numbers. The pattern itself is per OEM (oem_invoice_settings).
-  invoice_brand: 'BB',
   email_support_contact: 'support@brightblu.com',
   email_templates: {},
   read_source: 'POSTGRES',

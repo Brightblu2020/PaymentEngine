@@ -83,12 +83,12 @@ describe('bulk payment of 19 requests', () => {
     expect((await webhook({ event: 'payment.captured', payload: { payment: { entity: { id: 'pay_bulk_19', amount: batch.total, order_id: batch.orderId, status: 'captured' } } } })).body.outcome).toBe('duplicate_payment');
     for (let i = 0; i < 4; i++) await runDueJobs();
 
-    const payment = await prisma.payment.findUniqueOrThrow({ where: { razorpayPaymentId: 'pay_bulk_19' }, include: { allocations: true, invoices: true } });
+    const payment = await prisma.payment.findUniqueOrThrow({ where: { razorpayPaymentId: 'pay_bulk_19' }, include: { allocations: true, zohoDocuments: { where: { type: 'INVOICE' } } } });
     expect(payment).toMatchObject({ channel: 'RAZORPAY_ORDER', bookingStageId: null });
     expect(payment.allocations).toHaveLength(19);
-    expect(payment.invoices).toHaveLength(19);
-    expect(new Set(payment.invoices.map((i) => i.invoiceNumber)).size).toBe(19);
-    expect(payment.invoices.every((i) => i.invoiceNumber.startsWith('BB/HD/'))).toBe(true);
+    expect(payment.zohoDocuments).toHaveLength(19);
+    expect(new Set(payment.zohoDocuments.map((i) => i.paymentAllocationId)).size).toBe(19); // one invoice per allocation
+    expect(payment.zohoDocuments.every((i) => i.oemId === HONDA_OEM_ID && i.zohoNumber === null)).toBe(true);
     const reqs = await prisma.paymentRequest.findMany({ where: { id: { in: list.map((l) => l.requestId) } } });
     expect(reqs.every((r) => r.status === 'PAID')).toBe(true);
     const stages = await prisma.bookingStage.findMany({ where: { bookingId: { in: list.map((l) => l.bookingId) } } });
@@ -108,7 +108,7 @@ describe('bulk payment of 19 requests', () => {
     const detail = await request(app).get(`/api/v1/bookings/${list[0]!.publicId}`).set('Cookie', U.OPERATIONS!.cookie);
     const surveyPay = detail.body.stages.find((s: { stage: string }) => s.stage === 'SURVEY').payments[0];
     expect(surveyPay).toMatchObject({ amountPaise: SURVEY, paymentTotalPaise: batch.total, batch: { publicId: expect.stringMatching(/^BTCH-/) } });
-    expect(surveyPay.invoice.invoiceNumber).toMatch(/^BB\/HD\//);
+    expect(surveyPay.invoice.invoiceNumber).toBe('Pending Zoho number');
   }, 60_000);
 
   it('a refund on one allocation is limited to that allocation', async () => {

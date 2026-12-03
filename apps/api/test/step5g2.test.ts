@@ -6,7 +6,6 @@ import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/db.js';
-import { financialYear } from '../src/services/invoiceNumber.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { signWebhook } from '../src/services/razorpay/index.js';
@@ -98,7 +97,7 @@ describe('bookings, prices and invoices per OEM', () => {
     expect((await book('HY-2', hy)).status).toBe(201);
   });
 
-  it('a suspended OEM blocks new bookings and requests, but its open link still completes (BB/HY series)', async () => {
+  it('a suspended OEM blocks new bookings and requests, but its open link still completes (invoice under that OEM)', async () => {
     const detail = await request(app).get(`/api/v1/oems/${hy}`).set('Cookie', as('ADMIN'));
     expect(detail.body.counts.openRequests).toBe(1);
     expect((await request(app).post(`/api/v1/oems/${hy}/suspend`).set('Cookie', as('ADMIN')).send({})).status).toBe(400); // needs confirm
@@ -112,8 +111,8 @@ describe('bookings, prices and invoices per OEM', () => {
     const paid = await webhook({ event: 'payment_link.paid', payload: { payment_link: { entity: { id: paidLinkId } }, payment: { entity: { id: 'pay_hy_1', amount: 200000, method: 'upi' } } } });
     expect(paid.body.outcome).toBe('captured');
     await runDueJobs();
-    const inv = await prisma.invoice.findFirstOrThrow({ where: { payment: { razorpayPaymentId: 'pay_hy_1' } } });
-    expect(inv.invoiceNumber).toBe(`BB/HY/${financialYear(new Date())}/0001`);
+    const inv = await prisma.zohoDocument.findFirstOrThrow({ where: { type: 'INVOICE', payment: { razorpayPaymentId: 'pay_hy_1' } } });
+    expect(inv.zohoNumber).toBeNull();
     expect(inv.oemId).toBe(hy);
   });
 

@@ -1,3 +1,4 @@
+import { INVOICE_OF_ALLOCATION, invoiceLabel } from '../services/invoices.js';
 import { Prisma, type StageStatus } from '@prisma/client';
 import { Router } from 'express';
 import {can, requirePermission } from '../auth/middleware.js';
@@ -349,11 +350,11 @@ bookingRouter.get('/:id', requirePermission('bookings.view'), validate({ params:
             orderBy: { createdAt: 'desc' },
             include: {
               payment: { include: { batch: { select: { id: true, publicId: true } } } },
-              invoice: { select: { id: true, invoiceNumber: true, status: true, pdfPath: true } },
+              zohoDocuments: { ...INVOICE_OF_ALLOCATION, select: { id: true, zohoNumber: true, rawResponse: true, status: true, pdfPath: true } },
               refunds: { orderBy: { createdAt: 'desc' }, include: { requestedBy: { select: { id: true, name: true } }, approvedBy: { select: { name: true } } } },
             },
           },
-          invoices: { select: { id: true, invoiceNumber: true, status: true, pdfPath: true, paymentId: true } },
+          zohoDocuments: { select: { id: true } },
         },
       },
     },
@@ -362,7 +363,7 @@ bookingRouter.get('/:id', requirePermission('bookings.view'), validate({ params:
 
   const stageIds = b.stages.map((s) => s.id);
   const requestIds = b.stages.flatMap((s) => s.paymentRequests.map((r) => r.id));
-  const invoiceIds = b.stages.flatMap((s) => s.invoices.map((i) => i.id));
+  const invoiceIds = b.stages.flatMap((s) => s.zohoDocuments.map((i) => i.id));
   const refundIds = b.stages.flatMap((s) => s.allocations.flatMap((a) => a.refunds.map((r) => r.id)));
   const logs = await prisma.auditLog.findMany({
     where: {
@@ -371,7 +372,8 @@ bookingRouter.get('/:id', requirePermission('bookings.view'), validate({ params:
         { entityType: 'booking', entityId: { in: [b.id, b.oemBookingId] } },
         { entityType: 'booking_stage', entityId: { in: stageIds } },
         { entityType: 'payment_request', entityId: { in: requestIds } },
-        { entityType: 'invoice', entityId: { in: invoiceIds } },
+        // Invoices before Step 6a were logged as 'invoice'; zoho_documents keep the same ids.
+        { entityType: { in: ['invoice', 'zoho_document'] }, entityId: { in: invoiceIds } },
         { entityType: 'refund', entityId: { in: refundIds } },
       ],
     },
@@ -467,7 +469,7 @@ bookingRouter.get('/:id', requirePermission('bookings.view'), validate({ params:
               createdAt: p.createdAt,
               // "Paid via bulk payment BTCH-…"
               batch: p.batch,
-              invoice: a.invoice ? { id: a.invoice.id, invoiceNumber: a.invoice.invoiceNumber, status: a.invoice.status, hasPdf: !!a.invoice.pdfPath } : null,
+              invoice: a.zohoDocuments[0] ? { id: a.zohoDocuments[0].id, invoiceNumber: invoiceLabel(a.zohoDocuments[0]), zohoNumber: a.zohoDocuments[0].zohoNumber, status: a.zohoDocuments[0].status, hasPdf: !!a.zohoDocuments[0].pdfPath } : null,
               refunds: a.refunds.map((r) => ({
                 id: r.id,
                 status: r.status,

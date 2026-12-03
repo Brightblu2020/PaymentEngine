@@ -1,3 +1,4 @@
+import { INVOICE_OF_ALLOCATION, invoiceLabel } from '../services/invoices.js';
 import type { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -64,7 +65,7 @@ paymentBatchRouter.get('/:id', validate({ params: IdParams, query: none }), asyn
       oem: { select: { name: true } },
       createdBy: { select: { name: true, email: true } },
       payment: { include: { refunds: { select: { id: true, amountPaise: true, status: true, reason: true, allocationId: true } } } },
-      items: { include: { paymentRequest: { include: { bookingStage: { include: { booking: { select: { id: true, publicId: true, oemBookingId: true } } } } } }, allocation: { include: { invoice: { select: { id: true, invoiceNumber: true, status: true } } } } } },
+      items: { include: { paymentRequest: { include: { bookingStage: { include: { booking: { select: { id: true, publicId: true, oemBookingId: true } } } } } }, allocation: { include: { zohoDocuments: { ...INVOICE_OF_ALLOCATION, select: { id: true, zohoNumber: true, rawResponse: true, status: true } } } } } },
     },
   });
   if (!b) throw new HttpError(404, 'NOT_FOUND', 'Payment batch not found');
@@ -93,7 +94,7 @@ paymentBatchRouter.get('/:id', validate({ params: IdParams, query: none }), asyn
       booking: i.paymentRequest.bookingStage.booking,
       stage: i.paymentRequest.bookingStage.stage,
       allocationId: i.allocationId,
-      invoice: i.allocation?.invoice ?? null,
+      invoice: i.allocation?.zohoDocuments[0] ? { id: i.allocation.zohoDocuments[0].id, invoiceNumber: invoiceLabel(i.allocation.zohoDocuments[0]), zohoNumber: i.allocation.zohoDocuments[0].zohoNumber, status: i.allocation.zohoDocuments[0].status } : null,
     })),
   });
 });

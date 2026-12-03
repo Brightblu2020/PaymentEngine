@@ -16,7 +16,6 @@ const prisma = new PrismaClient();
 const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
 export const HONDA_ID = '00000000-0000-4000-8000-000000000001';
-const DEFAULT_PATTERN = 'BB/{CLIENT}/{FY}/{SEQ:4}';
 
 const BRIGHTBLU_USERS: { email: string; name: string; role: Role }[] = [
   { email: 'admin@brightblu.com', name: 'Test Admin', role: 'ADMIN' },
@@ -159,7 +158,6 @@ async function main() {
       update: {},
       create: { oemId: oem.id, surveyAmountPaise: o.survey, kitAmountPaise: o.kit, gstMode: o.gstMode, updatedById: admin },
     });
-    await prisma.oemInvoiceSettings.upsert({ where: { oemId: oem.id }, update: {}, create: { oemId: oem.id, pattern: DEFAULT_PATTERN, updatedById: admin } });
     for (const [templateKey, t] of Object.entries(DEFAULT_TEMPLATES)) {
       await prisma.oemEmailTemplate.create({ data: { oemId: oem.id, templateKey, subject: t.subject, body: t.body, keepInThread: t.keepInThread, updatedById: admin } });
     }

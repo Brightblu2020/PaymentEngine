@@ -77,7 +77,7 @@ export function Invoices() {
     <div className="flex flex-col p-space-lg gap-space-lg">
       <PageHeader
         title="Tax Invoices"
-        subtitle="Invoices for EV site surveys and installation kits, billed to the dealer. Each OEM has its own series (BB/{CLIENT}/{FY}/0001). Zoho Books sync comes in Step 4."
+        subtitle="Invoices for EV site surveys and installation kits, billed to the dealer. Numbers come from Zoho Books; until a tax invoice is created in Zoho it shows Pending Zoho number."
         actions={
           <>
             <a href={`/api/v1/invoices/export.csv${exportQs ? `?${exportQs}` : ''}`}>

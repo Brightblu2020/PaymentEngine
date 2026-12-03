@@ -39,7 +39,7 @@ const SAMPLE: Record<string, string> = {
   stage: 'Site Survey',
   amount: '₹1,770',
   gst_breakdown: '₹1,500 + ₹270 GST at 18%',
-  invoice_number: 'BB/HD/26-27/0001',
+  invoice_number: 'INV-000123',
   payment_link: 'https://rzp.io/i/sample',
   refund_amount: '₹1,770',
   refund_id: 'rfnd_SAMPLE123',

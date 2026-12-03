@@ -7,7 +7,7 @@ import { prisma } from '../src/lib/db.js';
 import type { Commissioning } from '@prisma/client';
 import { buildChecks } from '../src/services/commissioningFlow.js';
 import { formatReportNumber } from '../src/services/commissioningReport.js';
-import { financialYear } from '../src/services/invoiceNumber.js';
+import { financialYear } from '../src/lib/fy.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { DEFAULT_COMMISSIONING_CONFIG } from '../src/services/settingsStore.js';

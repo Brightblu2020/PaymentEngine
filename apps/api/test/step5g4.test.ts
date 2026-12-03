@@ -1,13 +1,13 @@
 /**
  * Step 5g end to end (mock Razorpay, JSON email): the Admin sets up and unlocks Hyundai through the API,
  * adds its own dealer (same company as a Honda dealer) and an SKU, sets prices, and a Hyundai booking goes through survey and
- * kit payments, invoices in the BB/HY series, receipts and a refund. Honda keeps working beside it.
+ * kit payments, invoices under Hyundai, receipts and a refund. Honda keeps working beside it.
  */
 import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/db.js';
-import { financialYear } from '../src/services/invoiceNumber.js';
+import { financialYear } from '../src/lib/fy.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { signWebhook } from '../src/services/razorpay/index.js';
@@ -36,7 +36,7 @@ async function payStage(publicId: string, stage: 'SURVEY' | 'INSTALLATION_KIT', 
   expect(paid.body.outcome).toBe('captured');
   await runDueJobs();
   await runDueJobs();
-  return { req, payment: await prisma.payment.findUniqueOrThrow({ where: { razorpayPaymentId: payId }, include: { invoices: true } }) };
+  return { req, payment: await prisma.payment.findUniqueOrThrow({ where: { razorpayPaymentId: payId }, include: { zohoDocuments: { where: { type: 'INVOICE' } } } }) };
 }
 
 beforeAll(async () => {
@@ -74,13 +74,15 @@ describe('Hyundai, end to end', () => {
     expect(d.body.stages.map((s: { amountPaise: number }) => s.amountPaise)).toEqual([236000, 6490000]);
   });
 
-  it('survey and kit payments create BB/HY invoices 0001 and 0002 and same-thread receipts', async () => {
+  it('survey and kit payments create Hyundai invoices and same-thread receipts', async () => {
     const survey = await payStage(booking.publicId, 'SURVEY', 'pay_hy_survey');
     expect(survey.req.referenceId).toBe(`${booking.publicId}-SURVEY-1`);
-    expect(survey.payment.invoices[0]?.invoiceNumber).toBe(`BB/HY/${FY}/0001`);
+    expect(survey.payment.zohoDocuments).toHaveLength(1);
+    expect(survey.payment.zohoDocuments[0]).toMatchObject({ oemId: hy, zohoNumber: null });
     const kit = await payStage(booking.publicId, 'INSTALLATION_KIT', 'pay_hy_kit');
-    expect(kit.payment.invoices[0]?.invoiceNumber).toBe(`BB/HY/${FY}/0002`);
-    expect(kit.payment.invoices[0]?.pdfPath).toMatch(/\.pdf$/);
+    expect(kit.payment.zohoDocuments).toHaveLength(1);
+    expect(kit.payment.zohoDocuments[0]).toMatchObject({ oemId: hy, zohoNumber: null });
+    expect(kit.payment.zohoDocuments[0]?.pdfPath).toMatch(new RegExp(`^zoho/invoice/${FY}/.+\\.pdf$`));
 
     const stages = await prisma.bookingStage.findMany({ where: { bookingId: booking.id }, orderBy: { stage: 'asc' } });
     expect(stages.map((s) => s.status)).toEqual(['INITIATE_SURVEY', 'INITIATE_INSTALLATION']);
@@ -105,16 +107,14 @@ describe('Hyundai, end to end', () => {
     expect(await prisma.emailLog.count({ where: { bookingId: booking.id, template: 'REFUND_PROCESSED', status: 'SENT' } })).toBe(1);
   });
 
-  it('Honda keeps its own series beside Hyundai', async () => {
+  it('Honda keeps its own invoices beside Hyundai', async () => {
     const r = await request(app).post('/api/v1/bookings').set('Cookie', as('OPS')).send({ bookingId: 'HY-2026-0001', oemId: HONDA_OEM_ID, dealerId, chargerSku: 'JOLT-LITE' });
     expect(r.status).toBe(201); // same OEM booking ID, different OEM
     const hd = await payStage(r.body.publicId, 'SURVEY', 'pay_hd_survey');
-    expect(hd.payment.invoices[0]?.invoiceNumber).toBe(`BB/HD/${FY}/0001`);
+    expect(hd.payment.zohoDocuments[0]).toMatchObject({ oemId: HONDA_OEM_ID, zohoNumber: null });
     expect(Number(hd.req.amountPaise)).toBe(177000); // Honda's price
-    const counters = await prisma.invoiceCounter.findMany({ where: { fy: FY }, orderBy: { lastSeq: 'asc' } });
-    expect(counters.map((c) => [c.oemId === hy ? 'HY' : 'HD', c.lastSeq])).toEqual([
-      ['HD', 1],
-      ['HY', 2],
-    ]);
+    // One invoice per paid allocation, each under its own OEM.
+    expect(await prisma.zohoDocument.count({ where: { type: 'INVOICE', oemId: HONDA_OEM_ID } })).toBe(1);
+    expect(await prisma.zohoDocument.count({ where: { type: 'INVOICE', oemId: hy } })).toBe(2);
   });
 });

@@ -7,7 +7,6 @@ import { HttpError } from '../lib/errors.js';
 import { none, validate } from '../lib/validate.js';
 import { DEFAULT_TEMPLATES, IN_THREAD_SUBJECT, loadTemplates, PLACEHOLDERS, TEMPLATE_KEYS, TEMPLATE_LABELS, THREAD_STARTERS, unknownPlaceholders } from '../services/email.js';
 import { sendTestThread, SUBJECT_WARNING } from '../services/emailThread.js';
-import { financialYear } from '../services/invoiceNumber.js';
 import { deriveFromGstin, getCompany, getGstRules } from '../services/company.js';
 import { getGstRate } from '../services/settings.js';
 import { SETTINGS_KEYS } from '../services/permissions.js';
@@ -73,8 +72,6 @@ settingsRouter.get('/', requirePermission(...SETTINGS_KEYS), validate({ query: n
   res.json({
     // Survey/Kit amounts and GST mode are per OEM (OEM settings → Pricing); only the GST rate is global.
     pricing: { gstRate },
-    // Invoice numbering is per OEM (OEM settings → Invoice numbering); {BRAND} stays global.
-    invoiceFormat: { brand: other.invoice_brand, currentFy: financialYear(new Date()) },
     email: {
       from: process.env.NOREPLY_FROM ?? '',
       supportContact: templates.supportContact,

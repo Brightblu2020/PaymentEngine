@@ -9,7 +9,7 @@ import { assertAccessTo } from '../services/bookingRef.js';
 import { HttpError } from '../lib/errors.js';
 import { toPaise } from '../lib/money.js';
 import { none, validate } from '../lib/validate.js';
-import { retryInvoice } from '../services/invoices.js';
+import { invoiceLabel, retryInvoice } from '../services/invoices.js';
 import { readStored } from '../services/storage.js';
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
@@ -29,11 +29,11 @@ const Filters = z
 const IdParams = z.object({ id: z.string().uuid() });
 const istDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - IST_OFFSET_MS);
 
-function whereFrom(f: z.infer<typeof Filters>, oemIds: string[] | null): Prisma.InvoiceWhereInput {
-  const and: Prisma.InvoiceWhereInput[] = [scopeWhere.invoice(oemIds)];
+function whereFrom(f: z.infer<typeof Filters>, oemIds: string[] | null): Prisma.ZohoDocumentWhereInput {
+  const and: Prisma.ZohoDocumentWhereInput[] = [{ type: 'INVOICE' }, scopeWhere.invoice(oemIds)];
   if (f.q) {
     const c = { contains: f.q, mode: 'insensitive' as const };
-    and.push({ OR: [{ invoiceNumber: c }, { bookingStage: { booking: { OR: [{ oemBookingId: c }, { publicId: c }] } } }, { dealer: { name: c } }] });
+    and.push({ OR: [{ zohoNumber: c }, { referenceNumber: c }, { bookingStage: { booking: { OR: [{ oemBookingId: c }, { publicId: c }] } } }, { dealer: { name: c } }] });
   }
   if (f.status) and.push({ status: f.status });
   if (f.dealerId) and.push({ dealerId: f.dealerId });
@@ -45,20 +45,23 @@ function whereFrom(f: z.infer<typeof Filters>, oemIds: string[] | null): Prisma.
 }
 
 const include = { oem: { select: { id: true, name: true, code: true } }, dealer: { select: { name: true, state: true, gstin: true } }, bookingStage: { select: { stage: true, booking: { select: { publicId: true, oemBookingId: true } } } } } as const;
-type Row = Prisma.InvoiceGetPayload<{ include: typeof include }>;
+type Row = Prisma.ZohoDocumentGetPayload<{ include: typeof include }>;
 const view = (i: Row) => ({
   id: i.id,
-  invoiceNumber: i.invoiceNumber,
-  bookingId: i.bookingStage.booking.oemBookingId,
-  publicId: i.bookingStage.booking.publicId,
+  invoiceNumber: invoiceLabel(i),
+  zohoNumber: i.zohoNumber,
+  referenceNumber: i.referenceNumber,
+  documentDate: i.documentDate,
+  bookingId: i.bookingStage?.booking.oemBookingId ?? '',
+  publicId: i.bookingStage?.booking.publicId ?? '',
   oem: i.oem,
-  stage: i.bookingStage.stage,
+  stage: i.bookingStage?.stage ?? null,
   dealer: i.dealer,
   taxablePaise: toPaise(i.taxablePaise),
   cgstPaise: toPaise(i.cgstPaise),
   sgstPaise: toPaise(i.sgstPaise),
   igstPaise: toPaise(i.igstPaise),
-  totalPaise: toPaise(i.totalPaise),
+  totalPaise: toPaise(i.amountPaise),
   status: i.status,
   hasPdf: !!i.pdfPath,
   lastError: i.lastError,
@@ -73,11 +76,11 @@ invoiceRouter.get('/', requirePermission('invoices.view'), validate({ query: Fil
   const scope = await getOemScope(req);
   const where = whereFrom(f, scope.ids);
   const [total, rows, sums] = await Promise.all([
-    prisma.invoice.count({ where }),
-    prisma.invoice.findMany({ where, include, orderBy: { createdAt: 'desc' }, skip: (f.page - 1) * PAGE_SIZE, take: PAGE_SIZE }),
-    prisma.invoice.aggregate({ where, _sum: { totalPaise: true, cgstPaise: true, sgstPaise: true, igstPaise: true }, _count: true }),
+    prisma.zohoDocument.count({ where }),
+    prisma.zohoDocument.findMany({ where, include, orderBy: { createdAt: 'desc' }, skip: (f.page - 1) * PAGE_SIZE, take: PAGE_SIZE }),
+    prisma.zohoDocument.aggregate({ where, _sum: { amountPaise: true, cgstPaise: true, sgstPaise: true, igstPaise: true }, _count: true }),
   ]);
-  const failed = await prisma.invoice.count({ where: { status: 'FAILED', ...scopeWhere.invoice(scope.ids) } });
+  const failed = await prisma.zohoDocument.count({ where: { type: 'INVOICE', status: 'FAILED', ...scopeWhere.invoice(scope.ids) } });
   res.json({
     page: f.page,
     pageSize: PAGE_SIZE,
@@ -85,7 +88,7 @@ invoiceRouter.get('/', requirePermission('invoices.view'), validate({ query: Fil
     totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
     summary: {
       count: sums._count,
-      totalPaise: toPaise(sums._sum.totalPaise),
+      totalPaise: toPaise(sums._sum.amountPaise),
       taxPaise: toPaise(sums._sum.cgstPaise) + toPaise(sums._sum.sgstPaise) + toPaise(sums._sum.igstPaise),
       failed,
     },
@@ -100,14 +103,14 @@ const csvCell = (v: unknown) => {
 const rupees = (p: number) => (p / 100).toFixed(2);
 
 async function allRows(f: z.infer<typeof Filters>, oemIds: string[] | null) {
-  return (await prisma.invoice.findMany({ where: whereFrom(f, oemIds), include, orderBy: { createdAt: 'desc' }, take: 10_000 })).map(view);
+  return (await prisma.zohoDocument.findMany({ where: whereFrom(f, oemIds), include, orderBy: { createdAt: 'desc' }, take: 10_000 })).map(view);
 }
 
 invoiceRouter.get('/export.csv', requirePermission('reports.export'), validate({ query: Filters }), async (req, res) => {
   const rows = await allRows(Filters.parse(req.query), (await getOemScope(req)).ids);
   const head = ['Invoice number', 'Date', 'Booking ID', 'OEM', 'Stage', 'Dealer', 'Dealer state', 'GSTIN', 'Taxable', 'CGST', 'SGST', 'IGST', 'Total', 'Zoho status'];
   const lines = rows.map((r) =>
-    [r.invoiceNumber, r.createdAt.toISOString().slice(0, 10), r.bookingId, r.oem.name, r.stage, r.dealer.name, r.dealer.state, r.dealer.gstin, rupees(r.taxablePaise), rupees(r.cgstPaise), rupees(r.sgstPaise), rupees(r.igstPaise), rupees(r.totalPaise), r.status]
+    [r.invoiceNumber, (r.documentDate ?? r.createdAt).toISOString().slice(0, 10), r.bookingId, r.oem.name, r.stage, r.dealer.name, r.dealer.state, r.dealer.gstin, rupees(r.taxablePaise), rupees(r.cgstPaise), rupees(r.sgstPaise), rupees(r.igstPaise), rupees(r.totalPaise), r.status]
       .map(csvCell)
       .join(','),
   );
@@ -139,23 +142,23 @@ function streamListPdf(res: Response, rows: ReturnType<typeof view>[]) {
   };
   line(head, true);
   for (const r of rows) {
-    line([r.invoiceNumber, r.createdAt.toISOString().slice(0, 10), r.bookingId, r.dealer.name, rupees(r.taxablePaise), rupees(r.cgstPaise), rupees(r.sgstPaise), rupees(r.igstPaise), rupees(r.totalPaise), r.status]);
+    line([r.invoiceNumber, (r.documentDate ?? r.createdAt).toISOString().slice(0, 10), r.bookingId, r.dealer.name, rupees(r.taxablePaise), rupees(r.cgstPaise), rupees(r.sgstPaise), rupees(r.igstPaise), rupees(r.totalPaise), r.status]);
   }
   doc.end();
 }
 
 invoiceRouter.get('/:id/pdf', requirePermission('invoices.download'), validate({ params: IdParams, query: none }), async (req, res) => {
   await assertAccessTo(req, 'invoice', String(req.params.id));
-  const inv = await prisma.invoice.findUnique({ where: { id: String(req.params.id) } });
-  if (!inv) throw new HttpError(404, 'NOT_FOUND', 'Invoice not found');
+  const inv = await prisma.zohoDocument.findUnique({ where: { id: String(req.params.id) } });
+  if (!inv || inv.type !== 'INVOICE') throw new HttpError(404, 'NOT_FOUND', 'Invoice not found');
   if (!inv.pdfPath) throw new HttpError(409, 'PDF_NOT_READY', 'The PDF is not ready yet');
-  res.type('application/pdf').attachment(`${inv.invoiceNumber.replace(/\//g, '-')}.pdf`).send(await readStored(inv.pdfPath));
+  res.type('application/pdf').attachment(`${invoiceLabel(inv).replace(/[/\\ ]/g, '-')}.pdf`).send(await readStored(inv.pdfPath));
 });
 
 invoiceRouter.post('/:id/retry', requirePermission('invoices.retry'), validate({ params: IdParams, query: none }), async (req, res) => {
   await assertAccessTo(req, 'invoice', String(req.params.id));
   const id = String(req.params.id);
   await retryInvoice(id);
-  await prisma.auditLog.create({ data: { actorId: req.user!.id, actorRole: req.user!.role, action: 'INVOICE_RETRY', entityType: 'invoice', entityId: id, ip: req.ip } });
+  await prisma.auditLog.create({ data: { actorId: req.user!.id, actorRole: req.user!.role, action: 'INVOICE_RETRY', entityType: 'zoho_document', entityId: id, ip: req.ip } });
   res.json({ ok: true });
 });

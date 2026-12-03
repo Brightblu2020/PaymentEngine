@@ -1,3 +1,4 @@
+import { invoiceLabel } from '../services/invoices.js';
 import type { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -41,9 +42,10 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
       { stages: { some: { payments: { some: { razorpayPaymentId: c } } } } },
     ],
   };
-  const invoiceWhere: Prisma.InvoiceWhereInput = {
+  const invoiceWhere: Prisma.ZohoDocumentWhereInput = {
+    type: 'INVOICE',
     ...scopeWhere.invoice(ids),
-    OR: [{ invoiceNumber: c }, { bookingStage: { booking: { OR: [{ oemBookingId: c }, { publicId: c }] } } }, { payment: { razorpayPaymentId: c } }, { dealer: { OR: [{ name: c }, { dealerCode: c }] } }],
+    OR: [{ zohoNumber: c }, { referenceNumber: c }, { bookingStage: { booking: { OR: [{ oemBookingId: c }, { publicId: c }] } } }, { payment: { razorpayPaymentId: c } }, { dealer: { OR: [{ name: c }, { dealerCode: c }] } }],
   };
   const dealerWhere: Prisma.DealerWhereInput = {
     ...(ids ? { oemId: { in: ids } } : {}),
@@ -53,8 +55,8 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
   const [bookings, bookingCount, invoices, invoiceCount, dealers, dealerCount] = await Promise.all([
     noBookings ? [] : prisma.booking.findMany({ where: bookingWhere, take: limit, orderBy: { updatedAt: 'desc' }, include: { dealer: { select: { name: true } }, chargerSku: { select: { skuCode: true } } } }),
     noBookings ? 0 : prisma.booking.count({ where: bookingWhere }),
-    noInvoices ? [] : prisma.invoice.findMany({ where: invoiceWhere, take: limit, orderBy: { createdAt: 'desc' }, include: { dealer: { select: { name: true } }, bookingStage: { select: { stage: true, booking: { select: { oemBookingId: true, publicId: true } } } } } }),
-    noInvoices ? 0 : prisma.invoice.count({ where: invoiceWhere }),
+    noInvoices ? [] : prisma.zohoDocument.findMany({ where: invoiceWhere, take: limit, orderBy: { createdAt: 'desc' }, include: { dealer: { select: { name: true } }, bookingStage: { select: { stage: true, booking: { select: { oemBookingId: true, publicId: true } } } } } }),
+    noInvoices ? 0 : prisma.zohoDocument.count({ where: invoiceWhere }),
     noBookings ? [] : prisma.dealer.findMany({ where: dealerWhere, take: limit, orderBy: { name: 'asc' }, include: { oem: { select: { name: true } } } }),
     noBookings ? 0 : prisma.dealer.count({ where: dealerWhere }),
   ]);
@@ -78,9 +80,9 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
         total: invoiceCount,
         items: invoices.map((i) => ({
           id: i.id,
-          title: i.invoiceNumber,
-          subtitle: `${i.bookingStage.booking.oemBookingId} • ${i.dealer.name} • ₹${(toPaise(i.totalPaise) / 100).toLocaleString('en-IN')}`,
-          href: `/invoices?q=${encodeURIComponent(i.invoiceNumber)}`,
+          title: invoiceLabel(i),
+          subtitle: `${i.bookingStage?.booking.oemBookingId ?? ''} • ${i.dealer.name} • ₹${(toPaise(i.amountPaise) / 100).toLocaleString('en-IN')}`,
+          href: `/invoices?q=${encodeURIComponent(i.zohoNumber ?? i.referenceNumber ?? '')}`,
         })),
       }]),
       ...(noBookings

@@ -1,13 +1,12 @@
 /**
- * Step 5h phase B: per-OEM email templates (sender name, logo, support contact), per-OEM invoice
- * numbering with the collision check, OEM users and BrightBlu users managed by the Admin.
+ * Step 5h phase B: per-OEM email templates (sender name, logo, support contact),
+ * OEM users and BrightBlu users managed by the Admin.
  */
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/db.js';
 import { getEmailSender, LOGO_CID, setEmailSender, type EmailSender, type OutgoingEmail } from '../src/services/email.js';
-import { patternsCollide } from '../src/services/invoiceNumber.js';
 import { createDealer, HONDA_OEM_ID, resetDb, seedPricing, userWithCookie } from './helpers.js';
 
 const app = createApp();
@@ -28,7 +27,7 @@ beforeAll(async () => {
 afterAll(() => setEmailSender(original));
 
 describe('email templates per OEM', () => {
-  it('a new OEM gets copies of the current global default templates and the default invoice pattern', async () => {
+  it('a new OEM gets copies of the current global default templates', async () => {
     const defaults = await request(app).get('/api/v1/settings').set('Cookie', as('ADMIN'));
     const templates = { ...defaults.body.email.templates, RECEIPT: { subject: 'Re: {thread_subject}', body: 'Edited default receipt {invoice_number}.', keepInThread: true } };
     await request(app).put('/api/v1/settings/email').set('Cookie', as('ADMIN')).send({ supportContact: 'help@brightblu.test', templates }).expect(200);
@@ -37,10 +36,9 @@ describe('email templates per OEM', () => {
     const rows = await prisma.oemEmailTemplate.findMany({ where: { oemId: kia.body.id } });
     expect(rows).toHaveLength(7);
     expect(rows.find((r) => r.templateKey === 'RECEIPT')!.body).toBe('Edited default receipt {invoice_number}.');
-    expect((await prisma.oemInvoiceSettings.findUniqueOrThrow({ where: { oemId: kia.body.id } })).pattern).toBe('{BRAND}/{CLIENT}/{FY}/{SEQ:4}');
     const detail = await request(app).get(`/api/v1/oems/${kia.body.id}`).set('Cookie', as('ADMIN'));
     const items = detail.body.checklist.items as { key: string; ok: boolean }[];
-    expect(items.filter((i) => i.ok).map((i) => i.key)).toEqual(['invoice_code', 'invoice_pattern', 'email_templates']);
+    expect(items.filter((i) => i.ok).map((i) => i.key)).toEqual(['invoice_code', 'email_templates']);
     // A missing template blocks the unlock.
     await prisma.oemEmailTemplate.delete({ where: { oemId_templateKey: { oemId: kia.body.id, templateKey: 'RECEIPT' } } });
     const after = await request(app).get(`/api/v1/oems/${kia.body.id}`).set('Cookie', as('ADMIN'));
@@ -78,39 +76,6 @@ describe('email templates per OEM', () => {
     expect(t.body).toMatchObject({ ok: true, emails: 2 });
     expect(sent.slice(before).map((m) => m.fromName)).toEqual(['Honda Home Charging – BrightBlu', 'Honda Home Charging – BrightBlu']);
     expect((await request(app).put(`/api/v1/oems/${HONDA_OEM_ID}/email`).set('Cookie', as('MANAGER')).send({ senderName: null, showLogo: false, templates: {} })).status).toBe(403);
-  });
-});
-
-describe('invoice numbering per OEM', () => {
-  it('detects patterns that could produce the same number', () => {
-    expect(patternsCollide({ pattern: '{BRAND}/{CLIENT}/{FY}/{SEQ:4}', client: 'HD' }, { pattern: 'BB/HD/{FY}/{SEQ:4}', client: 'HY' }, 'BB')).toBe(true);
-    expect(patternsCollide({ pattern: '{BRAND}/{CLIENT}/{FY}/{SEQ:4}', client: 'HD' }, { pattern: '{BRAND}/{CLIENT}/{FY}/{SEQ:4}', client: 'HY' }, 'BB')).toBe(false);
-    // A fixed digit can meet a sequence digit: X1 + 23 vs X + 123.
-    expect(patternsCollide({ pattern: 'X1{SEQ:2}/{FY}', client: 'A' }, { pattern: 'X{SEQ:3}/{FY}', client: 'B' }, 'BB')).toBe(true);
-    expect(patternsCollide({ pattern: '{CLIENT}/{FY}/{SEQ:4}', client: 'HD' }, { pattern: '{CLIENT}/{FY}/{SEQ:5}', client: 'HD' }, 'BB')).toBe(false); // different length
-  });
-
-  it('rejects a pattern that clashes with another OEM or has nothing unique; saves a good one with history', async () => {
-    const kia = (await prisma.oem.findUniqueOrThrow({ where: { code: 'KIA' } })).id;
-    const url = `/api/v1/oems/${kia}/invoice-settings`;
-    const clash = await request(app).put(url).set('Cookie', as('ADMIN')).send({ pattern: 'BB/HD/{FY}/{SEQ:4}' });
-    expect(clash.status).toBe(422);
-    expect(clash.body.error.details.clashes).toEqual(['Honda']);
-    const generic = await request(app).put(url).set('Cookie', as('ADMIN')).send({ pattern: '{BRAND}/{FY}/{SEQ:4}' });
-    expect(generic.status).toBe(422);
-    expect(generic.body.error.message).toMatch(/\{CLIENT\} or fixed text/);
-    const ok = await request(app).put(url).set('Cookie', as('ADMIN')).send({ pattern: 'KIA/{FY}/{SEQ:4}' });
-    expect(ok.status).toBe(200);
-    expect(ok.body).toMatchObject({ pattern: 'KIA/{FY}/{SEQ:4}', version: 2, check: { ok: true } });
-    expect(ok.body.nextNumber).toMatch(/^KIA\/\d{2}-\d{2}\/0001$/);
-    expect(await prisma.settingsHistory.count({ where: { key: `oem:${kia}:invoice_pattern` } })).toBe(1);
-    // Changing the client code may not create a clash either.
-    expect((await request(app).put(`/api/v1/oems/${HONDA_OEM_ID}/invoice-settings`).set('Cookie', as('ADMIN')).send({ pattern: '{CLIENT}/{FY}/{SEQ:4}' })).status).toBe(200);
-    const rename = await request(app).patch(`/api/v1/oems/${kia}`).set('Cookie', as('ADMIN')).send({ invoiceClientCode: 'KI' });
-    expect(rename.status).toBe(200);
-    await request(app).put(url).set('Cookie', as('ADMIN')).send({ pattern: '{CLIENT}/{FY}/{SEQ:4}' }).expect(200);
-    const toHd = await request(app).patch(`/api/v1/oems/${kia}`).set('Cookie', as('ADMIN')).send({ invoiceClientCode: 'HDX' });
-    expect(toHd.status).toBe(200); // HDX/26-27/0001 is longer than HD/26-27/0001: no clash
   });
 });
 

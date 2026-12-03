@@ -21,7 +21,7 @@ import { Login } from './pages/Login';
 import { Placeholder } from './pages/Placeholder';
 
 /** OEM settings tabs (any of them opens the page). */
-const OEM_SETTINGS_PERMS = ['settings.oems', 'settings.pricing', 'settings.invoice_format', 'settings.email_templates', 'settings.dealers', 'settings.users'];
+const OEM_SETTINGS_PERMS = ['settings.oems', 'settings.pricing', 'settings.email_templates', 'settings.dealers', 'settings.users'];
 
 /** Staff and OEM users start on the Dashboard; dealer users on the dealer portal. */
 function Home() {

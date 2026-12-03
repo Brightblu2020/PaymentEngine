@@ -39,7 +39,6 @@ const STATUS_TONE = { DRAFT: 'warning', ACTIVE: 'success', SUSPENDED: 'danger' }
 const TABS = [
   { key: 'profile', label: 'Profile', icon: 'badge', perm: 'settings.oems' },
   { key: 'pricing', label: 'Pricing', icon: 'payments', perm: 'settings.pricing' },
-  { key: 'invoice', label: 'Invoice numbering', icon: 'tag', perm: 'settings.invoice_format' },
   { key: 'email', label: 'Email templates', icon: 'mail', perm: 'settings.email_templates' },
   { key: 'dealers', label: 'Dealers', icon: 'storefront', perm: 'settings.dealers' },
   { key: 'skus', label: 'Charger SKUs', icon: 'ev_station', perm: 'settings.oems' },
@@ -173,8 +172,8 @@ function CreateOem({ onClose, onCreated }: { onClose: () => void; onCreated: (o:
       <div className="flex flex-col gap-space-md">
         <Input id="oemName" label="Name" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} error={err.name} placeholder="Hyundai" />
         <Input id="oemCode" label="Code" required value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })} error={err.code} placeholder="HYUNDAI" />
-        <Input id="oemClient" label="Invoice client code" required value={f.invoiceClientCode} onChange={(e) => setF({ ...f, invoiceClientCode: e.target.value.toUpperCase() })} error={err.invoiceClientCode} placeholder="HY" />
-        <p className="-mt-space-sm font-body-sm text-body-sm text-outline">{'{CLIENT}'} in the invoice number. The OEM starts with the pattern BB/{f.invoiceClientCode || 'XX'}/{'{FY}'}/0001 and copies of the default email templates.</p>
+        <Input id="oemClient" label="Client code" required value={f.invoiceClientCode} onChange={(e) => setF({ ...f, invoiceClientCode: e.target.value.toUpperCase() })} error={err.invoiceClientCode} placeholder="HY" />
+        <p className="-mt-space-sm font-body-sm text-body-sm text-outline">Short code of the OEM (e.g. HY). Document numbers come from Zoho Books. The OEM starts with copies of the default email templates.</p>
         <Input id="oemSupport" label="Support contact (optional)" value={f.supportContact} onChange={(e) => setF({ ...f, supportContact: e.target.value })} placeholder="Overrides the global contact in this OEM's emails" />
       </div>
     </Dialog>
@@ -186,7 +185,7 @@ function CreateOem({ onClose, onCreated }: { onClose: () => void; onCreated: (o:
 type Act = (fn: () => Promise<unknown>, ok: string, after?: () => void) => Promise<void>;
 
 /**
- * OEM settings (Admin): Profile · Pricing · Invoice numbering · Email templates · Dealers · Charger SKUs · Users.
+ * OEM settings (Admin): Profile · Pricing · Email templates · Dealers · Charger SKUs · Users.
  * With ?setup=1 it is the new-OEM wizard: the same steps in order, then a review with the unlock checklist.
  */
 export function OemSettings() {
@@ -303,7 +302,6 @@ export function OemSettings() {
 
       {tab === 'profile' && <ProfileTab d={d} busy={busy} act={act} />}
       {tab === 'pricing' && <PricingTab d={d} busy={busy} act={act} />}
-      {tab === 'invoice' && <InvoiceTab oem={o} onChanged={load} />}
       {tab === 'email' && <EmailTab oem={o} onChanged={load} />}
       {tab === 'dealers' && <DealerMaster oem={o} onImported={load} />}
       {tab === 'skus' && <SkusTab oem={o} onChanged={load} />}
@@ -401,8 +399,8 @@ function ProfileTab({ d, busy, act }: { d: OemDetail; busy: boolean; act: Act })
         <span className="font-label-caps text-label-caps text-on-surface-variant">PROFILE</span>
         <Input id="setupName" label="Name" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         <Input id="setupCode" label="Code" value={o.code} readOnly />
-        <Input id="setupClient" label="Invoice client code ({CLIENT})" required value={f.invoiceClientCode} readOnly={d.invoiceCodeLocked} onChange={(e) => setF({ ...f, invoiceClientCode: e.target.value.toUpperCase() })} />
-        <p className="-mt-space-sm font-body-sm text-body-sm text-outline">{d.invoiceCodeLocked ? 'Locked: invoices already use it.' : 'Used by {CLIENT} in the invoice pattern (Invoice numbering tab).'}</p>
+        <Input id="setupClient" label="Client code" required value={f.invoiceClientCode} readOnly={d.invoiceCodeLocked} onChange={(e) => setF({ ...f, invoiceClientCode: e.target.value.toUpperCase() })} />
+        <p className="-mt-space-sm font-body-sm text-body-sm text-outline">{d.invoiceCodeLocked ? 'Locked: Zoho documents already exist for this OEM.' : 'Short code of the OEM. Document numbers come from Zoho Books.'}</p>
         <Input id="setupSupport" label="Support contact (email footer, optional)" value={f.supportContact} onChange={(e) => setF({ ...f, supportContact: e.target.value })} placeholder="Empty = the global support contact" />
         <div className="flex justify-end">
           <Button
@@ -485,132 +483,6 @@ function PricingTab({ d, busy, act }: { d: OemDetail; busy: boolean; act: Act })
         </Button>
       </div>
     </Card>
-  );
-}
-
-type InvoiceSettings = {
-  pattern: string | null;
-  version: number | null;
-  updatedAt: string | null;
-  updatedBy: string | null;
-  brand: string;
-  client: string;
-  currentFy: string;
-  nextNumber: string | null;
-  check: { ok: boolean; errors: string[]; example: string; maxLength: number } | null;
-  otherOems: { name: string; pattern: string; client: string }[];
-};
-const TOKEN = /\{(BRAND|CLIENT|FY|SEQ:(\d))\}/g;
-const render = (p: string, v: { brand: string; client: string; fy: string; seq: number }) =>
-  p.replace(TOKEN, (_m, tok: string, n?: string) => (tok === 'BRAND' ? v.brand : tok === 'CLIENT' ? v.client : tok === 'FY' ? v.fy : String(v.seq).padStart(Number(n), '0')));
-
-/** Pattern with {BRAND} {CLIENT} {FY} {SEQ:n}; the server also checks it can never produce another OEM's number. */
-function InvoiceTab({ oem, onChanged }: { oem: Oem; onChanged: () => void }) {
-  const [s, setS] = useState<InvoiceSettings | null>(null);
-  const [pattern, setPattern] = useState('');
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    api<InvoiceSettings>(`/oems/${oem.id}/invoice-settings`)
-      .then((r) => {
-        setS(r);
-        setPattern(r.pattern ?? '{BRAND}/{CLIENT}/{FY}/{SEQ:4}');
-      })
-      .catch((e: Error) => setMsg({ ok: false, text: e.message }));
-  }, [oem.id]);
-
-  const local = useMemo(() => {
-    if (!s) return null;
-    const errors: string[] = [];
-    const seq = [...pattern.matchAll(/\{SEQ:(\d)\}/g)];
-    if (seq.length !== 1) errors.push('Needs exactly one {SEQ:n}');
-    if (!pattern.includes('{FY}')) errors.push('Needs {FY}');
-    const fixed = pattern.replace(TOKEN, '');
-    if (/[{}]/.test(fixed)) errors.push('Unknown token');
-    else if (!/^[A-Za-z0-9/_-]*$/.test(fixed)) errors.push('Fixed text: letters, digits, / - _ only');
-    if (!pattern.includes('{CLIENT}') && !/[A-Za-z0-9]/.test(fixed)) errors.push('Add {CLIENT} or fixed text unique to this OEM');
-    const digits = Number(seq[0]?.[1] ?? 0);
-    const longest = render(pattern, { brand: s.brand, client: s.client, fy: s.currentFy, seq: digits ? 10 ** digits - 1 : 0 });
-    if (longest.length > 16) errors.push(`Too long: ${longest.length} characters (max 16)`);
-    return { errors, example: render(pattern, { brand: s.brand, client: s.client, fy: s.currentFy, seq: 1 }), length: longest.length };
-  }, [pattern, s]);
-
-  if (!s || !local) return <p className="font-data-mono text-data-mono text-on-surface-variant">{msg?.text ?? 'Loading…'}</p>;
-  const save = async () => {
-    setBusy(true);
-    setMsg(null);
-    try {
-      const r = await api<InvoiceSettings>(`/oems/${oem.id}/invoice-settings`, { method: 'PUT', body: JSON.stringify({ pattern: pattern.trim() }) });
-      setS(r);
-      setMsg({ ok: true, text: `Saved (version ${r.version}). New invoices use it; the ${r.currentFy} counter continues.` });
-      onChanged();
-    } catch (e) {
-      setMsg({ ok: false, text: errText(e, 'Could not save') });
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="grid grid-cols-1 xl:grid-cols-[2fr_1fr] gap-space-lg">
-      <Card className="p-space-lg flex flex-col gap-space-md">
-        <div className="flex items-center justify-between">
-          <span className="font-label-caps text-label-caps text-on-surface-variant">{oem.name.toUpperCase()} INVOICE NUMBERING</span>
-          {s.version != null && <StatusChip tone="primary">VERSION {s.version}</StatusChip>}
-        </div>
-        <Banner msg={msg} />
-        <Input id="invPattern" label="Pattern" value={pattern} onChange={(e) => setPattern(e.target.value)} error={local.errors[0]} />
-        <div className="flex flex-wrap gap-1">
-          {['{BRAND}', '{CLIENT}', '{FY}', '{SEQ:4}', '/', '-'].map((t) => (
-            <button key={t} type="button" onClick={() => setPattern((p) => p + t)} className="px-2 py-0.5 rounded bg-surface-container-high text-secondary font-data-mono text-data-mono">
-              {t}
-            </button>
-          ))}
-        </div>
-        <div className="bg-surface-container-lowest rounded-xl p-space-md font-data-mono text-data-mono text-on-surface flex flex-col gap-1">
-          <span className="font-label-caps text-label-caps text-secondary">PREVIEW (FY {s.currentFy})</span>
-          <span>First number: {local.example}</span>
-          <span className={local.length > 16 ? 'text-error' : 'text-on-surface-variant'}>Longest: {local.length} / 16 characters</span>
-          {s.nextNumber && <span className="text-on-surface-variant">Next with the saved pattern: {s.nextNumber}</span>}
-          <span className="text-on-surface-variant">
-            {'{BRAND}'} = {s.brand} (global) • {'{CLIENT}'} = {s.client} (Profile)
-          </span>
-        </div>
-        {local.errors.length > 1 && (
-          <ul className="font-body-sm text-body-sm text-error">
-            {local.errors.slice(1).map((e) => (
-              <li key={e}>{e}</li>
-            ))}
-          </ul>
-        )}
-        <p className="font-body-sm text-body-sm text-on-surface-variant">A change applies to new invoices only. The counter per FY never resets on a change and restarts on 1 April. All invoices go out under BrightBlu's one GSTIN, so the server rejects a pattern that could produce another OEM's number.</p>
-        <div className="flex justify-end">
-          <Button variant="primary" icon="save" disabled={busy || local.errors.length > 0 || pattern.trim() === s.pattern} onClick={save}>
-            Save pattern
-          </Button>
-        </div>
-        {s.updatedAt && (
-          <span className="font-data-mono text-data-mono text-outline">
-            Last change {formatDateTime(s.updatedAt)}
-            {s.updatedBy ? ` by ${s.updatedBy}` : ''}
-          </span>
-        )}
-      </Card>
-      <Card className="p-space-lg flex flex-col gap-space-sm">
-        <span className="font-label-caps text-label-caps text-on-surface-variant">OTHER OEMS (MUST NOT OVERLAP)</span>
-        {s.otherOems.length === 0 ? (
-          <p className="font-body-sm text-body-sm text-outline">No other OEMs.</p>
-        ) : (
-          s.otherOems.map((x) => (
-            <div key={x.name} className="flex flex-col">
-              <span className="font-label-ui text-label-ui text-on-surface">{x.name}</span>
-              <span className="font-data-mono text-data-mono text-on-surface-variant">
-                {x.pattern} → {render(x.pattern, { brand: s.brand, client: x.client, fy: s.currentFy, seq: 1 })}
-              </span>
-            </div>
-          ))
-        )}
-      </Card>
-    </div>
   );
 }
 

@@ -1,3 +1,4 @@
+import { INVOICE_OF_ALLOCATION, invoiceLabel } from './invoices.js';
 import type { Prisma, ReconRunType, Role } from '@prisma/client';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
@@ -102,7 +103,7 @@ export async function runReconciliation(input: { type: ReconRunType; from: Date;
     // 2) Amount checks on payments we know.
     const dbPayments = await prisma.payment.findMany({
       where: { createdAt: { gte: input.from, lt: input.to }, status: { not: 'FAILED' } },
-      include: { paymentRequest: true, bookingStage: true, allocations: { include: { invoice: true, bookingStage: true } } },
+      include: { paymentRequest: true, bookingStage: true, allocations: { include: { zohoDocuments: INVOICE_OF_ALLOCATION, bookingStage: true } } },
     });
     const rzpById = new Map(rzpBefore.map((p) => [p.id, p]));
     let matched = 0;
@@ -118,8 +119,9 @@ export async function runReconciliation(input: { type: ReconRunType; from: Date;
       const age = now - (p.capturedAt ?? p.createdAt).getTime();
       // Invoices and receipts are per allocation (one per paid request, also inside a bulk payment).
       for (const a of p.allocations) {
-        if ((!a.invoice || !a.invoice.pdfPath) && age > INVOICE_GRACE_MS) {
-          issues.push({ kind: 'INVOICE_MISSING', bookingId: a.bookingStage.bookingId, razorpayId: p.razorpayPaymentId, expected: { invoice: 'with PDF' }, actual: { invoice: a.invoice ? `${a.invoice.invoiceNumber} without PDF` : null, allocationId: a.id } });
+        const inv = a.zohoDocuments[0];
+        if ((!inv || !inv.pdfPath) && age > INVOICE_GRACE_MS) {
+          issues.push({ kind: 'INVOICE_MISSING', bookingId: a.bookingStage.bookingId, razorpayId: p.razorpayPaymentId, expected: { invoice: 'with PDF' }, actual: { invoice: inv ? `${invoiceLabel(inv)} without PDF` : null, allocationId: a.id } });
         }
         if (a.paymentRequestId && age > RECEIPT_GRACE_MS) {
           const receipt = await prisma.emailLog.count({ where: { paymentRequestId: a.paymentRequestId, template: 'RECEIPT', status: 'SENT' } });

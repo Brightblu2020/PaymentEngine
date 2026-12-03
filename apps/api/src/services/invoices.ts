@@ -1,17 +1,16 @@
 import type { StageType } from '@prisma/client';
 import PDFDocument from 'pdfkit';
 import { prisma } from '../lib/db.js';
+import { financialYear, istDate } from '../lib/fy.js';
 import { toPaise } from '../lib/money.js';
 import { invoiceSkuText } from './charger-sku.mapper.js';
 import { formatInr } from './email.js';
 import { sendBookingEmail } from './emailThread.js';
 import { gstBreakdown } from './gst.js';
-import { nextInvoiceNumber } from './invoiceNumber.js';
 import { companyStateCode, dealerStateCode, getCompany, getGstRules, splitGst } from './company.js';
 import { enqueueJob } from './jobs.js';
 import { STAGE_LABEL } from './paymentRequests.js';
 import { readStored, saveFile } from './storage.js';
-import { zoho } from './zoho/index.js';
 
 const RECEIPT_GRACE_MS = 30 * 60 * 1000;
 const inr = (paise: number) => `Rs. ${new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(paise / 100)}`;
@@ -27,19 +26,37 @@ export async function resolveAllocationId(ref: string, db: Pick<typeof prisma, '
   return first?.id ?? null;
 }
 
-/** Job CREATE_INVOICE (ref = allocation id). Idempotent: one invoice per allocation, from the booking's OEM series. */
+/** Display number of a tax invoice: Zoho's number, else the old custom number of a migrated row, else pending. */
+export function invoiceLabel(d: { zohoNumber: string | null; rawResponse?: unknown; publicId?: string }) {
+  if (d.zohoNumber) return d.zohoNumber;
+  const legacy = (d.rawResponse as { legacyInvoiceNumber?: string } | null)?.legacyInvoiceNumber;
+  return legacy ?? 'Pending Zoho number';
+}
+
+/** Prisma include for an allocation's tax invoice: `zohoDocuments: INVOICE_OF_ALLOCATION` → `[0]`. */
+export const INVOICE_OF_ALLOCATION = { where: { type: 'INVOICE' as const }, orderBy: { createdAt: 'asc' as const }, take: 1 };
+
+/** The tax invoice row of one allocation (zoho_documents, type INVOICE), if any. */
+export const invoiceOfAllocation = (allocationId: string, db: Pick<typeof prisma, 'zohoDocument'> = prisma) =>
+  db.zohoDocument.findFirst({ where: { type: 'INVOICE', paymentAllocationId: allocationId }, orderBy: { createdAt: 'asc' } });
+
+/**
+ * Job CREATE_INVOICE (ref = allocation id). Idempotent: one tax invoice row per allocation (advisory lock).
+ * Numbers come only from Zoho (Step 6a); until Step 6c creates it in Zoho from the quote, the row stays
+ * PENDING with no number and the PDF is a placeholder.
+ */
 export async function createInvoiceForPayment(ref: string) {
   const allocationId = await resolveAllocationId(ref);
   if (!allocationId) return;
-  const invoiceId = await prisma.$transaction(async (tx) => {
-    const existing = await tx.invoice.findUnique({ where: { allocationId } });
-    if (existing) return existing.status === 'PENDING' && !existing.zohoInvoiceId ? existing.id : null;
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`invoice:${allocationId}`}))`;
+    if (await invoiceOfAllocation(allocationId, tx)) return;
     const a = await tx.paymentAllocation.findUniqueOrThrow({
       where: { id: allocationId },
       include: { payment: true, paymentRequest: true, bookingStage: { include: { booking: { include: { dealer: true } } } } },
     });
-    if (a.payment.status === 'FAILED') return null;
-    const oemId = a.bookingStage.booking.oemId;
+    if (a.payment.status === 'FAILED') return;
+    const booking = a.bookingStage.booking;
     const total = toPaise(a.amountPaise);
     const req = a.paymentRequest;
     // Use the GST snapshot saved on the request; fall back to the stage settings.
@@ -47,67 +64,44 @@ export async function createInvoiceForPayment(ref: string) {
       req?.taxablePaise != null && toPaise(req.amountPaise) === total
         ? toPaise(req.taxablePaise)
         : gstBreakdown(total, Number(req?.gstRate ?? a.bookingStage.gstRate), 'INCLUSIVE').taxablePaise;
-    const dealer = a.bookingStage.booking.dealer;
+    const dealer = booking.dealer;
     const split = splitGst(total - taxable, dealerStateCode(dealer), await companyStateCode(tx));
-    const num = await nextInvoiceNumber(tx, a.payment.capturedAt ?? a.payment.createdAt, oemId);
+    const paidAt = a.payment.capturedAt ?? a.payment.createdAt;
 
-    const inv = await tx.invoice.create({
+    const inv = await tx.zohoDocument.create({
       data: {
-        invoiceNumber: num.invoiceNumber,
-        oemId,
-        fy: num.fy,
-        seq: num.seq,
-        bookingStageId: a.bookingStageId,
-        paymentId: a.paymentId,
-        allocationId,
-        dealerId: dealer.id,
+        type: 'INVOICE',
+        status: 'PENDING',
+        documentDate: istDate(paidAt),
+        amountPaise: BigInt(total),
         taxablePaise: BigInt(taxable),
         cgstPaise: BigInt(split.cgstPaise),
         sgstPaise: BigInt(split.sgstPaise),
         igstPaise: BigInt(split.igstPaise),
-        totalPaise: BigInt(total),
-        status: 'PENDING',
-        formatVersion: num.formatVersion,
+        oemId: booking.oemId,
+        dealerId: dealer.id,
+        bookingId: booking.id,
+        bookingStageId: a.bookingStageId,
+        paymentRequestId: req?.id ?? null,
+        paymentId: a.paymentId,
+        paymentAllocationId: allocationId,
+        referenceNumber: req?.publicId ?? null,
       },
     });
-    await tx.auditLog.create({ data: { action: 'INVOICE_CREATED', entityType: 'invoice', entityId: inv.id, after: { invoiceNumber: inv.invoiceNumber, paymentId: a.paymentId, allocationId, totalPaise: total, formatVersion: num.formatVersion } } });
+    await tx.auditLog.create({ data: { action: 'INVOICE_CREATED', entityType: 'zoho_document', entityId: inv.id, after: { type: 'INVOICE', paymentId: a.paymentId, allocationId, totalPaise: total, referenceNumber: inv.referenceNumber } } });
     await enqueueJob(tx, 'SAVE_PDF', inv.id);
-    return inv.id;
   });
-  if (invoiceId) await pushInvoiceToZoho(invoiceId);
 }
 
 /** Invoice line text. The Installation Kit line names the charger (SKU); the Survey line does not. */
 export const invoiceLineDescription = (stage: StageType, base: string, chargerSkuName: string | null | undefined) =>
   stage === 'INSTALLATION_KIT' && chargerSkuName ? `${base} - ${chargerSkuName}` : base;
 
-/** Creates the invoice in Zoho Books through the adapter. Mock: no-op, invoice stays PENDING. */
-async function pushInvoiceToZoho(invoiceId: string) {
-  const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { oem: true, dealer: true, payment: true, allocation: true, bookingStage: { include: { booking: { include: { chargerSku: true } } } } } });
-  const { zohoInvoiceId } = await zoho().createInvoice({
-    invoiceNumber: inv.invoiceNumber,
-    date: inv.createdAt,
-    oem: { name: inv.oem.name, code: inv.oem.code, invoiceClientCode: inv.oem.invoiceClientCode },
-    dealer: { name: inv.dealer.name, gstin: inv.dealer.gstin, state: inv.dealer.state, emails: inv.dealer.emails },
-    lineDescription: invoiceLineDescription(inv.bookingStage.stage, `${inv.oem.name} ${STAGE_LABEL[inv.bookingStage.stage]} - booking ${inv.bookingStage.booking.oemBookingId}`, invoiceSkuText(inv.bookingStage.booking.chargerSku)),
-    taxablePaise: toPaise(inv.taxablePaise),
-    cgstPaise: toPaise(inv.cgstPaise),
-    sgstPaise: toPaise(inv.sgstPaise),
-    igstPaise: toPaise(inv.igstPaise),
-    totalPaise: toPaise(inv.totalPaise),
-    payment: { razorpayPaymentId: inv.payment.razorpayPaymentId, amountPaise: toPaise(inv.allocation.amountPaise), date: inv.payment.capturedAt ?? inv.payment.createdAt },
-  });
-  if (zohoInvoiceId) {
-    await prisma.$transaction([
-      prisma.invoice.update({ where: { id: invoiceId }, data: { zohoInvoiceId, status: 'CREATED', lastError: null } }),
-      prisma.auditLog.create({ data: { action: 'INVOICE_SYNCED_TO_ZOHO', entityType: 'invoice', entityId: invoiceId, after: { zohoInvoiceId } } }),
-    ]);
-  }
-}
-
-/** Placeholder PDF until Zoho provides the real one (Step 4). */
+/** Placeholder PDF until Step 6c creates the tax invoice in Zoho and uses Zoho's PDF. */
 async function renderInvoicePdf(invoiceId: string): Promise<Buffer> {
-  const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { oem: true, dealer: true, bookingStage: { include: { booking: { include: { chargerSku: true } } } }, payment: true } });
+  const inv = await prisma.zohoDocument.findUniqueOrThrow({ where: { id: invoiceId }, include: { oem: true, dealer: true, bookingStage: { include: { booking: { include: { chargerSku: true } } } }, payment: true } });
+  if (!inv.bookingStage || !inv.payment) throw new Error(`Tax invoice ${invoiceId} has no stage or payment`);
+  const stageRow = inv.bookingStage;
   const doc = new PDFDocument({ size: 'A4', margin: 50 });
   const chunks: Buffer[] = [];
   doc.on('data', (c: Buffer) => chunks.push(c));
@@ -121,11 +115,11 @@ async function renderInvoicePdf(invoiceId: string): Promise<Buffer> {
   if (company.gstin) doc.text(`GSTIN: ${company.gstin}  PAN: ${company.pan}`);
   if (company.address) doc.text([company.address, company.city, company.pincode].filter(Boolean).join(', '));
   doc.text(`State: ${company.stateName} (${company.stateCode})  Reverse charge: No`).moveDown();
-  doc.text(`Invoice number: ${inv.invoiceNumber}`).text(`Date: ${inv.createdAt.toISOString().slice(0, 10)}`).text(`Booking: ${inv.bookingStage.booking.oemBookingId} (${inv.bookingStage.booking.publicId}) • OEM: ${inv.oem.name}`).moveDown();
+  doc.text(`Invoice number: ${invoiceLabel(inv)}`).text(`Date: ${(inv.documentDate ?? inv.createdAt).toISOString().slice(0, 10)}`).text(`Reference: ${inv.referenceNumber ?? '-'}`).text(`Booking: ${stageRow.booking.oemBookingId} (${stageRow.booking.publicId}) • OEM: ${inv.oem.name}`).moveDown();
   doc.fontSize(11).text('Bill to').fontSize(10).text(inv.dealer.name).text(inv.dealer.billingAddress ?? '').text(`GSTIN: ${inv.dealer.gstin ?? '-'}`).text(`State: ${inv.dealer.state ?? '-'}`).moveDown();
   const line = (k: string, v: string) => doc.text(k, { continued: true }).text(v, { align: 'right' });
-  const stg = inv.bookingStage.stage;
-  line(`${invoiceLineDescription(stg, rules.lineDescription[stg], invoiceSkuText(inv.bookingStage.booking.chargerSku))}${rules.sac[inv.bookingStage.stage] ? ` (SAC ${rules.sac[inv.bookingStage.stage]})` : ''} - booking ${inv.bookingStage.bookingId}${inv.bookingStage.booking.customerName ? ` (customer: ${inv.bookingStage.booking.customerName})` : ''}`, '');
+  const stg = stageRow.stage;
+  line(`${invoiceLineDescription(stg, rules.lineDescription[stg], invoiceSkuText(stageRow.booking.chargerSku))}${rules.sac[stg] ? ` (SAC ${rules.sac[stg]})` : ''} - booking ${stageRow.booking.oemBookingId}${stageRow.booking.customerName ? ` (customer: ${stageRow.booking.customerName})` : ''}`, '');
   line('Taxable value', inr(toPaise(inv.taxablePaise)));
   if (toPaise(inv.igstPaise) > 0) line('IGST 18%', inr(toPaise(inv.igstPaise)));
   else {
@@ -133,21 +127,22 @@ async function renderInvoicePdf(invoiceId: string): Promise<Buffer> {
     line('SGST 9%', inr(toPaise(inv.sgstPaise)));
   }
   doc.moveDown(0.5).fontSize(12);
-  line('Total', inr(toPaise(inv.totalPaise)));
+  line('Total', inr(toPaise(inv.amountPaise)));
   doc.moveDown().fontSize(9).fillColor('#6b7280').text(`Razorpay payment ${inv.payment.razorpayPaymentId}`);
   doc.end();
   return done;
 }
 
-/** Job SAVE_PDF (ref = invoice id). */
+/** Job SAVE_PDF (ref = zoho document id of the tax invoice). Saved under zoho/invoice/<FY>/. */
 export async function saveInvoicePdf(invoiceId: string) {
-  const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
-  const pdf = (await zoho().fetchInvoicePdf(inv.zohoInvoiceId)) ?? (await renderInvoicePdf(invoiceId));
-  const { relPath, sha256 } = await saveFile(`invoices/${inv.fy}/${inv.invoiceNumber.replace(/\//g, '-')}.pdf`, pdf);
+  const inv = await prisma.zohoDocument.findUniqueOrThrow({ where: { id: invoiceId } });
+  const pdf = await renderInvoicePdf(invoiceId);
+  const fy = financialYear(inv.documentDate ?? inv.createdAt);
+  const { relPath, sha256 } = await saveFile(`zoho/invoice/${fy}/${(inv.zohoNumber ?? inv.publicId).replace(/[/\\]/g, '-')}.pdf`, pdf);
   await prisma.$transaction(async (tx) => {
-    await tx.invoice.update({ where: { id: invoiceId }, data: { pdfPath: relPath, pdfSha256: sha256, lastError: null } });
-    await tx.auditLog.create({ data: { action: 'INVOICE_PDF_SAVED', entityType: 'invoice', entityId: invoiceId, after: { pdfPath: relPath, sha256, source: inv.zohoInvoiceId ? 'zoho' : 'placeholder' } } });
-    await enqueueJob(tx, 'SEND_RECEIPT', inv.allocationId);
+    await tx.zohoDocument.update({ where: { id: invoiceId }, data: { pdfPath: relPath, sha256, lastError: null } });
+    await tx.auditLog.create({ data: { action: 'INVOICE_PDF_SAVED', entityType: 'zoho_document', entityId: invoiceId, after: { pdfPath: relPath, sha256, source: inv.zohoId ? 'zoho' : 'placeholder' } } });
+    if (inv.paymentAllocationId) await enqueueJob(tx, 'SEND_RECEIPT', inv.paymentAllocationId);
   });
 }
 
@@ -168,24 +163,25 @@ export async function sendReceipt(ref: string) {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`receipt:${allocationId}`}))`;
       const a = await tx.paymentAllocation.findUniqueOrThrow({
         where: { id: allocationId },
-        include: { invoice: true, payment: true, paymentRequest: true, bookingStage: { include: { booking: { include: { dealer: true } } } } },
+        include: { zohoDocuments: { where: { type: 'INVOICE' }, orderBy: { createdAt: 'asc' }, take: 1 }, payment: true, paymentRequest: true, bookingStage: { include: { booking: { include: { dealer: true } } } } },
       });
       const r = a.paymentRequest;
+      const invoice = a.zohoDocuments[0] ?? null;
       if (!r) return;
       const sent = await tx.emailLog.findMany({ where: { paymentRequestId: r.id, template: { in: ['RECEIPT', 'PAYMENT_RECEIVED'] }, status: 'SENT' }, select: { template: true } });
       if (sent.some((s) => s.template === 'RECEIPT')) return;
 
       const b = a.bookingStage.booking;
-      const vars = { stage: STAGE_LABEL[a.bookingStage.stage], amount: formatInr(toPaise(a.amountPaise)), invoice_number: a.invoice?.invoiceNumber ?? '' };
-      const refs = { paymentRequestId: r.id, invoiceId: a.invoice?.id };
-      if (a.invoice?.pdfPath) {
-        const pdf = await readStored(a.invoice.pdfPath);
+      const vars = { stage: STAGE_LABEL[a.bookingStage.stage], amount: formatInr(toPaise(a.amountPaise)), invoice_number: invoice ? invoiceLabel(invoice) : '' };
+      const refs = { paymentRequestId: r.id, invoiceId: invoice?.id };
+      if (invoice?.pdfPath) {
+        const pdf = await readStored(invoice.pdfPath);
         await sendBookingEmail({
           bookingId: b.id,
           template: 'RECEIPT',
           vars,
           refs,
-          attachments: [{ filename: `${a.invoice.invoiceNumber.replace(/\//g, '-')}.pdf`, content: pdf, contentType: 'application/pdf' }],
+          attachments: [{ filename: `${invoiceLabel(invoice).replace(/[/\\ ]/g, '-')}.pdf`, content: pdf, contentType: 'application/pdf' }],
         });
         return;
       }
@@ -198,11 +194,12 @@ export async function sendReceipt(ref: string) {
   );
 }
 
-/** Retry for a FAILED or stuck invoice: queue whatever step is missing. */
+/** Retry for a FAILED or stuck tax invoice: queue whatever step is missing. */
 export async function retryInvoice(invoiceId: string) {
-  const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
+  const inv = await prisma.zohoDocument.findUniqueOrThrow({ where: { id: invoiceId } });
   await prisma.$transaction(async (tx) => {
-    await tx.invoice.update({ where: { id: invoiceId }, data: { status: 'PENDING', lastError: null } });
-    await enqueueJob(tx, inv.pdfPath ? 'SEND_RECEIPT' : 'SAVE_PDF', inv.pdfPath ? inv.allocationId : inv.id);
+    await tx.zohoDocument.update({ where: { id: invoiceId }, data: { status: 'PENDING', lastError: null } });
+    if (inv.pdfPath && inv.paymentAllocationId) await enqueueJob(tx, 'SEND_RECEIPT', inv.paymentAllocationId);
+    else await enqueueJob(tx, 'SAVE_PDF', inv.id);
   });
 }

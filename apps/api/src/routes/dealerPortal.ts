@@ -1,3 +1,4 @@
+import { INVOICE_OF_ALLOCATION, invoiceLabel } from '../services/invoices.js';
 import type { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { requirePermission } from '../auth/middleware.js';
@@ -70,7 +71,7 @@ dealerPortalRouter.post('/payment-batches', requirePermission('dealer_portal.pay
 dealerPortalRouter.get('/payment-batches/:id', requirePermission('dealer_portal.pay', 'payments.view'), validate({ params: IdParams, query: none }), async (req, res) => {
   const batch = await prisma.paymentBatch.findUnique({
     where: { id: String(req.params.id) },
-    include: { items: { include: { paymentRequest: { include: { bookingStage: { include: { booking: { select: { publicId: true, oemBookingId: true } } } } } }, allocation: { include: { invoice: { select: { id: true, invoiceNumber: true } } } } } } },
+    include: { items: { include: { paymentRequest: { include: { bookingStage: { include: { booking: { select: { publicId: true, oemBookingId: true } } } } } }, allocation: { include: { zohoDocuments: { ...INVOICE_OF_ALLOCATION, select: { id: true, zohoNumber: true, rawResponse: true } } } } } } },
   });
   if (!batch) throw new HttpError(404, 'NOT_FOUND', 'Payment not found');
   res.json({
@@ -82,7 +83,7 @@ dealerPortalRouter.get('/payment-batches/:id', requirePermission('dealer_portal.
       bookingId: i.paymentRequest.bookingStage.booking.oemBookingId,
       publicId: i.paymentRequest.bookingStage.booking.publicId,
       stage: i.paymentRequest.bookingStage.stage,
-      invoice: i.allocation?.invoice ?? null,
+      invoice: i.allocation?.zohoDocuments[0] ? { id: i.allocation.zohoDocuments[0].id, invoiceNumber: invoiceLabel(i.allocation.zohoDocuments[0]) } : null,
     })),
   });
 });
@@ -186,7 +187,7 @@ dealerPortalRouter.get('/bookings/:ref', requirePermission('bookings.view'), val
         orderBy: { stage: 'asc' },
         include: {
           paymentRequests: { orderBy: { createdAt: 'desc' } },
-          allocations: { orderBy: { createdAt: 'desc' }, include: { payment: { include: { batch: { select: { id: true, publicId: true } } } }, invoice: { select: { id: true, invoiceNumber: true, pdfPath: true } }, refunds: { orderBy: { createdAt: 'desc' } } } },
+          allocations: { orderBy: { createdAt: 'desc' }, include: { payment: { include: { batch: { select: { id: true, publicId: true } } } }, zohoDocuments: { ...INVOICE_OF_ALLOCATION, select: { id: true, zohoNumber: true, rawResponse: true, pdfPath: true } }, refunds: { orderBy: { createdAt: 'desc' } } } },
         },
       },
     },
@@ -220,7 +221,7 @@ dealerPortalRouter.get('/bookings/:ref', requirePermission('bookings.view'), val
         capturedAt: a.payment.capturedAt,
         method: a.payment.method,
         batch: a.payment.batch,
-        invoice: a.invoice ? { id: a.invoice.id, invoiceNumber: a.invoice.invoiceNumber, hasPdf: !!a.invoice.pdfPath } : null,
+        invoice: a.zohoDocuments[0] ? { id: a.zohoDocuments[0].id, invoiceNumber: invoiceLabel(a.zohoDocuments[0]), hasPdf: !!a.zohoDocuments[0].pdfPath } : null,
       })),
     })),
     timeline: timeline.sort((x, y) => y.at.getTime() - x.at.getTime()),
@@ -265,7 +266,7 @@ dealerPortalRouter.get('/payments', requirePermission('payments.view'), validate
       orderBy: { capturedAt: 'desc' },
       skip: (page - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
-      include: { batch: { select: { id: true, publicId: true, excessPaise: true } }, allocations: { include: { bookingStage: { include: { booking: { select: { publicId: true, oemBookingId: true } } } }, invoice: { select: { id: true, invoiceNumber: true } } } } },
+      include: { batch: { select: { id: true, publicId: true, excessPaise: true } }, allocations: { include: { bookingStage: { include: { booking: { select: { publicId: true, oemBookingId: true } } } }, zohoDocuments: { ...INVOICE_OF_ALLOCATION, select: { id: true, zohoNumber: true, rawResponse: true } } } } },
     }),
   ]);
   res.json({
@@ -282,7 +283,7 @@ dealerPortalRouter.get('/payments', requirePermission('payments.view'), validate
       amountPaise: toPaise(p.amountPaise),
       refundedPaise: toPaise(p.amountRefundedPaise),
       capturedAt: p.capturedAt,
-      covers: p.allocations.map((a) => ({ bookingId: a.bookingStage.booking.oemBookingId, publicId: a.bookingStage.booking.publicId, stage: a.bookingStage.stage, amountPaise: toPaise(a.amountPaise), invoice: a.invoice })),
+      covers: p.allocations.map((a) => ({ bookingId: a.bookingStage.booking.oemBookingId, publicId: a.bookingStage.booking.publicId, stage: a.bookingStage.stage, amountPaise: toPaise(a.amountPaise), invoice: a.zohoDocuments[0] ? { id: a.zohoDocuments[0].id, invoiceNumber: invoiceLabel(a.zohoDocuments[0]) } : null })),
     })),
   });
 });
@@ -298,13 +299,14 @@ const InvoiceQuery = z
   .strict();
 dealerPortalRouter.get('/invoices', requirePermission('invoices.view'), validate({ query: InvoiceQuery }), async (req, res) => {
   const q = InvoiceQuery.parse(req.query);
-  const where: Prisma.InvoiceWhereInput = {
+  const where: Prisma.ZohoDocumentWhereInput = {
+    type: 'INVOICE',
     ...(q.from || q.to ? { createdAt: { ...(q.from ? { gte: new Date(Date.parse(`${q.from}T00:00:00Z`) - IST_MS) } : {}), ...(q.to ? { lt: new Date(Date.parse(`${q.to}T00:00:00Z`) - IST_MS + DAY_MS) } : {}) } } : {}),
     ...(q.stage || q.q ? { bookingStage: { ...(q.stage ? { stage: q.stage } : {}), ...(q.q ? { booking: { OR: [{ oemBookingId: { contains: q.q, mode: 'insensitive' } }, { publicId: { contains: q.q, mode: 'insensitive' } }] } } : {}) } } : {}),
   };
   const [total, rows] = await Promise.all([
-    prisma.invoice.count({ where }),
-    prisma.invoice.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (q.page - 1) * PAGE_SIZE, take: PAGE_SIZE, include: { bookingStage: { include: { booking: { select: { publicId: true, oemBookingId: true } } } }, payment: { include: { batch: { select: { publicId: true } } } } } }),
+    prisma.zohoDocument.count({ where }),
+    prisma.zohoDocument.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (q.page - 1) * PAGE_SIZE, take: PAGE_SIZE, include: { bookingStage: { include: { booking: { select: { publicId: true, oemBookingId: true } } } }, payment: { include: { batch: { select: { publicId: true } } } } } }),
   ]);
   res.json({
     page: q.page,
@@ -312,25 +314,26 @@ dealerPortalRouter.get('/invoices', requirePermission('invoices.view'), validate
     totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
     items: rows.map((i) => ({
       id: i.id,
-      invoiceNumber: i.invoiceNumber,
-      createdAt: i.createdAt,
-      bookingId: i.bookingStage.booking.oemBookingId,
-      publicId: i.bookingStage.booking.publicId,
-      stage: i.bookingStage.stage,
+      invoiceNumber: invoiceLabel(i),
+      zohoNumber: i.zohoNumber,
+      createdAt: i.documentDate ?? i.createdAt,
+      bookingId: i.bookingStage?.booking.oemBookingId ?? '',
+      publicId: i.bookingStage?.booking.publicId ?? '',
+      stage: i.bookingStage?.stage ?? null,
       taxablePaise: toPaise(i.taxablePaise),
       gstPaise: toPaise(i.cgstPaise) + toPaise(i.sgstPaise) + toPaise(i.igstPaise),
-      totalPaise: toPaise(i.totalPaise),
+      totalPaise: toPaise(i.amountPaise),
       hasPdf: !!i.pdfPath,
-      batch: i.payment.batch,
+      batch: i.payment?.batch ?? null,
     })),
   });
 });
 
 dealerPortalRouter.get('/invoices/:id/pdf', requirePermission('invoices.download'), validate({ params: IdParams, query: none }), async (req, res) => {
-  const inv = await prisma.invoice.findUnique({ where: { id: String(req.params.id) } }); // dealer-scoped: another dealer's invoice is not found
-  if (!inv) throw new HttpError(404, 'NOT_FOUND', 'Invoice not found');
+  const inv = await prisma.zohoDocument.findUnique({ where: { id: String(req.params.id) } }); // dealer-scoped: another dealer's invoice is not found
+  if (!inv || inv.type !== 'INVOICE') throw new HttpError(404, 'NOT_FOUND', 'Invoice not found');
   if (!inv.pdfPath) throw new HttpError(409, 'PDF_NOT_READY', 'The PDF is not ready yet');
-  res.type('application/pdf').attachment(`${inv.invoiceNumber.replace(/\//g, '-')}.pdf`).send(await readStored(inv.pdfPath));
+  res.type('application/pdf').attachment(`${invoiceLabel(inv).replace(/[/\\ ]/g, '-')}.pdf`).send(await readStored(inv.pdfPath));
 });
 
 dealerPortalRouter.get('/refunds', requirePermission('refunds.view'), validate({ query: z.object({ page: Page }).strict() }), async (req, res) => {

@@ -11,7 +11,6 @@ erDiagram
   oems ||--o{ oem_charger_skus : enables
   charger_skus ||--o{ oem_charger_skus : "enabled for"
   oems ||--o| oem_pricing : "prices"
-  oems ||--o| oem_invoice_settings : "invoice pattern"
   oems ||--o{ oem_email_templates : "7 templates"
   oems ||--o{ users : "OEM users"
   dealers ||--o{ users : "dealer users (future)"
@@ -23,10 +22,11 @@ erDiagram
   booking_stages ||--o{ payment_requests : "links sent"
   booking_stages ||--o{ payments : "payments"
   payment_requests ||--o{ payments : "paid by"
-  payments ||--o| invoices : "invoiced"
-  oems ||--o{ invoices : "series BB/{CLIENT}"
-  oems ||--o{ invoice_counters : "per FY"
-  dealers ||--o{ invoices : "billed to"
+  payment_allocations ||--o{ zoho_documents : "tax invoice, payment entry"
+  payment_requests ||--o{ zoho_documents : "quote"
+  refunds ||--o{ zoho_documents : "sales return, credit note"
+  zoho_documents ||--o{ zoho_documents : "parent (chain)"
+  dealers ||--o{ zoho_documents : "billed to"
   payments ||--o{ refunds : refunded
   bookings ||--o{ follow_ups : "dealer follow-ups"
   dealers ||--o{ follow_ups : ""
@@ -47,7 +47,6 @@ erDiagram
 |---|---|
 | `oems` | Vehicle makers (Honda, Hyundai…): code, invoice client code, status DRAFT/ACTIVE/SUSPENDED, logo, support contact. |
 | `oem_pricing` | The OEM's Survey/Kit amounts and GST mode (INCLUSIVE default). Required to unlock; there are no global amounts. |
-| `oem_invoice_settings` | The OEM's invoice pattern (`{BRAND}/{CLIENT}/{FY}/{SEQ:n}` + fixed text), version, history. Must never overlap another OEM's numbers. |
 | `oem_email_templates` | The OEM's 7 dealer email templates (subject, body, keep-in-thread, version). Copied from the global defaults when the OEM is created. Sender name and logo switch are on `oems`. |
 | `dealers` | Owned by one OEM: `oem_id`, `dealer_code` (unique per OEM), GSTIN, billing address, emails, active. The same GSTIN may exist under several OEMs as separate rows. |
 | `charger_skus` | Global charger master, same data as Firestore `charger_master_data` (modelCode = sku_code). |
@@ -56,8 +55,7 @@ erDiagram
 | `booking_stages` | The two payment stages of a booking with amount, GST snapshot and status (interlock lives here). |
 | `payment_requests` | Razorpay payment links sent for a stage; `reference_id` = `<public_id>-<STAGE>-<n>`. |
 | `payments` | Captured or failed payments from webhooks/poller; refunded total. |
-| `invoices` | Tax invoices, gap-free per (OEM, FY): `BB/{CLIENT}/{FY}/{SEQ}`; PDF path; one per allocation. |
-| `invoice_counters` | Last sequence per (oem_id, fy), locked with SELECT … FOR UPDATE. |
+| `zoho_documents` | Every Zoho Books document (Step 6a): quote, tax invoice (one per allocation), customer payment, sales return, credit note, credit note refund. Numbers from Zoho auto-numbering; amounts, GST split, PDF path, links to booking/stage/request/allocation/refund and the parent document. Replaces `invoices`, `invoice_counters` and `oem_invoice_settings` (custom series retired; old rows moved with their number in `raw_response`). |
 | `refunds` | Maker-checker refunds (Manager, or the Admin who raised it: `self_approved`), per allocation (null only for bulk-payment excess). |
 | `payment_allocations` | The part of a captured payment applied to one request/stage: one per link payment, one per request in a bulk payment. Invoices, receipts and refunds are per allocation. |
 | `payment_batches` / `payment_batch_items` | A dealer's bulk payment (BTCH-…): one Razorpay Order for several open requests; items PENDING / APPLIED / EXCESS / RELEASED; 30-minute expiry. |

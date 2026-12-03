@@ -28,7 +28,7 @@ const NONE = { id: { in: [] as string[] } };
 const SCOPED: Record<string, Filter> = {
   Booking: bookingCond,
   Dealer: (s) => ({ oemId: { in: s.ids }, ...(s.dealerId ? { id: s.dealerId } : {}) }),
-  Invoice: (s) => ({ oemId: { in: s.ids }, ...(s.dealerId ? { dealerId: s.dealerId } : {}) }),
+  ZohoDocument: (s) => ({ oemId: { in: s.ids }, ...(s.dealerId ? { dealerId: s.dealerId } : {}) }),
   BookingStage: viaBooking,
   PaymentRequest: (s) => ({ bookingStage: viaBooking(s) }),
   // A link payment has its stage; a bulk payment (no stage) is reached through its allocations.
@@ -42,7 +42,7 @@ const SCOPED: Record<string, Filter> = {
   DealerImport: (s) => (s.dealerId ? NONE : { oemId: { in: s.ids } }),
 };
 /** Models created with an oem_id: a create outside the scope is refused. */
-const CREATE_CHECK = new Set(['Booking', 'Dealer', 'Invoice', 'DealerImport']);
+const CREATE_CHECK = new Set(['Booking', 'Dealer', 'ZohoDocument', 'DealerImport']);
 const WHERE_OPS = new Set(['findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'findMany', 'count', 'aggregate', 'groupBy', 'update', 'updateMany', 'delete', 'deleteMany', 'upsert']);
 
 /** Adds the filter without losing the unique keys at the top level (findUnique/update/delete need them). */

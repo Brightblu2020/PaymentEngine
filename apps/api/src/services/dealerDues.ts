@@ -1,3 +1,4 @@
+import { INVOICE_OF_ALLOCATION, invoiceLabel } from './invoices.js';
 import { Prisma, type FollowUpType, type Role } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/db.js';
@@ -203,7 +204,7 @@ export async function dealerDuesDetail(dealerId: string, oemIds: string[] | null
       where: { payment: { status: { not: 'FAILED' } }, bookingStage: { booking: { dealerId, ...scopeWhere.booking(oemIds) } } },
       orderBy: { payment: { capturedAt: 'desc' } },
       take: 10,
-      include: { payment: true, bookingStage: { select: { stage: true, booking: { select: { publicId: true, oemBookingId: true } } } }, invoice: { select: { invoiceNumber: true } } },
+      include: { payment: true, bookingStage: { select: { stage: true, booking: { select: { publicId: true, oemBookingId: true } } } }, zohoDocuments: { ...INVOICE_OF_ALLOCATION, select: { zohoNumber: true, rawResponse: true } } },
     }),
   ]);
   const DAY = 86_400_000;
@@ -241,7 +242,7 @@ export async function dealerDuesDetail(dealerId: string, oemIds: string[] | null
       stage: a.bookingStage.stage,
       amountPaise: toPaise(a.amountPaise),
       capturedAt: a.payment.capturedAt,
-      invoiceNumber: a.invoice?.invoiceNumber ?? null,
+      invoiceNumber: a.zohoDocuments[0] ? invoiceLabel(a.zohoDocuments[0]) : null,
     })),
   };
 }

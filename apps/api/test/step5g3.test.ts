@@ -59,7 +59,6 @@ beforeAll(async () => {
   U.HY_OPS = await userWithCookie('OPERATIONS', 'hy-ops@test.local');
   U.HY_ACC = await userWithCookie('ACCOUNTANT', 'hy-acc@test.local');
   hy = (await prisma.oem.create({ data: { name: 'Hyundai', code: 'HYUNDAI', invoiceClientCode: 'HY', status: 'ACTIVE', supportContact: 'hyundai-help@brightblu.test' } })).id;
-  await prisma.oemInvoiceSettings.create({ data: { oemId: hy, pattern: '{BRAND}/{CLIENT}/{FY}/{SEQ:4}' } });
   dealerId = (await createDealer({ name: 'Multi Motors', emails: ['acc@multi.example'], state: 'Maharashtra', gstin: '27AABCM1234F1Z5' }, 'HND-M-1')).id;
   hyDealerId = (await createDealer({ name: 'Multi Motors', emails: ['hy@multi.example'], state: 'Maharashtra', gstin: '27AABCM1234F1Z5' }, 'HY-M-1', hy)).id;
   await prisma.oemPricing.create({ data: { oemId: hy, surveyAmountPaise: 177000n, kitAmountPaise: 5723000n } });
@@ -89,16 +88,17 @@ describe('user OEM access', () => {
 
   it('invoices and reports are filtered; another OEM\'s invoice PDF is 403', async () => {
     const inv = await get('HY_ACC', '/invoices');
-    expect(inv.body.items.map((i: { invoiceNumber: string }) => i.invoiceNumber.slice(0, 5))).toEqual(['BB/HY']);
-    const hdInvoice = await prisma.invoice.findFirstOrThrow({ where: { oemId: HONDA_OEM_ID } });
+    expect(inv.body.items.map((i: { oem: { code: string } }) => i.oem.code)).toEqual(['HYUNDAI']);
+    expect(inv.body.items[0].invoiceNumber).toBe('Pending Zoho number');
+    const hdInvoice = await prisma.zohoDocument.findFirstOrThrow({ where: { type: 'INVOICE', oemId: HONDA_OEM_ID } });
     expect((await get('HY_ACC', `/invoices/${hdInvoice.id}/pdf`)).status).toBe(403);
     const rep = await get('HY_ACC', '/reports/collections?from=2020-01-01&to=2040-12-31');
     expect(rep.body.rows.map((r: { oem: string }) => r.oem)).toEqual(['Hyundai']);
     const all = await get('ADMIN', '/reports/collections?from=2020-01-01&to=2040-12-31');
     expect(all.body.rows.map((r: { oem: string }) => r.oem).sort()).toEqual(['Honda', 'Hyundai']);
     const csv = await get('HY_ACC', '/reports/invoices/export.csv?from=2020-01-01&to=2040-12-31');
-    expect(csv.text).toMatch(/BB\/HY/);
-    expect(csv.text).not.toMatch(/BB\/HD/);
+    expect(csv.text).toMatch(/HY-1/);
+    expect(csv.text).not.toMatch(/HD-1/);
   });
 
   it('search and the OEM list follow the access', async () => {

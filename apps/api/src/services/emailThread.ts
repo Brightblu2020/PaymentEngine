@@ -155,7 +155,7 @@ export async function sendTestThread(input: { templates: Templates; template: Te
     stage: SAMPLE_BLOCK.stageLabel,
     amount: formatInr(g.totalPaise),
     gst_breakdown: `${formatInr(g.taxablePaise)} + ${formatInr(g.gstPaise)} GST at ${g.ratePercent}%`,
-    invoice_number: 'BB/HD/26-27/0001',
+    invoice_number: 'INV-000123',
     payment_link: 'https://rzp.io/i/sample',
     refund_amount: formatInr(g.totalPaise),
     refund_id: 'rfnd_SAMPLE123',

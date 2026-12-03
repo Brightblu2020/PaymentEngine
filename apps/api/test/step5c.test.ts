@@ -147,7 +147,7 @@ describe('GST & company settings', () => {
     const raw = JSON.stringify({ event: 'payment_link.paid', payload: { payment_link: { entity: { id: req.razorpayLinkId } }, payment: { entity: { id: 'pay_gst1', amount: 177000 } } } });
     await request(app).post('/api/v1/webhooks/razorpay').set('Content-Type', 'application/json').set('X-Razorpay-Signature', signWebhook(raw, 'test_webhook_secret')).set('X-Razorpay-Event-Id', 'evt_gst1').send(raw).expect(200);
     await runDueJobs();
-    const inv = await prisma.invoice.findFirstOrThrow({ where: { payment: { razorpayPaymentId: 'pay_gst1' } } });
+    const inv = await prisma.zohoDocument.findFirstOrThrow({ where: { type: 'INVOICE', payment: { razorpayPaymentId: 'pay_gst1' } } });
     expect([Number(inv.cgstPaise), Number(inv.sgstPaise), Number(inv.igstPaise)]).toEqual([0, 0, 27000]);
   });
 });

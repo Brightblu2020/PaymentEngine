@@ -1,11 +1,10 @@
 /**
- * Step 5g phase 1: uuid booking keys, public_id, oem_booking_id unique per OEM, invoice series per OEM.
+ * Step 5g phase 1: uuid booking keys, public_id, oem_booking_id unique per OEM.
  */
 import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/db.js';
-import { financialYear, nextInvoiceNumber } from '../src/services/invoiceNumber.js';
 import { HONDA_OEM_ID, resetDb, seedPricing, userWithCookie, createDealer, EXAMPLE_SKU_ID } from './helpers.js';
 
 const app = createApp();
@@ -20,7 +19,6 @@ beforeAll(async () => {
   ops = await userWithCookie('OPERATIONS');
   dealerId = (await createDealer({ name: 'Multi Motors Pune', emails: ['acc@multi.example'], state: 'Maharashtra', gstin: '27AABCM1234F1Z5' }, 'G-01')).id;
   hyundaiId = (await prisma.oem.create({ data: { name: 'Hyundai', code: 'HYUNDAI', invoiceClientCode: 'HY', status: 'DRAFT' } })).id;
-  await prisma.oemInvoiceSettings.create({ data: { oemId: hyundaiId, pattern: '{BRAND}/{CLIENT}/{FY}/{SEQ:4}' } });
   // Dealers are OEM-owned: the same company is a separate Hyundai dealer row (same GSTIN is allowed).
   hyDealerId = (await createDealer({ name: 'Multi Motors Pune', emails: ['hy@multi.example'], state: 'Maharashtra', gstin: '27AABCM1234F1Z5' }, 'HY-G-01', hyundaiId)).id;
   await prisma.oemPricing.create({ data: { oemId: hyundaiId, surveyAmountPaise: 236000n, kitAmountPaise: 6490000n } });
@@ -68,23 +66,6 @@ describe('booking identifiers', () => {
     expect(r.status).toBe(422);
     expect(r.body.error.code).toBe('OEM_REQUIRED');
     await prisma.oem.update({ where: { id: hyundaiId }, data: { status: 'DRAFT' } });
-  });
-});
-
-describe('invoice series per OEM', () => {
-  it('Honda and Hyundai have independent, gap-free counters', async () => {
-    const at = new Date('2026-06-01T00:00:00Z');
-    const fy = financialYear(at);
-    await prisma.invoiceCounter.create({ data: { oemId: HONDA_OEM_ID, fy, lastSeq: 8 } }); // Honda's series continues
-    const [hd, hy1] = await Promise.all([
-      prisma.$transaction((tx) => nextInvoiceNumber(tx, at, HONDA_OEM_ID)),
-      prisma.$transaction((tx) => nextInvoiceNumber(tx, at, hyundaiId)),
-    ]);
-    expect(hd.invoiceNumber).toBe(`BB/HD/${fy}/0009`);
-    expect(hy1.invoiceNumber).toBe(`BB/HY/${fy}/0001`);
-    const more = await Promise.all(Array.from({ length: 6 }, (_, i) => prisma.$transaction((tx) => nextInvoiceNumber(tx, at, i % 2 ? HONDA_OEM_ID : hyundaiId))));
-    expect(more.filter((r) => r.invoiceNumber.startsWith('BB/HY')).map((r) => r.seq).sort()).toEqual([2, 3, 4]);
-    expect(more.filter((r) => r.invoiceNumber.startsWith('BB/HD')).map((r) => r.seq).sort()).toEqual([10, 11, 12]);
   });
 });
 

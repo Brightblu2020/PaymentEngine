@@ -22,7 +22,7 @@ type Data = {
  * email templates, dealers, SKU selection, OEM users) lives in OEM settings: OEMs → [OEM].
  */
 const TABS = [
-  { key: 'oems', label: 'OEMs', icon: 'factory', perms: ['settings.oems', 'settings.pricing', 'settings.invoice_format', 'settings.email_templates', 'settings.dealers', 'settings.users'] },
+  { key: 'oems', label: 'OEMs', icon: 'factory', perms: ['settings.oems', 'settings.pricing', 'settings.email_templates', 'settings.dealers', 'settings.users'] },
   { key: 'gst', label: 'Company & GST', icon: 'account_balance', perms: ['settings.company'] },
   { key: 'skus', label: 'Charger SKU master', icon: 'ev_station', perms: ['settings.skus'] },
   { key: 'users', label: 'Users & access', icon: 'manage_accounts', perms: ['settings.users'] },

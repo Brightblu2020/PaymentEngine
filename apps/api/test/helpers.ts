@@ -11,7 +11,6 @@ export async function resetDb() {
   await prisma.$executeRawUnsafe(`TRUNCATE TABLE ${tables.map((t) => `"${t.tablename}"`).join(', ')} RESTART IDENTITY CASCADE`);
   // Reference data that the migrations insert: Honda is the default OEM for dealers and bookings.
   await prisma.oem.create({ data: { id: HONDA_OEM_ID, name: 'Honda', code: 'HONDA', invoiceClientCode: 'HD', status: 'ACTIVE' } });
-  await prisma.oemInvoiceSettings.create({ data: { oemId: HONDA_OEM_ID, pattern: 'BB/{CLIENT}/{FY}/{SEQ:4}' } });
   // The example charger SKU that migration 20261130120000 seeds.
   await prisma.chargerSku.create({ data: { id: EXAMPLE_SKU_ID, skuCode: 'JOLT-LITE', modelName: 'BrightBlu Jolt Lite', chargerType: 'JOLTHOME', warrantyPeriodDays: 365, connectors: [{ standard: 'Type 2', type: 'Socket' }] } });
   await prisma.oemChargerSku.create({ data: { oemId: HONDA_OEM_ID, chargerSkuId: EXAMPLE_SKU_ID } });

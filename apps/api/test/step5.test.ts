@@ -1,9 +1,8 @@
-/** Step 5: reconciliation, settings versioning, invoice format, report totals, append-only audit log. */
+/** Step 5: reconciliation, settings versioning, report totals, append-only audit log. */
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/db.js';
-import { nextInvoiceNumber, validateInvoiceFormat } from '../src/services/invoiceNumber.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { setRazorpayClient } from '../src/services/razorpay/index.js';
@@ -98,33 +97,6 @@ describe('settings', () => {
     const a = await prisma.auditLog.findFirstOrThrow({ where: { action: 'OEM_PRICING_UPDATED', entityId: HONDA_OEM_ID } });
     expect(a.before).toMatchObject({ surveyAmountPaise: 177000 });
     expect(a.after).toMatchObject({ surveyAmountPaise: 118000 });
-  });
-
-  it('validates the invoice number format (length, {SEQ}, {FY})', () => {
-    expect(validateInvoiceFormat('{BRAND}/{CLIENT}/{FY}/{SEQ:4}', 'BB', 'HD')).toMatchObject({ ok: true, example: 'BB/HD/26-27/0001', maxLength: 16 });
-    expect(validateInvoiceFormat('{BRAND}/{CLIENT}/{FY}', 'BB', 'HD').ok).toBe(false);
-    expect(validateInvoiceFormat('{BRAND}/{CLIENT}/{SEQ:4}', 'BB', 'HD').errors.join()).toMatch(/\{FY\}/);
-    expect(validateInvoiceFormat('BRIGHT/{CLIENT}/{FY}/{SEQ:5}', 'BB', 'HD').errors.join()).toMatch(/Too long/);
-    expect(validateInvoiceFormat('{BRAND}-{FY}-{SEQ:4}-{X}', 'BB', 'HD').ok).toBe(false);
-  });
-
-  it('a format change affects new invoices only and never resets the sequence', async () => {
-    const at = new Date('2032-05-01T00:00:00Z');
-    const first = await prisma.$transaction((tx) => nextInvoiceNumber(tx, at, HONDA_OEM_ID));
-    expect(first).toMatchObject({ invoiceNumber: 'BB/HD/32-33/0001', formatVersion: 1 });
-
-    // The pattern is per OEM since Step 5h (OEM settings -> Invoice numbering).
-    const url = `/api/v1/oems/${HONDA_OEM_ID}/invoice-settings`;
-    const bad = await request(app).put(url).set('Cookie', admin.cookie).send({ pattern: '{BRAND}{SEQ:4}' });
-    expect(bad.status).toBe(422);
-    const ok = await request(app).put(url).set('Cookie', admin.cookie).send({ pattern: '{CLIENT}-{FY}-{SEQ:5}' });
-    expect(ok.status).toBe(200);
-    expect(await prisma.auditLog.count({ where: { action: 'OEM_INVOICE_PATTERN_UPDATED', entityId: HONDA_OEM_ID } })).toBe(1);
-
-    const second = await prisma.$transaction((tx) => nextInvoiceNumber(tx, at, HONDA_OEM_ID));
-    expect(second).toMatchObject({ invoiceNumber: 'HD-32-33-00002', formatVersion: 2, seq: 2 });
-    // Put the default back for the other tests.
-    await request(app).put(url).set('Cookie', admin.cookie).send({ pattern: '{BRAND}/{CLIENT}/{FY}/{SEQ:4}' }).expect(200);
   });
 
   it('new requests use the current settings price (only new requests are affected)', async () => {

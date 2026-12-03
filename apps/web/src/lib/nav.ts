@@ -6,7 +6,7 @@ import type { OrgType } from './api';
  */
 export type NavItem = { path: string; label: string; icon: string; perms: string[]; org: 'STAFF' | 'DEALER'; badge?: string };
 
-export const SETTINGS_PERMS = ['settings.company', 'settings.skus', 'settings.oems', 'settings.pricing', 'settings.invoice_format', 'settings.email_templates', 'settings.dealers', 'settings.users', 'settings.system'];
+export const SETTINGS_PERMS = ['settings.company', 'settings.skus', 'settings.oems', 'settings.pricing', 'settings.email_templates', 'settings.dealers', 'settings.users', 'settings.system'];
 
 export const NAV_ITEMS: NavItem[] = [
   { path: '/dashboard', label: 'Dashboard', icon: 'dashboard', perms: ['dashboard.view'], org: 'STAFF' },

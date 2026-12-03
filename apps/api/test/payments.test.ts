@@ -6,7 +6,7 @@ import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/db.js';
-import { financialYear, formatInvoiceNumber, nextInvoiceNumber } from '../src/services/invoiceNumber.js';
+import { financialYear } from '../src/lib/fy.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { signWebhook } from '../src/services/razorpay/index.js';
@@ -139,14 +139,12 @@ describe('webhooks', () => {
 
   it('jobs create the invoice, the PDF and a same-thread receipt with the PDF', async () => {
     await runDueJobs();
-    const inv = await prisma.invoice.findFirstOrThrow();
+    const inv = await prisma.zohoDocument.findFirstOrThrow({ where: { type: 'INVOICE' } });
     const fy = financialYear(new Date());
-    expect(inv.invoiceNumber).toBe(formatInvoiceNumber(fy, 1));
-    expect(inv.invoiceNumber.length).toBeLessThanOrEqual(16);
-    expect(inv).toMatchObject({ status: 'PENDING', zohoInvoiceId: null });
+    expect(inv).toMatchObject({ status: 'PENDING', zohoId: null, zohoNumber: null });
     expect(Number(inv.cgstPaise) + Number(inv.sgstPaise)).toBe(27000); // dealer in our state
     expect(Number(inv.igstPaise)).toBe(0);
-    expect(inv.pdfPath).toMatch(/\.pdf$/);
+    expect(inv.pdfPath).toMatch(new RegExp(`^zoho/invoice/${fy}/.+\\.pdf$`));
 
     const receipt = await prisma.emailLog.findFirstOrThrow({ where: { template: 'RECEIPT' } });
     const before = await prisma.emailLog.findFirstOrThrow({ where: { bookingId: await bid(BOOKING), createdAt: { lt: receipt.createdAt } }, orderBy: { createdAt: 'desc' } });
@@ -230,30 +228,11 @@ describe('refunds', () => {
   });
 });
 
-describe('invoice numbering', () => {
+describe('financial year and GST split', () => {
   it('uses the April-March financial year in IST', () => {
     expect(financialYear(new Date('2026-11-27T10:00:00Z'))).toBe('26-27');
     expect(financialYear(new Date('2027-03-31T18:29:59Z'))).toBe('26-27'); // 23:59:59 IST on 31 Mar
     expect(financialYear(new Date('2027-03-31T18:30:00Z'))).toBe('27-28'); // 00:00 IST on 1 Apr
-    expect(formatInvoiceNumber('26-27', 1)).toBe('BB/HD/26-27/0001');
-  });
-
-  it('starts at 0001 per FY, increases by one, and stays gap-free under concurrency', async () => {
-    const at = new Date('2030-06-01T00:00:00Z'); // FY 30-31, unused elsewhere
-    const first = await prisma.$transaction((tx) => nextInvoiceNumber(tx, at, HONDA_OEM_ID));
-    expect(first.invoiceNumber).toBe('BB/HD/30-31/0001');
-
-    // A rolled-back transaction must not burn a number.
-    await prisma.$transaction(async (tx) => {
-      await nextInvoiceNumber(tx, at, HONDA_OEM_ID);
-      throw new Error('rollback');
-    }).catch(() => undefined);
-
-    const results = await Promise.all(Array.from({ length: 8 }, () => prisma.$transaction((tx) => nextInvoiceNumber(tx, at, HONDA_OEM_ID))));
-    expect(results.map((r) => r.seq).sort((a, b) => a - b)).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
-
-    const next = await prisma.$transaction((tx) => nextInvoiceNumber(tx, new Date('2031-04-01T00:00:00Z'), HONDA_OEM_ID));
-    expect(next.invoiceNumber).toBe('BB/HD/31-32/0001');
   });
 
   it('splits GST into CGST+SGST in our state, IGST otherwise', () => {

@@ -3,7 +3,7 @@ import { toPaise } from '../lib/money.js';
 import { formatInr } from './email.js';
 import { sendBookingEmail } from './emailThread.js';
 import { failCommissioningReport, generateCommissioningReport } from './commissioningReport.js';
-import { createInvoiceForPayment, saveInvoicePdf, sendReceipt } from './invoices.js';
+import { createInvoiceForPayment, invoiceLabel, invoiceOfAllocation, saveInvoicePdf, sendReceipt } from './invoices.js';
 import { registerJobHandler } from './jobs.js';
 import { cancelAtGateway, sendCancelNotice, STAGE_LABEL } from './paymentRequests.js';
 import { expireBatch } from './paymentBatches.js';
@@ -58,10 +58,10 @@ async function sendRefundEmail(refundId: string, template: 'REFUND_PROCESSED' | 
 
 /** Credit note for a processed refund (Zoho adapter; mock does nothing). */
 async function createCreditNote(refundId: string) {
-  const r = await prisma.refund.findUniqueOrThrow({ where: { id: refundId }, include: { allocation: { include: { invoice: true } } } });
-  const inv = r.allocation?.invoice;
+  const r = await prisma.refund.findUniqueOrThrow({ where: { id: refundId } });
+  const inv = r.allocationId ? await invoiceOfAllocation(r.allocationId) : null;
   if (!inv) return;
-  const { zohoCreditNoteId } = await zoho().createCreditNote({ invoiceNumber: inv.invoiceNumber, zohoInvoiceId: inv.zohoInvoiceId, amountPaise: toPaise(r.amountPaise), reason: r.reason });
+  const { zohoCreditNoteId } = await zoho().createCreditNote({ invoiceNumber: invoiceLabel(inv), zohoInvoiceId: inv.zohoId, amountPaise: toPaise(r.amountPaise), reason: r.reason });
   if (zohoCreditNoteId) await prisma.auditLog.create({ data: { action: 'CREDIT_NOTE_CREATED', entityType: 'refund', entityId: refundId, after: { zohoCreditNoteId } } });
 }
 
@@ -71,7 +71,7 @@ export function registerAllJobHandlers() {
   registered = true;
   registerJobHandler('CREATE_INVOICE', createInvoiceForPayment);
   registerJobHandler('SAVE_PDF', saveInvoicePdf, async (invoiceId, error) => {
-    await prisma.invoice.update({ where: { id: invoiceId }, data: { status: 'FAILED', lastError: error.slice(0, 2000) } });
+    await prisma.zohoDocument.update({ where: { id: invoiceId }, data: { status: 'FAILED', lastError: error.slice(0, 2000) } });
   });
   registerJobHandler('SEND_RECEIPT', sendReceipt);
   registerJobHandler('SEND_FAILED_NOTICE', sendFailedNotice);

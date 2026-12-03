@@ -75,7 +75,7 @@ describe('dealer portal', () => {
     const d = await request(app).get(`/api/v1/dealer/bookings/${ids['MINE-1']!.publicId}`).set('Cookie', mine);
     expect(d.status).toBe(200);
     const survey = d.body.stages.find((s: { stage: string }) => s.stage === 'SURVEY');
-    expect(survey.payments[0]).toMatchObject({ amountPaise: SURVEY, batch: { publicId: expect.stringMatching(/^BTCH-/) }, invoice: { invoiceNumber: expect.stringMatching(/^BB\/HD\//) } });
+    expect(survey.payments[0]).toMatchObject({ amountPaise: SURVEY, batch: { publicId: expect.stringMatching(/^BTCH-/) }, invoice: { invoiceNumber: 'Pending Zoho number' } });
     const json = JSON.stringify(d.body.timeline);
     expect(json).toMatch(/Survey paid/);
     // Only dealer-facing fields: no audit rows (actor, role, before/after data, IP).
@@ -94,7 +94,7 @@ describe('dealer portal', () => {
     const myPdf = await request(app).get(`/api/v1/dealer/invoices/${inv.body.items[0].id}/pdf`).set('Cookie', mine);
     expect(myPdf.status).toBe(200);
     expect(myPdf.headers['content-type']).toMatch(/pdf/);
-    const theirInvoice = await prisma.invoice.findFirstOrThrow({ where: { bookingStage: { booking: { oemBookingId: 'THEIRS-1' } } } });
+    const theirInvoice = await prisma.zohoDocument.findFirstOrThrow({ where: { type: 'INVOICE', bookingStage: { booking: { oemBookingId: 'THEIRS-1' } } } });
     expect((await request(app).get(`/api/v1/dealer/invoices/${theirInvoice.id}/pdf`).set('Cookie', mine)).status).toBe(404);
     expect((await request(app).get('/api/v1/dealer/refunds').set('Cookie', mine)).body.items).toEqual([]);
   });

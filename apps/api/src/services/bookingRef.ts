@@ -70,7 +70,7 @@ export async function assertAccessTo(req: Request, kind: 'request' | 'payment' |
     const paymentSel = { bookingStage: viaStage, allocations: { take: 1, select: { bookingStage: viaStage } } } as const;
     if (kind === 'payment') return paymentOem(await prisma.payment.findUnique({ where: { id }, select: paymentSel }));
     if (kind === 'refund') return paymentOem((await prisma.refund.findUnique({ where: { id }, select: { payment: { select: paymentSel } } }))?.payment);
-    if (kind === 'invoice') return (await prisma.invoice.findUnique({ where: { id }, select: { oemId: true } }))?.oemId;
+    if (kind === 'invoice') return (await prisma.zohoDocument.findUnique({ where: { id }, select: { oemId: true } }))?.oemId;
     return (await prisma.commissioning.findUnique({ where: { id }, select: { booking: { select: { oemId: true } } } }))?.booking.oemId;
   });
   if (oemId) assertOemAllowed(await getOemScope(req), oemId);

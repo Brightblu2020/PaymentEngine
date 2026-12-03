@@ -3,7 +3,7 @@ import PDFDocument from 'pdfkit';
 import { prisma } from '../lib/db.js';
 import { safeSegment, SERIAL_SOURCE_TEXT, type Checks } from './commissioningFlow.js';
 import { getCompany } from './company.js';
-import { financialYear } from './invoiceNumber.js';
+import { financialYear } from '../lib/fy.js';
 import { readStored, saveFile } from './storage.js';
 
 /** BB/CM/{FY}/{SEQ:4}, e.g. BB/CM/26-27/0001. */

@@ -74,7 +74,6 @@ beforeAll(async () => {
   const admin = await userWithCookie('ADMIN');
   hy = (await prisma.oem.create({ data: { name: 'Hyundai', code: 'HYUNDAI', invoiceClientCode: 'HY', status: 'ACTIVE' } })).id;
   await prisma.oemPricing.create({ data: { oemId: hy, surveyAmountPaise: 236000n, kitAmountPaise: 6490000n } });
-  await prisma.oemInvoiceSettings.create({ data: { oemId: hy, pattern: '{BRAND}/{CLIENT}/{FY}/{SEQ:4}' } });
   await prisma.oemChargerSku.create({ data: { oemId: hy, chargerSkuId: EXAMPLE_SKU_ID } });
 
   // Honda: dealer, booking, paid survey with invoice, a pending refund request, a follow-up.
@@ -90,10 +89,11 @@ beforeAll(async () => {
   await webhook({ event: 'payment_link.paid', payload: { payment_link: { entity: { id: req.razorpayLinkId } }, payment: { entity: { id: 'pay_zzsecret_1', amount: Number(req.amountPaise), method: 'upi' } } } });
   await runDueJobs();
   await runDueJobs();
-  const pay = await prisma.payment.findUniqueOrThrow({ where: { razorpayPaymentId: 'pay_zzsecret_1' }, include: { invoices: true } });
+  const pay = await prisma.payment.findUniqueOrThrow({ where: { razorpayPaymentId: 'pay_zzsecret_1' }, include: { zohoDocuments: { where: { type: 'INVOICE' } } } });
   H.payment = pay.id;
-  H.invoice = pay.invoices[0]!.id;
-  H.invoiceNumber = pay.invoices[0]!.invoiceNumber;
+  H.invoice = pay.zohoDocuments[0]!.id;
+  // Every new invoice shows 'Pending Zoho number', so the document's public id is the leak marker.
+  H.invoicePublicId = pay.zohoDocuments[0]!.publicId;
   const rf = await request(server).post(`/api/v1/payments/${pay.id}/refunds`).set('Cookie', ops.cookie).send({ amountPaise: Number(pay.amountPaise), reason: `${MARK} refund reason` });
   H.refund = rf.body.id;
 
@@ -157,7 +157,7 @@ describe('OEM scope guard (every GET route)', () => {
     const paths = getPaths((app as unknown as { router: AnyRouter }).router).filter((p) => !NOT_STAFF.some((re) => re.test(p)));
     const leaks: string[] = [];
     for (const u of users) {
-      const markers = [MARK, H.booking!, H.invoiceNumber!, ...(u.extra ?? [])];
+      const markers = [MARK, H.booking!, H.invoicePublicId!, ...(u.extra ?? [])];
       for (const p of paths) {
         const url = fill(p);
         // Search echoes `q`, so search by the Honda customer's phone: a leak shows up as Honda names in the results.

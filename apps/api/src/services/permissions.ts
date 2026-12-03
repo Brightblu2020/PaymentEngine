@@ -39,7 +39,6 @@ export const PERMISSIONS = [
   { key: 'settings.skus', module: 'Settings', description: 'Charger SKU master', orgTypes: B },
   { key: 'settings.oems', module: 'Settings', description: 'OEMs: create, profile, unlock, suspend, SKU selection', orgTypes: B },
   { key: 'settings.pricing', module: 'Settings', description: 'OEM pricing', orgTypes: B },
-  { key: 'settings.invoice_format', module: 'Settings', description: 'OEM invoice numbering', orgTypes: B },
   { key: 'settings.email_templates', module: 'Settings', description: 'Email templates (default and per OEM)', orgTypes: B },
   { key: 'settings.dealers', module: 'Settings', description: 'Dealers of each OEM (upload, add, edit)', orgTypes: B },
   { key: 'settings.users', module: 'Settings', description: 'Users and access', orgTypes: B },

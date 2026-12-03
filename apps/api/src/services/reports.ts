@@ -1,3 +1,4 @@
+import { invoiceLabel } from './invoices.js';
 import type { Prisma } from '@prisma/client';
 import type { Response } from 'express';
 import PDFDocument from 'pdfkit';
@@ -94,13 +95,13 @@ async function statementRows(f: Filters): Promise<StatementRow[]> {
   const stageW = { ...(f.stage ? { stage: f.stage } : {}), ...(bw ? { booking: bw } : {}) };
   const [allocs, invoices, refunds, open] = await Promise.all([
     prisma.paymentAllocation.findMany({ where: { payment: { status: { not: 'FAILED' }, capturedAt: { gte: r.from, lt: r.to } }, bookingStage: stageW }, include: { payment: { include: { batch: { select: { publicId: true } } } }, bookingStage: { include: { booking: { select: { oemBookingId: true } } } } } }),
-    prisma.invoice.findMany({ where: { createdAt: { gte: r.from, lt: r.to }, bookingStage: stageW }, include: { bookingStage: { include: { booking: { select: { oemBookingId: true } } } } } }),
+    prisma.zohoDocument.findMany({ where: { type: 'INVOICE', createdAt: { gte: r.from, lt: r.to }, bookingStage: stageW }, include: { bookingStage: { include: { booking: { select: { oemBookingId: true } } } } } }),
     prisma.refund.findMany({ where: { status: 'PROCESSED', processedAt: { gte: r.from, lt: r.to }, ...(bw || f.stage ? { allocation: { bookingStage: stageW } } : {}) }, include: { payment: { include: { batch: { select: { publicId: true } } } }, allocation: { include: { bookingStage: { include: { booking: { select: { oemBookingId: true } } } } } } } }),
     prisma.paymentRequest.findMany({ where: { status: 'SENT', bookingStage: stageW }, include: { bookingStage: { include: { booking: { select: { oemBookingId: true } } } } } }),
   ]);
   const rows: StatementRow[] = [
     ...allocs.map((a) => ({ date: (a.payment.capturedAt ?? a.payment.createdAt).toISOString(), kind: 'Payment', reference: a.payment.batch ? `${a.payment.razorpayPaymentId} (${a.payment.batch.publicId})` : a.payment.razorpayPaymentId, bookingId: a.bookingStage.booking.oemBookingId, stage: stageName(a.bookingStage.stage), invoiced: null, paid: toPaise(a.amountPaise), refunded: null, outstanding: null })),
-    ...invoices.map((i) => ({ date: i.createdAt.toISOString(), kind: 'Invoice', reference: i.invoiceNumber, bookingId: i.bookingStage.booking.oemBookingId, stage: stageName(i.bookingStage.stage), invoiced: toPaise(i.totalPaise), paid: null, refunded: null, outstanding: null })),
+    ...invoices.map((i) => ({ date: i.createdAt.toISOString(), kind: 'Invoice', reference: invoiceLabel(i), bookingId: i.bookingStage!.booking.oemBookingId, stage: stageName(i.bookingStage!.stage), invoiced: toPaise(i.amountPaise), paid: null, refunded: null, outstanding: null })),
     ...refunds.map((x) => ({ date: (x.processedAt ?? x.createdAt).toISOString(), kind: 'Refund', reference: x.razorpayRefundId ?? x.id, bookingId: x.allocation?.bookingStage.booking.oemBookingId ?? (x.payment.batch ? `Excess of ${x.payment.batch.publicId}` : null), stage: x.allocation ? stageName(x.allocation.bookingStage.stage) : 'Excess', invoiced: null, paid: null, refunded: toPaise(x.amountPaise), outstanding: null })),
     ...open.map((q) => ({ date: (q.lastSentAt ?? q.createdAt).toISOString(), kind: 'Open request', reference: q.referenceId ?? q.id, bookingId: q.bookingStage.booking.oemBookingId, stage: stageName(q.bookingStage.stage), invoiced: null, paid: null, refunded: null, outstanding: toPaise(q.amountPaise) })),
   ];
@@ -226,25 +227,25 @@ const DEFS: Record<ReportType, Def> = {
       { key: 'status', label: 'Zoho status', type: 'text' },
     ],
     totalKeys: ['taxable', 'cgst', 'sgst', 'igst', 'total'],
-    count: (f) => prisma.invoice.count({ where: invoiceWhere(f) }),
+    count: (f) => prisma.zohoDocument.count({ where: invoiceWhere(f) }),
     rows: async (f, skip, take) =>
       (
-        await prisma.invoice.findMany({ where: invoiceWhere(f), orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], skip, take, include: { dealer: true, bookingStage: { include: { booking: BOOKING_SKU } } } })
+        await prisma.zohoDocument.findMany({ where: invoiceWhere(f), orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], skip, take, include: { dealer: true, bookingStage: { include: { booking: BOOKING_SKU } } } })
       ).map((i) => ({
-        date: i.createdAt.toISOString(),
-        invoiceNumber: i.invoiceNumber,
-        bookingId: i.bookingStage.booking.oemBookingId,
+        date: (i.documentDate ?? i.createdAt).toISOString(),
+        invoiceNumber: invoiceLabel(i),
+        bookingId: i.bookingStage!.booking.oemBookingId,
         dealer: i.dealer.name,
         gstin: i.dealer.gstin,
         state: i.dealer.state,
-        oem: i.bookingStage.booking.oem.name,
-        stage: stageName(i.bookingStage.stage),
-        sku: skuLabel(i.bookingStage.booking.chargerSku),
+        oem: i.bookingStage!.booking.oem.name,
+        stage: stageName(i.bookingStage!.stage),
+        sku: skuLabel(i.bookingStage!.booking.chargerSku),
         taxable: toPaise(i.taxablePaise),
         cgst: toPaise(i.cgstPaise),
         sgst: toPaise(i.sgstPaise),
         igst: toPaise(i.igstPaise),
-        total: toPaise(i.totalPaise),
+        total: toPaise(i.amountPaise),
         status: i.status,
       })),
   },
@@ -366,9 +367,10 @@ function duesFilters(f: Filters) {
   return { page: 1, stage: f.stage, dealerId: f.dealerId, hasPending: 'true' as const };
 }
 
-function invoiceWhere(f: Filters): Prisma.InvoiceWhereInput {
+function invoiceWhere(f: Filters): Prisma.ZohoDocumentWhereInput {
   const r = range(f);
   return {
+    type: 'INVOICE',
     createdAt: { gte: r.from, lt: r.to },
     ...(f.dealerId ? { dealerId: f.dealerId } : {}),
     ...(f.oemIds ? { oemId: { in: f.oemIds } } : {}),
