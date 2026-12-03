@@ -255,6 +255,13 @@ export async function recordZohoPayment(ref: string) {
       await tx.auditLog.create({ data: { action: 'ZOHO_PAYMENT_RECORDED', entityType: 'zoho_document', entityId: row.id, after: { invoiceNumber: inv.zohoNumber, paymentNumber: row.zohoNumber, razorpayPaymentId: p.razorpayPaymentId, amountPaise: amount, batch: p.batch?.publicId ?? null } } });
     });
   }
+  // Zoho moves the invoice from draft to paid once the payment is applied; keep its status in step.
+  try {
+    const fresh = await zoho().getInvoice(inv.zohoId);
+    if (fresh.status && fresh.status !== inv.zohoStatus) await prisma.zohoDocument.update({ where: { id: inv.id }, data: { zohoStatus: fresh.status } });
+  } catch (e) {
+    console.error(`[invoice] could not read ${inv.zohoNumber} status from Zoho: ${e instanceof Error ? e.message : e}`);
+  }
   await enqueueJob(prisma, 'SAVE_INVOICE_PDF', inv.id);
 }
 

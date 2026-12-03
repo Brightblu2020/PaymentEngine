@@ -142,7 +142,7 @@ async function main() {
   const mockZoho = zoho().mode === 'mock';
   const zohoItems = mockZoho ? { surveyZohoItemId: 'mock-item-survey', kitZohoItemId: 'mock-item-kit' } : {};
   if (mockZoho) {
-    await prisma.setting.upsert({ where: { key: 'accounting_rules' }, update: {}, create: { key: 'accounting_rules', value: { zohoTaxIntraId: 'mock-tax-gst18', zohoTaxInterId: 'mock-tax-igst18' } } });
+    await prisma.setting.upsert({ where: { key: 'accounting_rules' }, update: {}, create: { key: 'accounting_rules', value: { zohoTaxIntraId: 'mock-tax-gst18', zohoTaxInterId: 'mock-tax-igst18', zohoDepositAccountId: 'mock-account-clearing' } } });
   }
 
   const admin = await upsertUser({ ...BRIGHTBLU_USERS[0]!, passwordHash, orgType: 'BRIGHTBLU' });

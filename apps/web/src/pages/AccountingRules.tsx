@@ -16,6 +16,7 @@ export type AccountingRulesData = {
   zohoFeePaidThroughAccountId: string | null;
 };
 type ZohoTax = { id: string; name: string; percentage: number; isGroup: boolean };
+type ZohoAccount = { id: string; name: string; type: string };
 
 /**
  * Settings → Company & GST → Accounting rules (Step 6a). Open accounts-team questions, each with a safe
@@ -27,6 +28,7 @@ export function AccountingRules({ rules, onSaved }: { rules: AccountingRulesData
   const [validity, setValidity] = useState(rules.quoteValidityDays == null ? '' : String(rules.quoteValidityDays));
   const [taxes, setTaxes] = useState<ZohoTax[] | null>(null);
   const [taxError, setTaxError] = useState<string | null>(null);
+  const [accounts, setAccounts] = useState<ZohoAccount[] | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -34,6 +36,9 @@ export function AccountingRules({ rules, onSaved }: { rules: AccountingRulesData
     api<{ taxes: ZohoTax[] }>('/admin/zoho/taxes')
       .then((r) => setTaxes(r.taxes))
       .catch((e: Error) => setTaxError(e.message));
+    api<{ accounts: ZohoAccount[] }>('/admin/zoho/accounts')
+      .then((r) => setAccounts(r.accounts))
+      .catch(() => setAccounts([]));
   }, []);
 
   const days = validity.trim() === '' ? null : Number(validity);
@@ -89,13 +94,15 @@ export function AccountingRules({ rules, onSaved }: { rules: AccountingRulesData
         <Select id="accInvoiceDate" label="Tax invoice date" value={f.invoiceDateRule} disabled>
           <option value="PAYMENT_DATE_IST">Payment date (IST)</option>
         </Select>
-        <Input
-          id="accDeposit"
-          label="Zoho deposit account ID for Razorpay (optional)"
-          value={f.zohoDepositAccountId ?? ''}
-          onChange={(e) => setF({ ...f, zohoDepositAccountId: e.target.value })}
-          placeholder="Empty = Zoho's default account"
-        />
+        <Select id="accDeposit" label="Zoho deposit account for Razorpay (needed for refund entries)" value={f.zohoDepositAccountId ?? ''} disabled={!accounts} onChange={(e) => setF({ ...f, zohoDepositAccountId: e.target.value || null })}>
+          <option value="">Not set (payments go to Zoho's default; refunds cannot be recorded)</option>
+          {f.zohoDepositAccountId && accounts && !accounts.some((a) => a.id === f.zohoDepositAccountId) && <option value={f.zohoDepositAccountId}>{f.zohoDepositAccountId} (not found in Zoho)</option>}
+          {(accounts ?? []).map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name} ({a.type.replace('_', ' ')})
+            </option>
+          ))}
+        </Select>
         <label className="inline-flex items-center gap-2 font-body-sm text-body-sm text-on-surface self-end pb-2">
           <input type="checkbox" checked={f.postRazorpayFeesToZoho} onChange={(e) => setF({ ...f, postRazorpayFeesToZoho: e.target.checked })} />
           Post Razorpay fees to Zoho <span className="text-outline">(off = report only)</span>

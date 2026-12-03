@@ -38,7 +38,7 @@ export async function seedPricing() {
       // Same as the migration default (Option A): company state 27 = Maharashtra.
       { key: 'company', value: { stateCode: '27', stateName: 'Maharashtra', gstin: '' } },
       // Zoho GST taxes of the mock Zoho (quotes need them since Step 6b).
-      { key: 'accounting_rules', value: { zohoTaxIntraId: 'mock-tax-gst18', zohoTaxInterId: 'mock-tax-igst18' } },
+      { key: 'accounting_rules', value: { zohoTaxIntraId: 'mock-tax-gst18', zohoTaxInterId: 'mock-tax-igst18', zohoDepositAccountId: 'mock-account-clearing' } },
     ],
   });
   await prisma.oemPricing.create({ data: { oemId: HONDA_OEM_ID, surveyAmountPaise: 177000n, kitAmountPaise: 5723000n, gstMode: 'INCLUSIVE', ...ZOHO_ITEMS } });

@@ -200,6 +200,11 @@ export class RealZohoClient implements ZohoClient {
     );
   }
 
+  async listBankAccounts() {
+    const r = await this.call<{ bankaccounts?: Json[] }>('GET', '/bankaccounts');
+    return (r.bankaccounts ?? []).map((a) => ({ id: String(a.account_id), name: String(a.account_name ?? ''), type: String(a.account_type ?? ''), active: a.is_active !== false }));
+  }
+
   async createEstimate(input: ZohoSalesDocInput & { expiryDate?: Date | null }) {
     const body = { ...this.salesDoc(input), ...(input.expiryDate ? { expiry_date: ymd(input.expiryDate) } : {}) };
     return doc((await this.call<{ estimate: Json }>('POST', '/estimates', { body })).estimate, 'estimate');

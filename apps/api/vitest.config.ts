@@ -22,6 +22,8 @@ export default defineConfig({
       CORS_ORIGIN: 'http://localhost:5173',
       DATABASE_URL: testDbUrl,
       RAZORPAY_MODE: 'mock',
+      // Tests never talk to a real Zoho org, whatever .env says (it may point at a Zoho test org).
+      ZOHO_MODE: 'mock',
       RAZORPAY_WEBHOOK_SECRET: 'test_webhook_secret',
       EMAIL_TRANSPORT: 'json',
       ACCOUNTS_FROM: 'BrightBlu Accounts <accounts.receivable@brightblu.test>',

@@ -52,6 +52,8 @@ export type ZohoContactInput = {
 export type ZohoContact = { id: string; name: string; gstin: string | null; raw: unknown };
 export type ZohoItem = { id: string; name: string; ratePaise: number; hsnOrSac: string | null; taxId: string | null; description: string | null; status: string };
 export type ZohoTax = { id: string; name: string; percentage: number; type: string; isGroup: boolean };
+/** A Zoho bank, cash or payment-clearing account (deposit account for Razorpay money). */
+export type ZohoAccount = { id: string; name: string; type: string; active: boolean };
 export type ZohoOrganization = { id: string; name: string; gstin: string | null; currency: string };
 
 export interface ZohoClient {
@@ -68,6 +70,8 @@ export interface ZohoClient {
   listItems(): Promise<ZohoItem[]>;
   getItem(id: string): Promise<ZohoItem>;
   listTaxes(): Promise<ZohoTax[]>;
+  /** Bank, cash and payment-clearing accounts: where Razorpay payments go and refunds come from. */
+  listBankAccounts(): Promise<ZohoAccount[]>;
 
   // Estimates (our quotes)
   createEstimate(input: ZohoSalesDocInput & { expiryDate?: Date | null }): Promise<ZohoDoc>;

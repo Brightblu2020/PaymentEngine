@@ -228,11 +228,17 @@ export async function recordCreditNoteRefund(refundId: string) {
   if (!cn?.zohoId || cn.status !== 'CREATED') return;
   if (await prisma.zohoDocument.count({ where: { refundId: r.id, type: 'CREDIT_NOTE_REFUND', zohoId: { not: null } } })) return;
   const date = r.processedAt ?? new Date();
+  const accountId = (await getAccountingRules()).zohoDepositAccountId;
+  if (!accountId) {
+    // Zoho records a refund only from a bank, cash or clearing account; nothing to retry until it is set.
+    await prisma.zohoDocument.update({ where: { id: cn.id }, data: { lastError: 'Refund entry: set the Zoho deposit account in Company & GST → Accounting rules, then Retry Zoho' } });
+    return;
+  }
   let doc: ZohoDoc;
   try {
     doc =
       (await zoho().findCreditNoteRefund(cn.zohoId, r.razorpayRefundId)) ??
-      (await zoho().refundCreditNote(cn.zohoId, { amountPaise: toPaise(r.amountPaise), date, paymentMode: ZOHO_PAYMENT_MODE, accountId: (await getAccountingRules()).zohoDepositAccountId, referenceNumber: r.razorpayRefundId }));
+      (await zoho().refundCreditNote(cn.zohoId, { amountPaise: toPaise(r.amountPaise), date, paymentMode: ZOHO_PAYMENT_MODE, accountId, referenceNumber: r.razorpayRefundId }));
   } catch (e) {
     await prisma.zohoDocument.update({ where: { id: cn.id }, data: { lastError: `Refund entry: ${e instanceof Error ? e.message : String(e)}`.slice(0, 1000) } });
     if (retryable(e)) throw e;

@@ -37,6 +37,11 @@ zohoAdminRouter.get('/items', requirePermission('settings.pricing'), validate({ 
   res.json({ mode: zoho().mode, items: items.filter((i) => i.status === 'active') });
 });
 
+/** Zoho bank, cash and clearing accounts for the deposit account (Accounting rules). Read-only. */
+zohoAdminRouter.get('/accounts', requirePermission('settings.company'), validate({ query: none }), async (_req, res) => {
+  res.json({ mode: zoho().mode, accounts: (await fromZoho(() => zoho().listBankAccounts())).filter((a) => a.active) });
+});
+
 /** Zoho GST taxes and tax groups for the mapping (Company & GST → Accounting rules). Read-only. */
 zohoAdminRouter.get('/taxes', requirePermission('settings.company'), validate({ query: none }), async (_req, res) => {
   res.json({ mode: zoho().mode, taxes: await fromZoho(() => zoho().listTaxes()) });

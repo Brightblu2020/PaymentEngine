@@ -109,6 +109,13 @@ export class MockZohoClient implements ZohoClient {
     return MOCK_ZOHO_TAXES;
   }
 
+  async listBankAccounts() {
+    return [
+      { id: 'mock-account-clearing', name: 'Razorpay Clearing', type: 'payment_clearing', active: true },
+      { id: 'mock-account-cash', name: 'Undeposited Funds', type: 'cash', active: true },
+    ];
+  }
+
   async createEstimate(input: ZohoSalesDocInput) {
     return this.make('estimate', totals(input.lines, input.isInclusiveTax), input.date, input.referenceNumber, 'draft');
   }
