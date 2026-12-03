@@ -12,7 +12,7 @@ import { enqueueJob } from './jobs.js';
 import { STAGE_LABEL, sendRequestEmail, type Actor } from './paymentRequests.js';
 import { gatewayErrorMessage, razorpay } from './razorpay/index.js';
 import { saveFile } from './storage.js';
-import { ZohoError, zoho, type ZohoDoc } from './zoho/index.js';
+import { ZohoError, zoho, type ZohoDoc, type ZohoSalesDocInput } from './zoho/index.js';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -46,6 +46,45 @@ export async function zohoSetupFor(
   const taxId = sameState ? r.zohoTaxIntraId : r.zohoTaxInterId;
   if (!taxId) return { ok: false, code: 'ZOHO_NOT_CONFIGURED', message: `No Zoho ${sameState ? 'CGST + SGST' : 'IGST'} tax mapped (Company & GST → Accounting rules)` };
   return { ok: true, itemId, taxId, placeOfSupply, customerId: input.dealer.zohoContactId, rules: r };
+}
+
+type Setup = { itemId: string; taxId: string; placeOfSupply: string; customerId: string };
+
+/**
+ * The Zoho sales document (quote, or tax invoice from it) for one stage: one line with the stage's Zoho item,
+ * rate = the amount for GST inclusive or the taxable value for exclusive, the Zoho tax for the dealer's state,
+ * and notes with the OEM, OEM booking ID, stage and charger. The kit line names the charger SKU.
+ */
+export function salesDocFor(input: {
+  stage: StageType;
+  booking: { oemBookingId: string; oem: { name: string }; chargerSku: { modelName: string; skuCode: string } };
+  setup: Setup;
+  gstMode: 'INCLUSIVE' | 'EXCLUSIVE' | null;
+  amountPaise: number;
+  taxablePaise: number;
+  referenceNumber: string;
+  date: Date;
+}): ZohoSalesDocInput {
+  const { stage, booking, setup } = input;
+  const inclusive = input.gstMode !== 'EXCLUSIVE';
+  const sku = invoiceSkuText(booking.chargerSku);
+  return {
+    customerId: setup.customerId,
+    date: input.date,
+    referenceNumber: input.referenceNumber,
+    placeOfSupply: setup.placeOfSupply,
+    isInclusiveTax: inclusive,
+    lines: [
+      {
+        itemId: setup.itemId,
+        description: invoiceLineDescription(stage, `${booking.oem.name} ${STAGE_LABEL[stage]} - booking ${booking.oemBookingId}`, sku),
+        quantity: 1,
+        ratePaise: inclusive ? input.amountPaise : input.taxablePaise,
+        taxId: setup.taxId,
+      },
+    ],
+    notes: [`OEM: ${booking.oem.name}`, `OEM booking ID: ${booking.oemBookingId}`, `Stage: ${STAGE_LABEL[stage]}`, ...(stage === 'INSTALLATION_KIT' ? [`Charger: ${sku}`] : [])].join('\n'),
+  };
 }
 
 /** Refuses a new request when Zoho is not set up for it (inside the request's transaction). */
@@ -102,18 +141,10 @@ export async function createQuoteAndLink(requestId: string, actor: Actor = null,
     try {
       let doc: ZohoDoc | null = quote?.zohoId ? await zoho().getEstimate(quote.zohoId) : await zoho().findEstimateByReference(r.publicId);
       if (!doc) {
-        const inclusive = r.gstMode === 'INCLUSIVE';
-        const description = invoiceLineDescription(stage, `${booking.oem.name} ${STAGE_LABEL[stage]} - booking ${booking.oemBookingId}`, invoiceSkuText(booking.chargerSku));
         const days = setup.rules.quoteValidityDays;
         doc = await zoho().createEstimate({
-          customerId: setup.customerId,
-          date: new Date(),
+          ...salesDocFor({ stage, booking, setup, gstMode: r.gstMode, amountPaise: amount, taxablePaise: toPaise(r.taxablePaise), referenceNumber: r.publicId, date: new Date() }),
           expiryDate: days ? new Date(Date.now() + days * 86_400_000) : null,
-          referenceNumber: r.publicId,
-          placeOfSupply: setup.placeOfSupply,
-          isInclusiveTax: inclusive,
-          lines: [{ itemId: setup.itemId, description, quantity: 1, ratePaise: inclusive ? amount : toPaise(r.taxablePaise), taxId: setup.taxId }],
-          notes: [`OEM: ${booking.oem.name}`, `OEM booking ID: ${booking.oemBookingId}`, `Stage: ${STAGE_LABEL[stage]}`, ...(stage === 'INSTALLATION_KIT' ? [`Charger: ${invoiceSkuText(booking.chargerSku)}`] : [])].join('\n'),
         });
       }
       quote = await saveQuoteDoc(r, booking, doc, quote?.id ?? null);

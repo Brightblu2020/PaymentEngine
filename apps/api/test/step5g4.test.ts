@@ -81,10 +81,10 @@ describe('Hyundai, end to end', () => {
     const survey = await payStage(booking.publicId, 'SURVEY', 'pay_hy_survey');
     expect(survey.req.referenceId).toBe(`${booking.publicId}-SURVEY-1`);
     expect(survey.payment.zohoDocuments).toHaveLength(1);
-    expect(survey.payment.zohoDocuments[0]).toMatchObject({ oemId: hy, zohoNumber: null });
+    expect(survey.payment.zohoDocuments[0]).toMatchObject({ oemId: hy, zohoNumber: expect.stringMatching(/^INV-\d{5}$/) });
     const kit = await payStage(booking.publicId, 'INSTALLATION_KIT', 'pay_hy_kit');
     expect(kit.payment.zohoDocuments).toHaveLength(1);
-    expect(kit.payment.zohoDocuments[0]).toMatchObject({ oemId: hy, zohoNumber: null });
+    expect(kit.payment.zohoDocuments[0]).toMatchObject({ oemId: hy, zohoNumber: expect.stringMatching(/^INV-\d{5}$/) });
     expect(kit.payment.zohoDocuments[0]?.pdfPath).toMatch(new RegExp(`^zoho/invoice/${FY}/.+\\.pdf$`));
 
     const stages = await prisma.bookingStage.findMany({ where: { bookingId: booking.id }, orderBy: { stage: 'asc' } });
@@ -114,7 +114,7 @@ describe('Hyundai, end to end', () => {
     const r = await request(app).post('/api/v1/bookings').set('Cookie', as('OPS')).send({ bookingId: 'HY-2026-0001', oemId: HONDA_OEM_ID, dealerId, chargerSku: 'JOLT-LITE' });
     expect(r.status).toBe(201); // same OEM booking ID, different OEM
     const hd = await payStage(r.body.publicId, 'SURVEY', 'pay_hd_survey');
-    expect(hd.payment.zohoDocuments[0]).toMatchObject({ oemId: HONDA_OEM_ID, zohoNumber: null });
+    expect(hd.payment.zohoDocuments[0]).toMatchObject({ oemId: HONDA_OEM_ID, zohoNumber: expect.stringMatching(/^INV-\d{5}$/) });
     expect(Number(hd.req.amountPaise)).toBe(177000); // Honda's price
     // One invoice per paid allocation, each under its own OEM.
     expect(await prisma.zohoDocument.count({ where: { type: 'INVOICE', oemId: HONDA_OEM_ID } })).toBe(1);

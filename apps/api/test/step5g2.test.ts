@@ -114,7 +114,7 @@ describe('bookings, prices and invoices per OEM', () => {
     expect(paid.body.outcome).toBe('captured');
     await runDueJobs();
     const inv = await prisma.zohoDocument.findFirstOrThrow({ where: { type: 'INVOICE', payment: { razorpayPaymentId: 'pay_hy_1' } } });
-    expect(inv.zohoNumber).toBeNull();
+    expect(inv.zohoNumber).toMatch(/^INV-\d{5}$/);
     expect(inv.oemId).toBe(hy);
   });
 

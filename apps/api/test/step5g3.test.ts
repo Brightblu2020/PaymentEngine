@@ -89,7 +89,7 @@ describe('user OEM access', () => {
   it('invoices and reports are filtered; another OEM\'s invoice PDF is 403', async () => {
     const inv = await get('HY_ACC', '/invoices');
     expect(inv.body.items.map((i: { oem: { code: string } }) => i.oem.code)).toEqual(['HYUNDAI']);
-    expect(inv.body.items[0].invoiceNumber).toBe('Pending Zoho number');
+    expect(inv.body.items[0].invoiceNumber).toMatch(/^INV-\d{5}$/);
     const hdInvoice = await prisma.zohoDocument.findFirstOrThrow({ where: { type: 'INVOICE', oemId: HONDA_OEM_ID } });
     expect((await get('HY_ACC', `/invoices/${hdInvoice.id}/pdf`)).status).toBe(403);
     const rep = await get('HY_ACC', '/reports/collections?from=2020-01-01&to=2040-12-31');

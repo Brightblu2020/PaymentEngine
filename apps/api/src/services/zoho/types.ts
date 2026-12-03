@@ -54,21 +54,6 @@ export type ZohoItem = { id: string; name: string; ratePaise: number; hsnOrSac: 
 export type ZohoTax = { id: string; name: string; percentage: number; type: string; isGroup: boolean };
 export type ZohoOrganization = { id: string; name: string; gstin: string | null; currency: string };
 
-/** Data the legacy (Step 4 placeholder) invoice flow passes. Replaced in Step 6c. */
-export type ZohoInvoiceInput = {
-  invoiceNumber: string;
-  date: Date;
-  oem: { name: string; code: string; invoiceClientCode: string };
-  dealer: { name: string; gstin: string | null; state: string | null; emails: string[] };
-  lineDescription: string;
-  taxablePaise: number;
-  cgstPaise: number;
-  sgstPaise: number;
-  igstPaise: number;
-  totalPaise: number;
-  payment: { razorpayPaymentId: string; amountPaise: number; date: Date };
-};
-
 export interface ZohoClient {
   readonly mode: ZohoMode;
 
@@ -92,7 +77,8 @@ export interface ZohoClient {
   getEstimatePdf(id: string): Promise<Buffer>;
 
   // Tax invoices
-  createInvoiceFromEstimate(input: ZohoSalesDocInput & { estimateId: string }): Promise<ZohoDoc>;
+  /** Tax invoice with the quote's lines; estimateId is null for a request sent before quotes (Step 6c fallback). */
+  createInvoiceFromEstimate(input: ZohoSalesDocInput & { estimateId?: string | null }): Promise<ZohoDoc>;
   getInvoice(id: string): Promise<ZohoDoc>;
   findInvoiceByReference(ref: string): Promise<ZohoDoc | null>;
   getInvoicePdf(id: string): Promise<Buffer>;
@@ -107,10 +93,6 @@ export interface ZohoClient {
   refundCreditNote(id: string, input: { amountPaise: number; date: Date; paymentMode: string; accountId?: string | null; referenceNumber: string }): Promise<ZohoDoc>;
   getCreditNotePdf(id: string): Promise<Buffer>;
 
-  /** @deprecated Step 4 placeholder flow, removed in Step 6c. */
-  createInvoice(input: ZohoInvoiceInput): Promise<{ zohoInvoiceId: string | null }>;
-  /** @deprecated Step 4 placeholder flow, removed in Step 6c. */
-  fetchInvoicePdf(zohoInvoiceId: string | null): Promise<Buffer | null>;
   /** @deprecated Step 4 placeholder flow, removed in Step 6d. */
   createCreditNote(input: { invoiceNumber: string; zohoInvoiceId: string | null; amountPaise: number; reason: string }): Promise<{ zohoCreditNoteId: string | null }>;
 }

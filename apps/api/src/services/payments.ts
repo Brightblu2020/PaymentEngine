@@ -227,7 +227,7 @@ export async function applyAllocation(
   }
   await touchBooking(tx, bookingId);
 
-  await enqueueJob(tx, 'CREATE_INVOICE', allocation.id);
+  await enqueueJob(tx, 'CREATE_TAX_INVOICE', allocation.id);
   // Fallback for the 30-minute rule: if the invoice is still not ready then, send "payment received".
   await enqueueJob(tx, 'SEND_RECEIPT', allocation.id, new Date(a.capturedAt.getTime() + 30 * 60 * 1000));
   return 'applied';

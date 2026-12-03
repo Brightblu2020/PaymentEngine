@@ -127,7 +127,7 @@ describe('webhooks', () => {
     expect((await prisma.paymentRequest.findFirstOrThrow({ where: { razorpayLinkId: surveyLinkId } })).status).toBe('PAID');
 
     const jobs = (await prisma.job.findMany({ select: { type: true } })).map((j) => j.type);
-    expect(jobs).toEqual(expect.arrayContaining(['CREATE_INVOICE', 'SEND_RECEIPT']));
+    expect(jobs).toEqual(expect.arrayContaining(['CREATE_TAX_INVOICE', 'SEND_RECEIPT']));
   });
 
   it('ignores a duplicate event ID', async () => {
@@ -141,7 +141,7 @@ describe('webhooks', () => {
     await runDueJobs();
     const inv = await prisma.zohoDocument.findFirstOrThrow({ where: { type: 'INVOICE' } });
     const fy = financialYear(new Date());
-    expect(inv).toMatchObject({ status: 'PENDING', zohoId: null, zohoNumber: null });
+    expect(inv).toMatchObject({ status: 'CREATED', zohoId: expect.any(String), zohoNumber: expect.stringMatching(/^INV-\d{5}$/) });
     expect(Number(inv.cgstPaise) + Number(inv.sgstPaise)).toBe(27000); // dealer in our state
     expect(Number(inv.igstPaise)).toBe(0);
     expect(inv.pdfPath).toMatch(new RegExp(`^zoho/invoice/${fy}/.+\\.pdf$`));

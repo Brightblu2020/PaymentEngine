@@ -125,9 +125,9 @@ export class MockZohoClient implements ZohoClient {
     return mockPdf(`Quote ${this.get(id, 'estimate').number} (mock Zoho)`);
   }
 
-  async createInvoiceFromEstimate(input: ZohoSalesDocInput & { estimateId: string }) {
+  async createInvoiceFromEstimate(input: ZohoSalesDocInput & { estimateId?: string | null }) {
     const inv = this.make('invoice', totals(input.lines, input.isInclusiveTax), input.date, input.referenceNumber, 'sent');
-    const est = this.docs.get(input.estimateId);
+    const est = input.estimateId ? this.docs.get(input.estimateId) : undefined;
     if (est) est.status = 'invoiced';
     return inv;
   }
@@ -167,12 +167,6 @@ export class MockZohoClient implements ZohoClient {
   }
 
   // Legacy (Step 4 placeholder flow): nothing is created, the app uses its local placeholder PDF.
-  async createInvoice() {
-    return { zohoInvoiceId: null };
-  }
-  async fetchInvoicePdf() {
-    return null;
-  }
   async createCreditNote() {
     return { zohoCreditNoteId: null };
   }

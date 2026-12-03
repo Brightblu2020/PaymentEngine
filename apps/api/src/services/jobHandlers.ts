@@ -5,7 +5,7 @@ import { toPaise } from '../lib/money.js';
 import { formatInr } from './email.js';
 import { sendBookingEmail } from './emailThread.js';
 import { failCommissioningReport, generateCommissioningReport } from './commissioningReport.js';
-import { createInvoiceForPayment, invoiceLabel, invoiceOfAllocation, saveInvoicePdf, sendReceipt } from './invoices.js';
+import { createTaxInvoice, invoiceLabel, invoiceOfAllocation, recordZohoPayment, saveInvoicePdf, sendReceipt } from './invoices.js';
 import { registerJobHandler } from './jobs.js';
 import { cancelAtGateway, sendCancelNotice, STAGE_LABEL } from './paymentRequests.js';
 import { expireBatch } from './paymentBatches.js';
@@ -71,10 +71,20 @@ let registered = false;
 export function registerAllJobHandlers() {
   if (registered) return;
   registered = true;
-  registerJobHandler('CREATE_INVOICE', createInvoiceForPayment);
-  registerJobHandler('SAVE_PDF', saveInvoicePdf, async (invoiceId, error) => {
-    await prisma.zohoDocument.update({ where: { id: invoiceId }, data: { status: 'FAILED', lastError: error.slice(0, 2000) } });
+  // After payment, per allocation (Step 6c): tax invoice → Zoho payment entry → invoice PDF → receipt.
+  // When a step gives up for good, the tax invoice shows why; reconciliation flags the payment without an invoice.
+  const invoiceGaveUp = (step: string) => async (allocationRef: string, error: string) => {
+    const inv = await invoiceOfAllocation(allocationRef);
+    if (inv) await prisma.zohoDocument.update({ where: { id: inv.id }, data: { ...(inv.zohoId ? {} : { status: 'FAILED' as const }), lastError: `${step}: ${error}`.slice(0, 2000) } });
+  };
+  registerJobHandler('CREATE_TAX_INVOICE', createTaxInvoice, invoiceGaveUp('Tax invoice'));
+  registerJobHandler('RECORD_ZOHO_PAYMENT', recordZohoPayment, invoiceGaveUp('Payment entry'));
+  registerJobHandler('SAVE_INVOICE_PDF', saveInvoicePdf, async (invoiceId, error) => {
+    await prisma.zohoDocument.update({ where: { id: invoiceId }, data: { lastError: `Invoice PDF: ${error}`.slice(0, 2000) } });
   });
+  // Jobs queued before Step 6c under the old names.
+  registerJobHandler('CREATE_INVOICE', createTaxInvoice, invoiceGaveUp('Tax invoice'));
+  registerJobHandler('SAVE_PDF', saveInvoicePdf);
   registerJobHandler('SEND_RECEIPT', sendReceipt);
   registerJobHandler('SEND_FAILED_NOTICE', sendFailedNotice);
   registerJobHandler('CANCEL_GATEWAY_REQUEST', cancelAtGateway);

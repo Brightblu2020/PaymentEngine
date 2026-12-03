@@ -219,7 +219,7 @@ export class RealZohoClient implements ZohoClient {
     return this.call<Buffer>('GET', `/estimates/${enc(id)}`, { pdf: true });
   }
 
-  async createInvoiceFromEstimate(input: ZohoSalesDocInput & { estimateId: string }) {
+  async createInvoiceFromEstimate(input: ZohoSalesDocInput & { estimateId?: string | null }) {
     // The estimate link is kept in our zoho_documents (parent); Step 6c verifies Zoho's own conversion with the test org.
     return doc((await this.call<{ invoice: Json }>('POST', '/invoices', { body: this.salesDoc(input) })).invoice, 'invoice');
   }
@@ -275,13 +275,6 @@ export class RealZohoClient implements ZohoClient {
 
   /* ------------------------------------------------------------ legacy (Step 4 placeholder flow) */
 
-  async createInvoice() {
-    // The legacy flow keeps its local placeholder PDF until Step 6c replaces it with quote → invoice.
-    return { zohoInvoiceId: null };
-  }
-  async fetchInvoicePdf() {
-    return null;
-  }
   async createCreditNote() {
     return { zohoCreditNoteId: null };
   }

@@ -88,7 +88,12 @@ describe('bulk payment of 19 requests', () => {
     expect(payment.allocations).toHaveLength(19);
     expect(payment.zohoDocuments).toHaveLength(19);
     expect(new Set(payment.zohoDocuments.map((i) => i.paymentAllocationId)).size).toBe(19); // one invoice per allocation
-    expect(payment.zohoDocuments.every((i) => i.oemId === HONDA_OEM_ID && i.zohoNumber === null)).toBe(true);
+    expect(payment.zohoDocuments.every((i) => i.oemId === HONDA_OEM_ID && /^INV-\d{5}$/.test(i.zohoNumber ?? ''))).toBe(true);
+    // Step 6c: one Zoho customer payment per invoice, each with the same Razorpay payment ID.
+    const entries = await prisma.zohoDocument.findMany({ where: { type: 'CUSTOMER_PAYMENT', paymentId: payment.id } });
+    expect(entries).toHaveLength(19);
+    expect(new Set(entries.map((e) => e.parentDocumentId)).size).toBe(19);
+    expect(entries.every((e) => e.referenceNumber === 'pay_bulk_19')).toBe(true);
     const reqs = await prisma.paymentRequest.findMany({ where: { id: { in: list.map((l) => l.requestId) } } });
     expect(reqs.every((r) => r.status === 'PAID')).toBe(true);
     const stages = await prisma.bookingStage.findMany({ where: { bookingId: { in: list.map((l) => l.bookingId) } } });
@@ -108,7 +113,7 @@ describe('bulk payment of 19 requests', () => {
     const detail = await request(app).get(`/api/v1/bookings/${list[0]!.publicId}`).set('Cookie', U.OPERATIONS!.cookie);
     const surveyPay = detail.body.stages.find((s: { stage: string }) => s.stage === 'SURVEY').payments[0];
     expect(surveyPay).toMatchObject({ amountPaise: SURVEY, paymentTotalPaise: batch.total, batch: { publicId: expect.stringMatching(/^BTCH-/) } });
-    expect(surveyPay.invoice.invoiceNumber).toBe('Pending Zoho number');
+    expect(surveyPay.invoice.invoiceNumber).toMatch(/^INV-\d{5}$/);
   }, 60_000);
 
   it('a refund on one allocation is limited to that allocation', async () => {

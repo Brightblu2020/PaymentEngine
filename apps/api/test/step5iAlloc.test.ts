@@ -7,7 +7,7 @@ import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/db.js';
-import { createInvoiceForPayment, INVOICE_OF_ALLOCATION } from '../src/services/invoices.js';
+import { createTaxInvoice, INVOICE_OF_ALLOCATION } from '../src/services/invoices.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { applyAllocation } from '../src/services/payments.js';
@@ -49,9 +49,9 @@ describe('link payment', () => {
     expect(alloc).toMatchObject({ paymentRequestId: a.request.id, amountPaise: a.request.amountPaise });
     expect(alloc.zohoDocuments[0]?.paymentId).toBe(pay.id);
     expect(alloc.zohoDocuments[0]?.pdfPath).toMatch(/\.pdf$/);
-    expect(await prisma.job.count({ where: { type: 'CREATE_INVOICE', refId: alloc.id } })).toBe(1);
+    expect(await prisma.job.count({ where: { type: 'CREATE_TAX_INVOICE', refId: alloc.id } })).toBe(1);
     // A job queued before Step 5i (ref = payment id) still finds the allocation, and stays idempotent.
-    await createInvoiceForPayment(pay.id);
+    await createTaxInvoice(pay.id);
     expect(await prisma.zohoDocument.count({ where: { type: 'INVOICE', paymentId: pay.id } })).toBe(1);
   });
 });

@@ -75,7 +75,7 @@ describe('dealer portal', () => {
     const d = await request(app).get(`/api/v1/dealer/bookings/${ids['MINE-1']!.publicId}`).set('Cookie', mine);
     expect(d.status).toBe(200);
     const survey = d.body.stages.find((s: { stage: string }) => s.stage === 'SURVEY');
-    expect(survey.payments[0]).toMatchObject({ amountPaise: SURVEY, batch: { publicId: expect.stringMatching(/^BTCH-/) }, invoice: { invoiceNumber: 'Pending Zoho number' } });
+    expect(survey.payments[0]).toMatchObject({ amountPaise: SURVEY, batch: { publicId: expect.stringMatching(/^BTCH-/) }, invoice: { invoiceNumber: expect.stringMatching(/^INV-\d{5}$/) } });
     const json = JSON.stringify(d.body.timeline);
     expect(json).toMatch(/Survey paid/);
     // Only dealer-facing fields: no audit rows (actor, role, before/after data, IP).
