@@ -2,6 +2,7 @@
 
 DEV runs on one droplet (`BLUOps-Payment-Engine-Dev`, BLR1, Ubuntu 24.04, 1 GB + 2 GB swap). Every push to the
 `dev` branch is typechecked, tested, built in GitHub Actions and deployed there. The server never builds.
+How to use it day to day (logins, demo flow, problems): [dev-server-manual.md](dev-server-manual.md).
 
 | What | Where |
 |---|---|
