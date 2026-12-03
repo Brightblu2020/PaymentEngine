@@ -246,6 +246,8 @@ type PendingRow = {
   sentAt: string;
   ageDays: number;
   inProgress: { id: string; publicId: string; expiresAt: string } | null;
+  /** Zoho quote of the request (Step 6b). */
+  quote: { number: string | null; hasPdf: boolean } | null;
 };
 type Checkout = { mode: 'mock' | 'test' | 'live'; keyId: string | null; orderId: string; amountPaise: number; currency: string; name: string; description: string; prefill: { name: string; email: string }; notes: Record<string, string> };
 type BatchStatus = { id: string; publicId: string; status: string; totalPaise: number; itemCount: number; excessPaise: number };
@@ -382,6 +384,7 @@ export function DealerPending() {
               </Th>
               <Th>Booking</Th>
               <Th>Stage</Th>
+              <Th>Quote</Th>
               <Th align="right">Amount</Th>
               <Th>GST</Th>
               <Th>Sent</Th>
@@ -392,7 +395,7 @@ export function DealerPending() {
           empty={rows?.length === 0 && <EmptyState icon="task_alt" title="Nothing to pay">All your payment requests are paid.</EmptyState>}
         >
           {!rows ? (
-            <SkeletonRows cols={8} rows={4} />
+            <SkeletonRows cols={9} rows={4} />
           ) : (
             rows.map((r) => (
               <Tr key={r.requestId}>
@@ -404,6 +407,20 @@ export function DealerPending() {
                   {r.booking.customerName && <div className="font-body-sm text-body-sm text-on-surface-variant">{r.booking.customerName}</div>}
                 </Td>
                 <Td>{STAGE[r.stage]}</Td>
+                <Td className="font-data-mono text-data-mono">
+                  {r.quote ? (
+                    r.quote.hasPdf ? (
+                      <a href={`/api/v1/dealer/requests/${r.requestId}/quote.pdf`} className="text-secondary hover:underline inline-flex items-center gap-1">
+                        <Icon name="picture_as_pdf" className="text-base" />
+                        {r.quote.number ?? 'Quote'}
+                      </a>
+                    ) : (
+                      <span className="text-on-surface-variant">{r.quote.number ?? '—'}</span>
+                    )
+                  ) : (
+                    <span className="text-outline">—</span>
+                  )}
+                </Td>
                 <Td align="right"><Money paise={r.amountPaise} className="text-on-surface" /></Td>
                 <Td className="font-data-mono text-data-mono text-on-surface-variant">{r.taxablePaise != null && r.gstPaise != null ? `${formatINR(r.taxablePaise)} + ${formatINR(r.gstPaise)} (${r.gstRate ?? 18}%)` : '—'}</Td>
                 <Td className="font-data-mono text-data-mono text-on-surface-variant">{formatDate(r.sentAt)}</Td>

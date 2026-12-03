@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { api, ApiError, getConfig, type BookingDetail, type PaymentRequestView, type PaymentView, type RequestPreview, type StageDetail } from '../lib/api';
+import { api, ApiError, getConfig, type BookingDetail, type PaymentRequestView, type PaymentView, type RequestPreview, type StageDetail, type ZohoDocView } from '../lib/api';
 import { formatDate, formatDateTime, formatINR } from '../lib/format';
 import { useAuth } from '../lib/auth';
 import { CHANNEL_LABEL, INVOICE_STATUS, REFUND_STATUS, REQUEST_STATUS } from '../lib/status';
@@ -120,11 +120,19 @@ export function SendRequestPanel({ detail, initialStage, onClose, onSent }: { de
     setBusy(true);
     setError(null);
     try {
-      const r = await api<{ id: string; emailError: string | null }>(`/bookings/${encodeURIComponent(bookingId)}/stages/${stage}/requests`, {
+      const r = await api<{ id: string; status: string; error: string | null; emailError: string | null }>(`/bookings/${encodeURIComponent(bookingId)}/stages/${stage}/requests`, {
         method: 'POST',
         body: JSON.stringify({ channel: 'RAZORPAY_LINK', gst_mode: mode ?? undefined }),
       });
-      onSent(r.emailError ? `Request created, but the email failed: ${r.emailError}. Use Resend.` : `Payment link sent to the dealer.`);
+      onSent(
+        r.status === 'FAILED_QUOTE'
+          ? `Request created, but the Zoho quote failed: ${r.error}. Use Retry on the stage card.`
+          : r.status === 'FAILED_LINK'
+            ? `Quote created, but the Razorpay link failed: ${r.error}. Use Retry on the stage card.`
+            : r.emailError
+              ? `Quote and link created, but the email failed: ${r.emailError}. Use Send email.`
+              : 'Zoho quote and payment link sent to the dealer.',
+      );
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Could not send the request');
     } finally {
@@ -179,7 +187,7 @@ export function SendRequestPanel({ detail, initialStage, onClose, onSent }: { de
 
       <p className="flex items-center gap-2 font-body-sm text-body-sm text-on-surface-variant">
         <Icon name="link" className="text-primary text-base" />
-        The dealer gets a Razorpay payment link (card, UPI or net banking). The link does not expire.
+        A Zoho quote will be created and emailed with the link. The dealer gets the quote PDF and a Razorpay payment link (card, UPI or net banking) that does not expire.
       </p>
 
       <div className="bg-surface-container rounded-xl p-space-lg">
@@ -307,7 +315,9 @@ export function RequestList({ requests, canWrite, onChanged }: { requests: Payme
       <span className="font-label-caps text-label-caps text-on-surface-variant">PAYMENT REQUESTS</span>
       {error && <p className="font-body-sm text-body-sm text-error">{error}</p>}
       {requests.map((r) => {
-        const open = r.status === 'CREATED' || r.status === 'SENT';
+        const open = r.status === 'CREATED' || r.status === 'SENT' || r.status === 'FAILED_QUOTE' || r.status === 'FAILED_LINK';
+        const failed = r.status === 'FAILED_QUOTE' || r.status === 'FAILED_LINK';
+        const quote = r.documents.find((d) => d.type === 'QUOTE');
         const st = REQUEST_STATUS[r.status]!;
         return (
           <div key={r.id} className={cx('rounded-lg p-space-sm flex flex-col gap-space-xs', open ? 'bg-surface-container' : 'bg-surface-container-lowest')}>
@@ -325,19 +335,33 @@ export function RequestList({ requests, canWrite, onChanged }: { requests: Payme
               {r.referenceId && <span>{r.referenceId}</span>}
               <span>{r.lastSentAt ? `Sent ${formatDateTime(r.lastSentAt)} (${r.sendCount}×)` : `Created ${formatDateTime(r.createdAt)}`}</span>
               {r.cancelReason && <span className="text-outline">Reason: {r.cancelReason.replace(/_/g, ' ').toLowerCase()}</span>}
-              {r.shortUrl && open && (
+              {r.shortUrl && open && !failed && (
                 <a href={r.shortUrl} target="_blank" rel="noreferrer" className="text-primary hover:underline">
                   {r.shortUrl}
                 </a>
               )}
             </div>
+            {failed && r.lastError && (
+              <p role="alert" className="rounded bg-bb-status-faulted/10 text-error px-space-sm py-1 font-body-sm text-body-sm flex items-center gap-1">
+                <Icon name="error" className="text-base" />
+                {r.status === 'FAILED_QUOTE' ? 'Quote failed' : 'Link failed'}: {r.lastError}
+              </p>
+            )}
+            <DocumentChain docs={r.documents} quotePdf={quote?.hasPdf ? `/api/v1/payment-requests/${r.id}/quote.pdf` : null} />
             {open && (
               <div className="flex flex-wrap items-center gap-space-xs pt-1">
                 {canWrite && (
                   <>
-                    {can('requests.send') && <Button size="sm" icon="forward_to_inbox" disabled={!!busy} onClick={() => act(`${r.id}:resend`, () => api(`/payment-requests/${r.id}/resend`, { method: 'POST' }), 'Request re-sent in the same email thread.')}>
-                      {r.status === 'CREATED' ? 'Send email' : 'Resend'}
-                    </Button>}
+                    {can('requests.send') &&
+                      (failed || (r.status === 'CREATED' && !r.shortUrl) ? (
+                        <Button size="sm" icon="refresh" disabled={!!busy} onClick={() => act(`${r.id}:retry`, () => api(`/payment-requests/${r.id}/retry`, { method: 'POST' }), 'Retried: see the request status.')}>
+                          Retry
+                        </Button>
+                      ) : (
+                        <Button size="sm" icon="forward_to_inbox" disabled={!!busy} onClick={() => act(`${r.id}:resend`, () => api(`/payment-requests/${r.id}/resend`, { method: 'POST' }), 'Quote and link re-sent in the same email thread.')}>
+                          {r.status === 'CREATED' ? 'Send email' : 'Resend'}
+                        </Button>
+                      ))}
                     {can('requests.cancel') && (
                       <Button size="sm" variant="ghost" icon="cancel" disabled={!!busy} onClick={() => setCancelFor(r)}>
                         Cancel
@@ -678,6 +702,55 @@ export function LastFailure({ failure }: { failure: { at: string; reason: string
           {failure.reason ? ` • ${failure.reason}` : ''}. The dealer was asked to retry with the same link.
         </span>
       </div>
+    </div>
+  );
+}
+
+const DOC_LABEL: Record<ZohoDocView['type'], string> = { QUOTE: 'Quote', INVOICE: 'Tax invoice', CUSTOMER_PAYMENT: 'Payment entry', SALES_RETURN: 'Sales return', CREDIT_NOTE: 'Credit note', CREDIT_NOTE_REFUND: 'Refund entry' };
+
+/** Quote → Tax invoice → (Sales return → Credit note) chain of one request; later steps show as "after payment". */
+function DocumentChain({ docs, quotePdf }: { docs: ZohoDocView[]; quotePdf: string | null }) {
+  const quote = docs.find((d) => d.type === 'QUOTE');
+  const invoice = docs.find((d) => d.type === 'INVOICE');
+  const credit = docs.filter((d) => d.type === 'CREDIT_NOTE');
+  const step = (label: string, d: ZohoDocView | undefined, waiting: string, href?: string | null) => (
+    <span className="inline-flex items-center gap-1">
+      <span className="text-outline">{label}</span>
+      {d ? (
+        href ? (
+          <a href={href} className="text-secondary hover:underline">
+            {d.number ?? 'pending'}
+          </a>
+        ) : (
+          <span className="text-on-surface">{d.number ?? 'pending'}</span>
+        )
+      ) : (
+        <span className="text-outline italic">{waiting}</span>
+      )}
+      {d?.status === 'FAILED' && <span className="text-error">(failed)</span>}
+      {d?.zohoStatus === 'declined' && <span className="text-outline">(declined)</span>}
+    </span>
+  );
+  return (
+    <div className="font-data-mono text-data-mono flex flex-wrap items-center gap-x-2 gap-y-1">
+      <Icon name="receipt_long" className="text-outline text-base" />
+      {step('Quote', quote, 'not created yet', quotePdf)}
+      <Icon name="chevron_right" className="text-outline text-sm" />
+      {step('Tax invoice', invoice, 'after payment', invoice?.hasPdf ? `/api/v1/invoices/${invoice.id}/pdf` : null)}
+      {credit.length > 0 && (
+        <>
+          <Icon name="chevron_right" className="text-outline text-sm" />
+          {credit.map((c) => (
+            <span key={c.id}>{step('Credit note', c, '')}</span>
+          ))}
+        </>
+      )}
+      {quotePdf && (
+        <a href={quotePdf} className="ml-auto inline-flex items-center gap-1 text-secondary hover:underline">
+          <Icon name="picture_as_pdf" className="text-base" />
+          View quote PDF
+        </a>
+      )}
     </div>
   );
 }

@@ -342,7 +342,14 @@ bookingRouter.get('/:id', requirePermission('bookings.view'), validate({ params:
       createdBy: { select: { name: true, role: true } },
       stages: {
         include: {
-          paymentRequests: { orderBy: { createdAt: 'desc' }, include: { createdBy: { select: { name: true } } } },
+          paymentRequests: {
+            orderBy: { createdAt: 'desc' },
+            include: {
+              createdBy: { select: { name: true } },
+              // Document chain of the request (Step 6b): quote now; tax invoice and credit notes in 6c/6d.
+              zohoDocuments: { orderBy: { createdAt: 'asc' }, select: { id: true, type: true, zohoNumber: true, status: true, zohoStatus: true, documentDate: true, amountPaise: true, pdfPath: true, rawResponse: true } },
+            },
+          },
           // Failed attempts of the stage's links (captured money is shown per allocation below).
           payments: { where: { status: 'FAILED' }, orderBy: { createdAt: 'desc' } },
           // Money applied to this stage: a link payment, or this stage's part of a dealer bulk payment.
@@ -442,9 +449,20 @@ bookingRouter.get('/:id', requirePermission('bookings.view'), validate({ params:
           shortUrl: r.shortUrl,
           sendCount: r.sendCount,
           cancelReason: r.cancelReason,
+          lastError: r.lastError,
           createdAt: r.createdAt,
           lastSentAt: r.lastSentAt,
           createdBy: r.createdBy?.name ?? null,
+          documents: r.zohoDocuments.map((d) => ({
+            id: d.id,
+            type: d.type,
+            number: d.type === 'INVOICE' ? invoiceLabel(d) : d.zohoNumber,
+            status: d.status,
+            zohoStatus: d.zohoStatus,
+            date: d.documentDate,
+            amountPaise: toPaise(d.amountPaise),
+            hasPdf: !!d.pdfPath,
+          })),
         })),
         payments: [
           ...s.allocations.map((a) => {

@@ -236,6 +236,7 @@ dealerPortalRouter.get('/pending', requirePermission('dealer_portal.pay', 'payme
     include: {
       bookingStage: { include: { booking: { select: { id: true, publicId: true, oemBookingId: true, customerName: true } } } },
       batchItems: { where: activeItemNow(), select: { batch: { select: { id: true, publicId: true, expiresAt: true } } } },
+      zohoDocuments: { where: { type: 'QUOTE' }, orderBy: { createdAt: 'desc' }, take: 1, select: { zohoNumber: true, pdfPath: true } },
     },
   });
   const now = Date.now();
@@ -252,8 +253,17 @@ dealerPortalRouter.get('/pending', requirePermission('dealer_portal.pay', 'payme
       ageDays: Math.floor((now - r.createdAt.getTime()) / DAY_MS),
       shortUrl: r.shortUrl,
       inProgress: r.batchItems[0]?.batch ?? null,
+      quote: r.zohoDocuments[0] ? { number: r.zohoDocuments[0].zohoNumber, hasPdf: !!r.zohoDocuments[0].pdfPath } : null,
     })),
   });
+});
+
+/** The Zoho quote PDF of one of the dealer's requests (dealer-scoped: another dealer's quote is not found). */
+dealerPortalRouter.get('/requests/:id/quote.pdf', requirePermission('dealer_portal.pay', 'payments.view'), validate({ params: IdParams, query: none }), async (req, res) => {
+  const q = await prisma.zohoDocument.findFirst({ where: { type: 'QUOTE', paymentRequestId: String(req.params.id) }, orderBy: { createdAt: 'desc' } });
+  if (!q) throw new HttpError(404, 'NOT_FOUND', 'Quote not found');
+  if (!q.pdfPath) throw new HttpError(409, 'PDF_NOT_READY', 'The quote PDF is not ready yet');
+  res.type('application/pdf').attachment(`${(q.zohoNumber ?? q.publicId).replace(/[/\\ ]/g, '-')}.pdf`).send(await readStored(q.pdfPath));
 });
 
 dealerPortalRouter.get('/payments', requirePermission('payments.view'), validate({ query: z.object({ page: Page }).strict() }), async (req, res) => {

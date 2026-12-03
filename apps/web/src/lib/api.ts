@@ -212,9 +212,23 @@ export type PaymentRequestView = {
   shortUrl: string | null;
   sendCount: number;
   cancelReason: string | null;
+  /** Why the quote or link step failed (Step 6b). */
+  lastError: string | null;
   createdAt: string;
   lastSentAt: string | null;
   createdBy: string | null;
+  /** Zoho document chain of the request: quote now; tax invoice and credit notes later. */
+  documents: ZohoDocView[];
+};
+export type ZohoDocView = {
+  id: string;
+  type: 'QUOTE' | 'INVOICE' | 'CUSTOMER_PAYMENT' | 'SALES_RETURN' | 'CREDIT_NOTE' | 'CREDIT_NOTE_REFUND';
+  number: string | null;
+  status: 'PENDING' | 'CREATED' | 'FAILED' | 'SKIPPED';
+  zohoStatus: string | null;
+  date: string | null;
+  amountPaise: number;
+  hasPdf: boolean;
 };
 export type PaymentView = {
   id: string;
