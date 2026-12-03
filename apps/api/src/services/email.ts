@@ -30,7 +30,7 @@ export type OutgoingEmail = {
   refs?: { bookingId?: string; paymentRequestId?: string; invoiceId?: string };
   /** Saved on the email_logs row (e.g. the subject leaves the thread). */
   warning?: string | null;
-  /** Sender display name (the OEM's, e.g. "Honda Home Charging – BrightBlu"). The address stays the global no-reply. */
+  /** Sender display name (the OEM's, e.g. "Honda Home Charging – BrightBlu"). The address stays the global accounts address (ACCOUNTS_FROM). */
   fromName?: string | null;
 };
 
@@ -54,8 +54,9 @@ export class NodemailerSender implements EmailSender {
   }
   async send(mail: OutgoingEmail & { messageId: string }) {
     return this.transport.sendMail({
-      // Always the no-reply address, and no Reply-To on purpose. Only the display name can change per OEM.
-      from: mail.fromName ? { name: mail.fromName, address: noReplyAddress() } : env.NOREPLY_FROM,
+      // Always the accounts address; replies go back to it. Only the display name can change per OEM.
+      from: mail.fromName ? { name: mail.fromName, address: accountsAddress() } : env.ACCOUNTS_FROM,
+      replyTo: accountsAddress(),
       to: mail.to,
       subject: mail.subject,
       html: mail.html,
@@ -74,8 +75,8 @@ export const setEmailSender = (s: EmailSender) => {
 };
 export const getEmailSender = () => sender;
 
-const noReplyAddress = () => env.NOREPLY_FROM.match(/<([^>]+)>/)?.[1] ?? env.NOREPLY_FROM.trim();
-const domain = () => env.NOREPLY_FROM.match(/@([^>\s]+)/)?.[1] ?? 'brightblu.local';
+export const accountsAddress = () => env.ACCOUNTS_FROM.match(/<([^>]+)>/)?.[1] ?? env.ACCOUNTS_FROM.trim();
+const domain = () => env.ACCOUNTS_FROM.match(/@([^>\s]+)/)?.[1] ?? 'brightblu.local';
 export const newMessageId = () => `<${randomUUID()}@${domain()}>`;
 
 /** Sends one email and writes an email_logs row + audit entry either way. Returns the Message-ID. Throws on failure. */
@@ -307,7 +308,7 @@ export function renderEmail(bodyText: string, opts: { dealerName: string; suppor
 <table width="560" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:12px;overflow:hidden">
 <tr><td style="background:#101a45;color:#ffffff;padding:16px 24px;font-weight:bold;letter-spacing:1px">${opts.logoCid ? `<img src="cid:${esc(opts.logoCid)}" alt="${esc(opts.brand ?? '')}" height="28" style="vertical-align:middle;margin-right:12px;background:#ffffff;border-radius:4px;padding:2px"/>` : ''}BRIGHTBLU <span style="color:#01c1e3">${esc((opts.brand ? `${opts.brand} EV` : 'EV CHARGING').toUpperCase())}</span></td></tr>
 <tr><td style="padding:24px"><h2 style="margin:0 0 12px;font-size:18px">${esc(greeting)}</h2>${para(bodyText)}${opts.block ? amountTable(opts.block) + payBlock(opts.block) : ''}</td></tr>
-<tr><td style="padding:12px 24px;background:#f4f6fb;color:#6b7280;font-size:12px">This is an automated message from a no-reply address. Please do not reply. Questions: ${esc(opts.supportContact)}</td></tr>
+<tr><td style="padding:12px 24px;background:#f4f6fb;color:#6b7280;font-size:12px">Sent by BrightBlu Accounts. You can reply to this email. Support: ${esc(opts.supportContact)}</td></tr>
 </table></td></tr></table></body></html>`;
   const text = `${greeting}\n\n${bodyText}${opts.block ? `\n\nTotal payable: ${inr(opts.block.totalPaise)}\nPay here: ${opts.block.shortUrl ?? ''}` : ''}`;
   return { html, text };

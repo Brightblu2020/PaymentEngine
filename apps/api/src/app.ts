@@ -63,7 +63,7 @@ export function createApp() {
   app.use('/api/v1/refunds', requireAuth, refundRouter);
   app.use('/api/v1/invoices', requireAuth, invoiceRouter);
   app.use('/api/v1/razorpay', requireAuth, requirePermission('reconciliation.run'), razorpayAdminRouter);
-  app.use('/api/v1/admin/zoho', requireAuth, requirePermission('settings.system'), zohoAdminRouter);
+  app.use('/api/v1/admin/zoho', requireAuth, zohoAdminRouter); // each route checks its own settings permission
   app.use('/api/v1/reconciliation', requireAuth, reconciliationRouter);
   app.use('/api/v1/reports', requireAuth, reportRouter);
   app.use('/api/v1/search', requireAuth, anySignedIn, searchRouter);

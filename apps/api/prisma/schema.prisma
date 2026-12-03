@@ -788,6 +788,9 @@ model OemPricing {
   surveyAmountPaise BigInt   @map("survey_amount_paise")
   kitAmountPaise    BigInt   @map("kit_amount_paise")
   gstMode           GstMode  @default(INCLUSIVE) @map("gst_mode")
+  /// Zoho Books item per stage (Step 6a): the quote/invoice line; SAC/HSN, tax and text come from Zoho.
+  surveyZohoItemId  String?  @map("survey_zoho_item_id")
+  kitZohoItemId     String?  @map("kit_zoho_item_id")
   updatedById       String?  @map("updated_by") @db.Uuid
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   version           Int      @default(1)

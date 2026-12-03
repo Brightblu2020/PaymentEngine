@@ -1,3 +1,5 @@
+import { zoho } from '../services/zoho/index.js';
+import { env } from '../env.js';
 import { syncDealerToZoho } from '../services/dealerZoho.js';
 import { Prisma } from '@prisma/client';
 import { Router, type Request } from 'express';
@@ -57,7 +59,10 @@ const UpdateBody = z
 const SuspendBody = z.object({ confirm: z.literal(true, { errorMap: () => ({ message: 'Confirm the suspension' }) }) }).strict();
 const LogoBody = z.object({ fileName: z.string().trim().min(1).max(200), contentBase64: z.string().min(1).max(450_000) }).strict();
 const Paise = z.number({ required_error: 'Required' }).int().positive().max(10_000_000_000);
-const PricingBody = z.object({ surveyAmountPaise: Paise, kitAmountPaise: Paise, gstMode: z.enum(['INCLUSIVE', 'EXCLUSIVE']).default('INCLUSIVE') }).strict();
+const ZohoItemId = z.string().trim().min(1).max(40).nullable();
+const PricingBody = z
+  .object({ surveyAmountPaise: Paise, kitAmountPaise: Paise, gstMode: z.enum(['INCLUSIVE', 'EXCLUSIVE']).default('INCLUSIVE'), surveyZohoItemId: ZohoItemId.optional(), kitZohoItemId: ZohoItemId.optional() })
+  .strict();
 const DealerLinkBody = z
   .object({ active: z.boolean(), dealerCode: DealerCode })
   .partial()
@@ -162,6 +167,8 @@ oemRouter.get('/:id', ANY_OEM_SETTING, validate({ params: IdParams, query: none 
       surveyAmountPaise: pricing?.surveyAmountPaise != null ? Number(pricing.surveyAmountPaise) : null,
       kitAmountPaise: pricing?.kitAmountPaise != null ? Number(pricing.kitAmountPaise) : null,
       gstMode: pricing?.gstMode ?? null,
+      surveyZohoItemId: pricing?.surveyZohoItemId ?? null,
+      kitZohoItemId: pricing?.kitZohoItemId ?? null,
     },
     checklist,
     counts: { bookings, invoices, openRequests },
@@ -277,9 +284,25 @@ oemRouter.put('/:id/pricing', PRICING, validate({ params: IdParams, body: Pricin
   const b = req.body as z.infer<typeof PricingBody>;
   const oemId = String(req.params.id);
   await loadOem(oemId);
-  const data = { surveyAmountPaise: BigInt(b.surveyAmountPaise), kitAmountPaise: BigInt(b.kitAmountPaise), gstMode: b.gstMode };
-  const view = (p: { surveyAmountPaise: bigint; kitAmountPaise: bigint; gstMode: string } | null) =>
-    p ? { surveyAmountPaise: Number(p.surveyAmountPaise), kitAmountPaise: Number(p.kitAmountPaise), gstMode: p.gstMode } : null;
+  // A Zoho item must exist in Zoho (and be active) before it is saved.
+  for (const [stage, itemId] of [['Survey', b.surveyZohoItemId], ['Installation kit', b.kitZohoItemId]] as const) {
+    if (!itemId) continue;
+    const item = await zoho()
+      .getItem(itemId)
+      .catch(() => null);
+    if (!item || item.status !== 'active') throw new HttpError(422, 'UNKNOWN_ZOHO_ITEM', `${stage}: Zoho item ${itemId} was not found or is inactive`);
+  }
+  const existing = await prisma.oemPricing.findUnique({ where: { oemId } });
+  const data = {
+    surveyAmountPaise: BigInt(b.surveyAmountPaise),
+    kitAmountPaise: BigInt(b.kitAmountPaise),
+    gstMode: b.gstMode,
+    // Not sent = keep the current item.
+    surveyZohoItemId: b.surveyZohoItemId === undefined ? (existing?.surveyZohoItemId ?? null) : b.surveyZohoItemId,
+    kitZohoItemId: b.kitZohoItemId === undefined ? (existing?.kitZohoItemId ?? null) : b.kitZohoItemId,
+  };
+  const view = (p: { surveyAmountPaise: bigint; kitAmountPaise: bigint; gstMode: string; surveyZohoItemId: string | null; kitZohoItemId: string | null } | null) =>
+    p ? { surveyAmountPaise: Number(p.surveyAmountPaise), kitAmountPaise: Number(p.kitAmountPaise), gstMode: p.gstMode, surveyZohoItemId: p.surveyZohoItemId, kitZohoItemId: p.kitZohoItemId } : null;
   await prisma.$transaction(async (tx) => {
     const before = await tx.oemPricing.findUnique({ where: { oemId } });
     await tx.oemPricing.upsert({ where: { oemId }, create: { oemId, ...data, updatedById: req.user!.id }, update: { ...data, updatedById: req.user!.id, version: { increment: 1 } } });
@@ -296,7 +319,7 @@ oemRouter.get('/:id/email', EMAIL, validate({ params: IdParams, query: none }), 
   const o = await loadOem(String(req.params.id));
   const e = await loadOemTemplates(o.id);
   res.json({
-    from: process.env.NOREPLY_FROM ?? '',
+    from: env.ACCOUNTS_FROM,
     senderName: e.senderName,
     showLogo: e.showLogo,
     hasLogo: !!e.logoPath,

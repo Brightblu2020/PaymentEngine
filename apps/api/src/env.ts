@@ -19,7 +19,8 @@ const EnvSchema = z.object({
 
   // Email. "json" builds messages without sending (tests).
   EMAIL_TRANSPORT: z.enum(['smtp', 'json']).default('smtp'),
-  NOREPLY_FROM: z.string().min(3).default('BrightBlu Payments <no-reply@brightblu.com>'),
+  // Dealer emails come from the accounts address, and replies go back to it (Step 6a).
+  ACCOUNTS_FROM: z.string().min(3).default('BrightBlu Accounts <accounts.receivable@brightblu.com>'),
   SMTP_HOST: z.string().default('localhost'),
   SMTP_PORT: z.coerce.number().int().positive().default(1025),
   SMTP_SECURE: z.enum(['true', 'false']).default('false'),

@@ -24,7 +24,7 @@ export default defineConfig({
       RAZORPAY_MODE: 'mock',
       RAZORPAY_WEBHOOK_SECRET: 'test_webhook_secret',
       EMAIL_TRANSPORT: 'json',
-      NOREPLY_FROM: 'BrightBlu Payments <no-reply@brightblu.test>',
+      ACCOUNTS_FROM: 'BrightBlu Accounts <accounts.receivable@brightblu.test>',
       JOBS_ENABLED: 'false',
       STORAGE_ROOT: './.test-storage',
       MOBILE_APP_KEY: 'test-mobile-app-key-0123456789abcdef0123',

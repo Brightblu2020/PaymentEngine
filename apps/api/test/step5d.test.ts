@@ -87,11 +87,11 @@ describe('one thread per booking', () => {
     expect(b.emailThreadLastMessageId).toBe(all[2]!.messageId);
   });
 
-  it('every email is from the no-reply address and has no Reply-To', () => {
+  it('every email is from the accounts address, and replies go back to it (Step 6a)', () => {
     expect(sent.length).toBeGreaterThan(0);
     for (const m of sent) {
-      expect(m.from.address).toBe('no-reply@brightblu.test');
-      expect(m.replyTo).toBeUndefined();
+      expect(m.from.address).toBe('accounts.receivable@brightblu.test');
+      expect(m.replyTo).toEqual([expect.objectContaining({ address: 'accounts.receivable@brightblu.test' })]);
     }
   });
 });

@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Button, Card, Icon, PageHeader, StatusChip, cx } from '../components/ui';
 import { api } from '../lib/api';
 import { formatDateTime } from '../lib/format';
+import { AccountingRules, type AccountingRulesData } from './AccountingRules';
 import { ChargerSkus } from './ChargerSkus';
 import { EmailSettings, type EmailData } from './EmailSettings';
 import { GstCompany, type CompanyData } from './GstCompany';
@@ -13,6 +14,7 @@ import { useAuth } from '../lib/auth';
 type Data = {
   email: EmailData;
   readSource: { value: string; available: boolean; note: string };
+  accounting: AccountingRulesData;
 } & CompanyData & {
   history: { id: string; key: string; oldValue: unknown; newValue: unknown; changedAt: string; changedBy: string | null }[];
 };
@@ -140,6 +142,7 @@ export function Settings() {
 
       {tab === 'oems' && <Oems />}
       {tab === 'gst' && <GstCompany data={data} onSaved={load} />}
+      {tab === 'gst' && <AccountingRules rules={data.accounting} onSaved={load} />}
       {tab === 'skus' && <ChargerSkus />}
       {tab === 'users' && <UsersAccess />}
       {tab === 'email' && (

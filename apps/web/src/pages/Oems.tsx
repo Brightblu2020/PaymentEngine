@@ -26,7 +26,7 @@ type Oem = {
 type ChecklistItem = { key: string; label: string; ok: boolean; detail: string };
 type OemDetail = {
   oem: Oem;
-  pricing: { surveyAmountPaise: number | null; kitAmountPaise: number | null; gstMode: 'INCLUSIVE' | 'EXCLUSIVE' | null };
+  pricing: { surveyAmountPaise: number | null; kitAmountPaise: number | null; gstMode: 'INCLUSIVE' | 'EXCLUSIVE' | null; surveyZohoItemId: string | null; kitZohoItemId: string | null };
   checklist: { ok: boolean; items: ChecklistItem[] };
   counts: { bookings: number; invoices: number; openRequests: number };
   canDelete: boolean;
@@ -447,18 +447,29 @@ function ProfileTab({ d, busy, act }: { d: OemDetail; busy: boolean; act: Act })
   );
 }
 
+type ZohoItem = { id: string; name: string; hsnOrSac: string | null; description: string | null };
+
 function PricingTab({ d, busy, act }: { d: OemDetail; busy: boolean; act: Act }) {
   const rupees = (p: number | null) => (p == null ? '' : String(p / 100));
   const [survey, setSurvey] = useState(rupees(d.pricing.surveyAmountPaise));
   const [kit, setKit] = useState(rupees(d.pricing.kitAmountPaise));
   const [mode, setMode] = useState<'INCLUSIVE' | 'EXCLUSIVE'>(d.pricing.gstMode ?? 'INCLUSIVE');
+  const [surveyItem, setSurveyItem] = useState(d.pricing.surveyZohoItemId ?? '');
+  const [kitItem, setKitItem] = useState(d.pricing.kitZohoItemId ?? '');
+  const [items, setItems] = useState<ZohoItem[] | null>(null);
+  const [itemsError, setItemsError] = useState<string | null>(null);
+  useEffect(() => {
+    api<{ items: ZohoItem[] }>('/admin/zoho/items')
+      .then((r) => setItems(r.items))
+      .catch((e: Error) => setItemsError(e.message));
+  }, []);
   const [err, setErr] = useState<string | null>(null);
   const save = () => {
     const s = Math.round(Number(survey) * 100);
     const k = Math.round(Number(kit) * 100);
     if (![s, k].every((x) => Number.isFinite(x) && x > 0)) return setErr('Enter both amounts in rupees, more than 0');
     setErr(null);
-    void act(() => api(`/oems/${d.oem.id}/pricing`, { method: 'PUT', body: JSON.stringify({ surveyAmountPaise: s, kitAmountPaise: k, gstMode: mode }) }), 'Pricing saved. It applies to new bookings and requests only.');
+    void act(() => api(`/oems/${d.oem.id}/pricing`, { method: 'PUT', body: JSON.stringify({ surveyAmountPaise: s, kitAmountPaise: k, gstMode: mode, surveyZohoItemId: surveyItem || null, kitZohoItemId: kitItem || null }) }), 'Pricing saved. It applies to new bookings and requests only.');
   };
   const set = d.pricing.surveyAmountPaise != null && d.pricing.kitAmountPaise != null;
   return (
@@ -475,6 +486,40 @@ function PricingTab({ d, busy, act }: { d: OemDetail; busy: boolean; act: Act })
           <option value="INCLUSIVE">GST included (default)</option>
           <option value="EXCLUSIVE">GST on top</option>
         </Select>
+      </div>
+      <div className="flex flex-col gap-space-sm">
+        <span className="font-label-caps text-label-caps text-on-surface-variant">ZOHO BOOKS ITEMS (QUOTE AND INVOICE LINE)</span>
+        {itemsError && <p className="font-body-sm text-body-sm text-error">Could not load Zoho items: {itemsError}</p>}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-space-md">
+          {(
+            [
+              ['pSurveyItem', 'Survey item', surveyItem, setSurveyItem, false],
+              ['pKitItem', 'Installation Kit item', kitItem, setKitItem, true],
+            ] as const
+          ).map(([id, label, value, setValue, kitLine]) => {
+            const it = items?.find((i) => i.id === value);
+            return (
+              <div key={id} className="flex flex-col gap-1">
+                <Select id={id} label={label} value={value} disabled={!items} onChange={(e) => setValue(e.target.value)}>
+                  <option value="">Not set</option>
+                  {value && items && !it && <option value={value}>{value} (not found in Zoho)</option>}
+                  {(items ?? []).map((i) => (
+                    <option key={i.id} value={i.id}>
+                      {i.name}
+                    </option>
+                  ))}
+                </Select>
+                {it && (
+                  <span className="font-body-sm text-body-sm text-on-surface-variant">
+                    SAC/HSN {it.hsnOrSac ?? '—'} • {it.description ?? 'No description'}
+                    {kitLine && ' • the line adds the charger SKU (model name + code)'}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <p className="font-body-sm text-body-sm text-outline">SAC/HSN, tax and description come from Zoho. Quotes need both items (Step 6b).</p>
       </div>
       {err && <p className="font-body-sm text-body-sm text-error">{err}</p>}
       <div className="flex justify-end">

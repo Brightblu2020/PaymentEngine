@@ -170,7 +170,7 @@ export function GstCompany({ data, onSaved }: { data: CompanyData; onSaved: () =
         </div>
         <label className="inline-flex items-center gap-2 font-body-sm text-body-sm text-on-surface">
           <input type="checkbox" checked={irn} onChange={(e) => setIrn(e.target.checked)} />
-          E-invoicing (IRN) applicable <span className="text-outline">(stored only; handled through Zoho in Step 4)</span>
+          E-invoicing (IRN) applicable <span className="text-outline">(stored only; IRN comes from Zoho Books)</span>
         </label>
         <div className="flex justify-end">
           <Button variant="primary" icon="save" disabled={busy || !gstOk} onClick={() => save('/settings/gst', { gstRate: r, sac, lineDescription: desc, einvoicingApplicable: irn }, 'GST rules saved. They apply to new requests and invoices.')}>

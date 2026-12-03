@@ -1,3 +1,6 @@
+import { ACCOUNTING_RULES_KEY, getAccountingRules } from '../services/accountingRules.js';
+import { zoho } from '../services/zoho/index.js';
+import { env } from '../env.js';
 import type { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -60,7 +63,7 @@ export const settingsRouter = Router();
 // Each settings route checks its own settings.* permission (Step 5i).
 
 settingsRouter.get('/', requirePermission(...SETTINGS_KEYS), validate({ query: none }), async (_req, res) => {
-  const [gstRate, other, history, templates, company, gstRules, commissioning] = await Promise.all([
+  const [gstRate, other, history, templates, company, gstRules, commissioning, accounting] = await Promise.all([
     getGstRate(),
     getSettings(Object.keys(DEFAULTS)),
     prisma.settingsHistory.findMany({ orderBy: { changedAt: 'desc' }, take: 50, include: { changedBy: { select: { name: true } } } }),
@@ -68,12 +71,13 @@ settingsRouter.get('/', requirePermission(...SETTINGS_KEYS), validate({ query: n
     getCompany(),
     getGstRules(),
     getCommissioningConfig(),
+    getAccountingRules(),
   ]);
   res.json({
     // Survey/Kit amounts and GST mode are per OEM (OEM settings → Pricing); only the GST rate is global.
     pricing: { gstRate },
     email: {
-      from: process.env.NOREPLY_FROM ?? '',
+      from: env.ACCOUNTS_FROM,
       supportContact: templates.supportContact,
       refundInitiatedEnabled: templates.refundInitiatedEnabled,
       templates: Object.fromEntries(TEMPLATE_KEYS.map((k) => [k, templates[k]])),
@@ -88,6 +92,7 @@ settingsRouter.get('/', requirePermission(...SETTINGS_KEYS), validate({ query: n
     company: { ...company, complete: !!deriveFromGstin(company.gstin) && !!company.legalName },
     gstRules,
     commissioning,
+    accounting,
     history: history.map((h) => ({ id: h.id, key: h.key, oldValue: h.oldValue, newValue: h.newValue, changedAt: h.changedAt, changedBy: h.changedBy?.name ?? null })),
   });
 });
@@ -105,6 +110,35 @@ settingsRouter.put('/gst', requirePermission('settings.company'), validate({ bod
     ),
   );
   res.json({ changed });
+});
+
+const NullableId = z.string().trim().min(1).max(40).nullable();
+const StageFlags = z.object({ SURVEY: z.boolean(), INSTALLATION_KIT: z.boolean() }).partial().strict();
+const AccountingBody = z
+  .object({
+    quoteValidityDays: z.number().int().min(1).max(365).nullable(),
+    invoiceDateRule: z.literal('PAYMENT_DATE_IST'),
+    postRazorpayFeesToZoho: z.boolean(),
+    salesReturnOnRefund: z.record(z.string().uuid(), StageFlags),
+    zohoTaxIntraId: NullableId,
+    zohoTaxInterId: NullableId,
+    zohoDepositAccountId: NullableId,
+  })
+  .strict();
+
+/** Accounting rules and the Zoho tax mapping (Step 6a). Tax IDs must be Zoho taxes of the right kind. */
+settingsRouter.put('/accounting', requirePermission('settings.company'), validate({ body: AccountingBody, query: none }), async (req, res) => {
+  const b = req.body as z.infer<typeof AccountingBody>;
+  if (b.zohoTaxIntraId || b.zohoTaxInterId) {
+    const taxes = await zoho().listTaxes();
+    for (const [label, id] of [['CGST + SGST', b.zohoTaxIntraId], ['IGST', b.zohoTaxInterId]] as const) {
+      if (id && !taxes.some((t) => t.id === id)) throw new HttpError(422, 'UNKNOWN_ZOHO_TAX', `${label}: Zoho tax ${id} was not found`);
+    }
+  }
+  const oemIds = Object.keys(b.salesReturnOnRefund);
+  if (oemIds.length && (await prisma.oem.count({ where: { id: { in: oemIds } } })) !== oemIds.length) throw new HttpError(422, 'INVALID_OEM', 'Unknown OEM in the sales return settings');
+  const changed = await prisma.$transaction((tx) => saveSettings(tx, { [ACCOUNTING_RULES_KEY]: b }, req.user!, req.ip, 'accounting'));
+  res.json({ changed, accounting: await getAccountingRules() });
 });
 
 /** Company details. PAN and state are derived from the GSTIN (read-only on screen). */
