@@ -31,8 +31,8 @@ const EnvSchema = z.object({
   JOBS_ENABLED: z.enum(['true', 'false']).default('true'),
   RECON_CRON: z.string().default('0 2 * * *'),
 
-  // Zoho Books (Step 4, parked). "mock" keeps invoices local.
-  ZOHO_MODE: z.enum(['mock', 'live']).default('mock'),
+  // Zoho Books (Step 6a). mock = in-memory, test = Zoho test org, live = production org.
+  ZOHO_MODE: z.enum(['mock', 'test', 'live']).default('mock'),
   ZOHO_CLIENT_ID: z.string().optional().default(''),
   ZOHO_CLIENT_SECRET: z.string().optional().default(''),
   ZOHO_REFRESH_TOKEN: z.string().optional().default(''),
@@ -45,8 +45,10 @@ const EnvSchema = z.object({
 });
 
 const parsed = EnvSchema.superRefine((v, ctx) => {
-  if (v.ZOHO_MODE === 'live') {
-    ctx.addIssue({ code: 'custom', path: ['ZOHO_MODE'], message: 'ZOHO_MODE=live is not built yet (Step 4 is parked). Use mock.' });
+  if (v.ZOHO_MODE !== 'mock') {
+    for (const k of ['ZOHO_CLIENT_ID', 'ZOHO_CLIENT_SECRET', 'ZOHO_REFRESH_TOKEN', 'ZOHO_ORG_ID'] as const) {
+      if (!v[k]) ctx.addIssue({ code: 'custom', path: [k], message: `${k} is required when ZOHO_MODE=${v.ZOHO_MODE}` });
+    }
   }
   if (v.NODE_ENV === 'production' && v.MOBILE_APP_KEY.length < 32) {
     ctx.addIssue({ code: 'custom', path: ['MOBILE_APP_KEY'], message: 'MOBILE_APP_KEY is required in production and must be at least 32 characters' });

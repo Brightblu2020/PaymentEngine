@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Card, Icon, PageHeader, cx } from '../components/ui';
+import { Button, Card, Icon, PageHeader, StatusChip, cx } from '../components/ui';
 import { api } from '../lib/api';
 import { formatDateTime } from '../lib/format';
 import { ChargerSkus } from './ChargerSkus';
@@ -30,6 +30,66 @@ const TABS = [
   { key: 'system', label: 'System', icon: 'database', perms: ['settings.system'] },
 ] as const;
 type Tab = (typeof TABS)[number]['key'];
+
+type ZohoHealthData = {
+  mode: 'mock' | 'test' | 'live';
+  dc: string;
+  checkedAt: string;
+  connected: boolean;
+  organization: { id: string; name: string; gstin: string | null; currency: string } | null;
+  error: { message: string; requestId?: string | null } | null;
+};
+
+/** Settings → System: is the Zoho Books login working (Step 6a)? */
+function ZohoHealth() {
+  const [h, setH] = useState<ZohoHealthData | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const check = () => {
+    setBusy(true);
+    setError(null);
+    api<ZohoHealthData>('/admin/zoho/health')
+      .then(setH)
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setBusy(false));
+  };
+  useEffect(check, []);
+
+  return (
+    <Card className="p-space-lg flex flex-col gap-space-sm">
+      <div className="flex items-center justify-between gap-space-sm">
+        <h2 className="font-headline-sm text-headline-sm text-on-surface">Zoho Books</h2>
+        <Button size="sm" variant="ghost" icon="refresh" disabled={busy} onClick={check}>
+          Check again
+        </Button>
+      </div>
+      {error && <p className="font-body-sm text-body-sm text-error">{error}</p>}
+      {!h ? (
+        !error && <p className="font-data-mono text-data-mono text-on-surface-variant">Checking…</p>
+      ) : (
+        <div className="flex flex-col gap-1 font-body-sm text-body-sm text-on-surface">
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusChip tone={h.connected ? 'success' : 'danger'}>{h.connected ? 'Connected' : 'Not connected'}</StatusChip>
+            <StatusChip tone={h.mode === 'live' ? 'primary' : 'info'}>Mode: {h.mode}</StatusChip>
+            <span className="font-data-mono text-data-mono text-on-surface-variant">Data center: {h.dc} • checked {formatDateTime(h.checkedAt)}</span>
+          </div>
+          {h.organization && (
+            <span>
+              Organization: <strong>{h.organization.name}</strong> ({h.organization.id}){h.organization.gstin ? ` • GSTIN ${h.organization.gstin}` : ''}
+            </span>
+          )}
+          {h.mode === 'mock' && <span className="text-on-surface-variant">Mock mode: documents are numbered in memory and nothing is sent to Zoho.</span>}
+          {h.error && (
+            <span className="text-error">
+              {h.error.message}
+              {h.error.requestId ? ` (request ${h.error.requestId})` : ''}
+            </span>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
 
 export function Settings() {
   const [params, setParams] = useSearchParams();
@@ -90,6 +150,7 @@ export function Settings() {
           <EmailSettings email={data.email} onSaved={load} />
         </>
       )}
+      {tab === 'system' && <ZohoHealth />}
       {tab === 'system' && (
         <Card className="p-space-lg flex flex-col gap-space-md">
           <h2 className="font-headline-sm text-headline-sm text-on-surface">Read source</h2>
