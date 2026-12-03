@@ -235,7 +235,8 @@ export function Invoices() {
                         <StatusChip tone={st.tone} icon={st.icon} title={st.hint}>
                           {st.label}
                         </StatusChip>
-                        {i.status === 'FAILED' && canRetry && (
+                        {i.lastError && <span className="font-body-sm text-body-sm text-error max-w-[220px]">{i.lastError}</span>}
+                        {(i.status === 'FAILED' || !!i.lastError) && canRetry && (
                           <Button size="sm" variant="soft" icon="refresh" onClick={() => retry(i.id)}>
                             Retry
                           </Button>

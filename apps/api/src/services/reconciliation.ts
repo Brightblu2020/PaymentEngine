@@ -1,4 +1,4 @@
-import { INVOICE_OF_ALLOCATION, invoiceLabel } from './invoices.js';
+import { invoiceLabel } from './invoices.js';
 import type { Prisma, ReconRunType, Role } from '@prisma/client';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
@@ -19,6 +19,9 @@ export const MISMATCH_KINDS = [
   // Dealer bulk payments (Step 5i)
   'BATCH_TOTAL_MISMATCH',
   'BULK_EXCESS_NOT_REFUNDED',
+  // Zoho Books documents (Step 6c)
+  'ZOHO_PAYMENT_MISSING',
+  'ZOHO_TOTAL_MISMATCH',
 ] as const;
 export type MismatchKind = (typeof MISMATCH_KINDS)[number];
 
@@ -103,7 +106,7 @@ export async function runReconciliation(input: { type: ReconRunType; from: Date;
     // 2) Amount checks on payments we know.
     const dbPayments = await prisma.payment.findMany({
       where: { createdAt: { gte: input.from, lt: input.to }, status: { not: 'FAILED' } },
-      include: { paymentRequest: true, bookingStage: true, allocations: { include: { zohoDocuments: INVOICE_OF_ALLOCATION, bookingStage: true } } },
+      include: { paymentRequest: true, bookingStage: true, allocations: { include: { zohoDocuments: { where: { type: { in: ['INVOICE', 'CUSTOMER_PAYMENT'] } }, orderBy: { createdAt: 'asc' } }, bookingStage: true } } },
     });
     const rzpById = new Map(rzpBefore.map((p) => [p.id, p]));
     let matched = 0;
@@ -119,9 +122,24 @@ export async function runReconciliation(input: { type: ReconRunType; from: Date;
       const age = now - (p.capturedAt ?? p.createdAt).getTime();
       // Invoices and receipts are per allocation (one per paid request, also inside a bulk payment).
       for (const a of p.allocations) {
-        const inv = a.zohoDocuments[0];
-        if ((!inv || !inv.pdfPath) && age > INVOICE_GRACE_MS) {
-          issues.push({ kind: 'INVOICE_MISSING', bookingId: a.bookingStage.bookingId, razorpayId: p.razorpayPaymentId, expected: { invoice: 'with PDF' }, actual: { invoice: inv ? `${invoiceLabel(inv)} without PDF` : null, allocationId: a.id } });
+        const inv = a.zohoDocuments.find((d) => d.type === 'INVOICE');
+        const entry = a.zohoDocuments.find((d) => d.type === 'CUSTOMER_PAYMENT' && d.zohoId);
+        // Invoices moved from the retired custom series (Step 6a) were never in Zoho; they are not flagged.
+        const legacy = !!(inv?.rawResponse as { legacyInvoiceNumber?: string } | null)?.legacyInvoiceNumber;
+        const mismatch = inv?.status === 'FAILED' && !!inv.zohoId && /differs/.test(inv.lastError ?? '');
+        if (mismatch) {
+          issues.push({ kind: 'ZOHO_TOTAL_MISMATCH', bookingId: a.bookingStage.bookingId, razorpayId: p.razorpayPaymentId, expected: { totalPaise: toPaise(a.amountPaise) }, actual: { invoice: invoiceLabel(inv), error: inv.lastError, allocationId: a.id } });
+        } else if (!legacy && (!inv || !inv.zohoId || inv.status !== 'CREATED' || !inv.pdfPath) && age > INVOICE_GRACE_MS) {
+          // "Payment without tax invoice": not created in Zoho (yet), failed, or no PDF.
+          issues.push({
+            kind: 'INVOICE_MISSING',
+            bookingId: a.bookingStage.bookingId,
+            razorpayId: p.razorpayPaymentId,
+            expected: { invoice: 'Zoho tax invoice with PDF' },
+            actual: { invoice: inv ? `${invoiceLabel(inv)} (${inv.status.toLowerCase()}${inv.pdfPath ? '' : ', no PDF'})` : null, error: inv?.lastError ?? null, allocationId: a.id },
+          });
+        } else if (!legacy && inv?.zohoId && inv.status === 'CREATED' && !entry && age > INVOICE_GRACE_MS) {
+          issues.push({ kind: 'ZOHO_PAYMENT_MISSING', bookingId: a.bookingStage.bookingId, razorpayId: p.razorpayPaymentId, expected: { zohoPayment: `entry on ${invoiceLabel(inv)}` }, actual: { zohoPayment: null, error: inv.lastError, allocationId: a.id } });
         }
         if (a.paymentRequestId && age > RECEIPT_GRACE_MS) {
           const receipt = await prisma.emailLog.count({ where: { paymentRequestId: a.paymentRequestId, template: 'RECEIPT', status: 'SENT' } });

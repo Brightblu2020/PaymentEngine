@@ -14,11 +14,15 @@ type Items = { page: number; total: number; totalPages: number; items: Item[] };
 const KIND: Record<string, { label: string; tone: ChipTone; icon: string }> = {
   PAID_IN_RAZORPAY_NOT_IN_DB: { label: 'Paid in Razorpay, not in DB', tone: 'danger', icon: 'sync_problem' },
   AMOUNT_MISMATCH: { label: 'Amount mismatch', tone: 'danger', icon: 'difference' },
-  INVOICE_MISSING: { label: 'Invoice missing', tone: 'warning', icon: 'receipt_long' },
+  INVOICE_MISSING: { label: 'Payment without tax invoice', tone: 'warning', icon: 'receipt_long' },
   RECEIPT_NOT_SENT: { label: 'Receipt not sent', tone: 'warning', icon: 'unsubscribe' },
   DUPLICATE_PAYMENT_FOR_STAGE: { label: 'Duplicate payment', tone: 'danger', icon: 'content_copy' },
   REFUND_MISMATCH: { label: 'Refund mismatch', tone: 'warning', icon: 'currency_exchange' },
   SETTLEMENT_PENDING: { label: 'Settlement pending', tone: 'info', icon: 'account_balance' },
+  BATCH_TOTAL_MISMATCH: { label: 'Bulk payment total mismatch', tone: 'danger', icon: 'difference' },
+  BULK_EXCESS_NOT_REFUNDED: { label: 'Bulk excess not refunded', tone: 'warning', icon: 'currency_exchange' },
+  ZOHO_PAYMENT_MISSING: { label: 'Zoho payment entry missing', tone: 'warning', icon: 'request_quote' },
+  ZOHO_TOTAL_MISMATCH: { label: 'Zoho total differs', tone: 'danger', icon: 'difference' },
 };
 
 /** Shows expected/actual JSON as short "key: value" text; amounts in paise are shown in ₹. */
