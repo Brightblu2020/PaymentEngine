@@ -13,6 +13,8 @@ import { gatewayErrorMessage, razorpay } from './razorpay/index.js';
  * set this to true to allow them again.
  */
 export const PARTIAL_REFUNDS_ENABLED = false;
+/** The REFUND_PROCESSED email waits up to this long for the credit note PDF, then goes without it (Step 6d). */
+export const REFUND_EMAIL_GRACE_MS = 30 * 60 * 1000;
 
 /** Refunds that still count against the payment's balance. */
 const ACTIVE = ['REQUESTED', 'APPROVED', 'PROCESSING', 'PROCESSED'] as const;
@@ -117,6 +119,8 @@ export async function submitRefund(refundId: string, actor: Actor, ip?: string |
     const res = await razorpay().createRefund({ paymentId: r.payment.razorpayPaymentId, amountPaise: toPaise(r.amountPaise), notes: { refund_id: r.id } });
     await prisma.$transaction([
       prisma.refund.update({ where: { id: r.id }, data: { status: 'PROCESSING', razorpayRefundId: res.id, failureReason: null } }),
+      // Zoho refund documents start at initiation: sales return (if ON) → credit note → PDF (Step 6d).
+      prisma.job.create({ data: { type: 'CREATE_SALES_RETURN', refId: r.id } }),
       // Optional "refund initiated" email (Settings > Email, off by default).
       ...((await loadTemplates()).refundInitiatedEnabled ? [prisma.job.create({ data: { type: 'SEND_REFUND_INITIATED', refId: r.id } })] : []),
       prisma.auditLog.create({ data: { actorId: actor?.id ?? null, actorRole: actor?.role ?? null, action: 'REFUND_SUBMITTED', entityType: 'refund', entityId: r.id, after: { razorpayRefundId: res.id }, ip: ip ?? null } }),
@@ -161,9 +165,12 @@ export async function applyRefundResult(razorpayRefundId: string, processed: boo
       await tx.paymentAllocation.update({ where: { id: r.allocation.id }, data: { amountRefundedPaise: BigInt(allocRefunded), version: { increment: 1 } } });
     }
     await tx.auditLog.create({ data: { action: 'REFUND_PROCESSED', entityType: 'refund', entityId: r.id, after: { amountPaise, totalRefundedPaise: refunded, full, allocationId: r.allocationId, allocationFull } } });
-    // Credit note in Zoho through the adapter (mock: no-op until Step 4), and the dealer email.
-    await enqueueJob(tx, 'CREATE_CREDIT_NOTE', r.id);
+    // Zoho (Step 6d): make sure the refund documents exist (idempotent; normally done at initiation), record
+    // the refund on the credit note, and email the dealer with the credit note PDF (30-minute rule).
+    await enqueueJob(tx, 'CREATE_SALES_RETURN', r.id);
+    await enqueueJob(tx, 'RECORD_CREDIT_NOTE_REFUND', r.id);
     await enqueueJob(tx, 'SEND_REFUND_PROCESSED', r.id);
+    await enqueueJob(tx, 'SEND_REFUND_PROCESSED', r.id, new Date(Date.now() + REFUND_EMAIL_GRACE_MS));
     if (!stage) return 'refund_processed';
 
     // Other money still applied to this stage (another allocation not fully refunded)?

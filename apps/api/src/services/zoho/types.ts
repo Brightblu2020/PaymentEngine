@@ -92,9 +92,10 @@ export interface ZohoClient {
   createCreditNoteForInvoice(input: ZohoSalesDocInput & { invoiceId: string }): Promise<ZohoDoc>;
   refundCreditNote(id: string, input: { amountPaise: number; date: Date; paymentMode: string; accountId?: string | null; referenceNumber: string }): Promise<ZohoDoc>;
   getCreditNotePdf(id: string): Promise<Buffer>;
-
-  /** @deprecated Step 4 placeholder flow, removed in Step 6d. */
-  createCreditNote(input: { invoiceNumber: string; zohoInvoiceId: string | null; amountPaise: number; reason: string }): Promise<{ zohoCreditNoteId: string | null }>;
+  /** Lookups by our reference number, so a retried refund step never creates a second document. */
+  findSalesReturnByReference(ref: string): Promise<ZohoDoc | null>;
+  findCreditNoteByReference(ref: string): Promise<ZohoDoc | null>;
+  findCreditNoteRefund(creditNoteId: string, ref: string): Promise<ZohoDoc | null>;
 }
 
 /** A Zoho call that failed after retries, mapped to something readable. Never contains tokens. */

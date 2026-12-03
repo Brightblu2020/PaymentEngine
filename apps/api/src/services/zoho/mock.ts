@@ -160,14 +160,20 @@ export class MockZohoClient implements ZohoClient {
   async refundCreditNote(id: string, input: Parameters<ZohoClient['refundCreditNote']>[1]) {
     this.get(id, 'creditnote').status = 'closed';
     const a = input.amountPaise;
-    return this.make('creditnote_refund', { subTotalPaise: a, taxTotalPaise: 0, totalPaise: a }, input.date, input.referenceNumber, 'refunded');
+    // invoiceId holds the credit note's id here, for findCreditNoteRefund.
+    return this.make('creditnote_refund', { subTotalPaise: a, taxTotalPaise: 0, totalPaise: a }, input.date, input.referenceNumber, 'refunded', { invoiceId: id });
   }
   async getCreditNotePdf(id: string) {
     return mockPdf(`Credit note ${this.get(id, 'creditnote').number} (mock Zoho)`);
   }
 
-  // Legacy (Step 4 placeholder flow): nothing is created, the app uses its local placeholder PDF.
-  async createCreditNote() {
-    return { zohoCreditNoteId: null };
+  async findSalesReturnByReference(ref: string) {
+    return this.byRef(ref, 'salesreturn');
+  }
+  async findCreditNoteByReference(ref: string) {
+    return this.byRef(ref, 'creditnote');
+  }
+  async findCreditNoteRefund(creditNoteId: string, ref: string) {
+    return [...this.docs.values()].find((d) => d.kind === 'creditnote_refund' && d.referenceNumber === ref && d.invoiceId === creditNoteId) ?? null;
   }
 }

@@ -273,10 +273,20 @@ export class RealZohoClient implements ZohoClient {
     return this.call<Buffer>('GET', `/creditnotes/${enc(id)}`, { pdf: true });
   }
 
-  /* ------------------------------------------------------------ legacy (Step 4 placeholder flow) */
-
-  async createCreditNote() {
-    return { zohoCreditNoteId: null };
+  async findSalesReturnByReference(ref: string) {
+    const r = await this.call<{ salesreturns?: Json[] }>('GET', '/salesreturns', { query: { reference_number: ref } });
+    const x = (r.salesreturns ?? []).find((d) => d.reference_number === ref);
+    return x ? doc(x, 'salesreturn') : null;
+  }
+  async findCreditNoteByReference(ref: string) {
+    const r = await this.call<{ creditnotes?: Json[] }>('GET', '/creditnotes', { query: { reference_number: ref } });
+    const x = (r.creditnotes ?? []).find((d) => d.reference_number === ref);
+    return x ? doc(x, 'creditnote') : null;
+  }
+  async findCreditNoteRefund(creditNoteId: string, ref: string) {
+    const r = await this.call<{ creditnote_refunds?: Json[] }>('GET', `/creditnotes/${enc(creditNoteId)}/refunds`);
+    const x = (r.creditnote_refunds ?? []).find((d) => d.reference_number === ref);
+    return x ? doc(x, 'creditnote_refund') : null;
   }
 }
 

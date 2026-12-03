@@ -9,7 +9,9 @@ import { createTaxInvoice, invoiceLabel, invoiceOfAllocation, recordZohoPayment,
 import { registerJobHandler } from './jobs.js';
 import { cancelAtGateway, sendCancelNotice, STAGE_LABEL } from './paymentRequests.js';
 import { expireBatch } from './paymentBatches.js';
-import { zoho } from './zoho/index.js';
+import { createCreditNote, createSalesReturn, recordCreditNoteRefund, refundDoc, saveCreditNotePdf } from './creditNotes.js';
+import { REFUND_EMAIL_GRACE_MS } from './refunds.js';
+import { readStored } from './storage.js';
 
 /** "Last attempt failed" notice, in the booking's email thread. */
 async function sendFailedNotice(paymentId: string) {
@@ -26,7 +28,12 @@ async function sendFailedNotice(paymentId: string) {
   });
 }
 
-/** Refund emails (PROCESSED always; INITIATED only when enabled in Settings). FAILED/REJECTED send nothing. */
+/**
+ * Refund emails (PROCESSED always; INITIATED only when enabled in Settings). FAILED/REJECTED send nothing.
+ * REFUND_PROCESSED carries the Zoho credit note PDF (Step 6d). 30-minute rule, like receipts: while the PDF is
+ * not ready it waits (saving the PDF queues this job again); after 30 min it goes without the PDF, and the
+ * PDF follows in a second reply once ready. A refund without a credit note (skipped, failed) goes at once.
+ */
 async function sendRefundEmail(refundId: string, template: 'REFUND_PROCESSED' | 'REFUND_INITIATED') {
   const r = await prisma.refund.findUniqueOrThrow({ where: { id: refundId }, include: { allocation: { include: { bookingStage: true } } } });
   if (template === 'REFUND_PROCESSED' && r.status !== 'PROCESSED') return;
@@ -34,9 +41,22 @@ async function sendRefundEmail(refundId: string, template: 'REFUND_PROCESSED' | 
   // bulk-payment excess has no booking thread: no dealer email.
   const alloc = r.allocation;
   if (!alloc) return;
-  // One email per refund and template: the refund ID is recorded in the audit trail of the email.
-  const dup = await prisma.auditLog.findFirst({ where: { action: 'REFUND_EMAIL_SENT', entityId: r.id, after: { path: ['template'], equals: template } } });
-  if (dup) return;
+  // One email per refund and template (plus, for PROCESSED, one follow-up with the credit note PDF).
+  const sent = await prisma.auditLog.findMany({ where: { action: 'REFUND_EMAIL_SENT', entityId: r.id, after: { path: ['template'], equals: template } }, select: { after: true } });
+  const sentWithPdf = sent.some((s) => (s.after as { withPdf?: boolean } | null)?.withPdf);
+  let attachments: { filename: string; content: Buffer; contentType: string }[] | undefined;
+  let creditNote: string | null = null;
+  if (template === 'REFUND_PROCESSED') {
+    const cn = await refundDoc(r.id, 'CREDIT_NOTE');
+    const expected = !cn || cn.status === 'CREATED' || cn.status === 'PENDING';
+    if (sentWithPdf || (sent.length && !cn?.pdfPath)) return;
+    if (cn?.pdfPath) {
+      creditNote = cn.zohoNumber;
+      attachments = [{ filename: `${(cn.zohoNumber ?? cn.publicId).replace(/[/\\ ]/g, '-')}.pdf`, content: await readStored(cn.pdfPath), contentType: 'application/pdf' }];
+    } else if (expected && Date.now() - (r.processedAt ?? r.updatedAt).getTime() < REFUND_EMAIL_GRACE_MS) {
+      return; // wait for the credit note PDF
+    }
+  } else if (sent.length) return;
   const original = toPaise(alloc.amountPaise);
   const refundAmount = toPaise(r.amountPaise);
   const full = refundAmount >= original;
@@ -52,19 +72,12 @@ async function sendRefundEmail(refundId: string, template: 'REFUND_PROCESSED' | 
       refund_type: full ? 'full refund' : 'partial refund',
       remaining_amount: formatInr(Math.max(0, original - toPaise(alloc.amountRefundedPaise))),
     },
+    prefix: sent.length && attachments ? `The credit note ${creditNote ?? ''} for this refund is attached.\n\n` : undefined,
+    attachments,
     refs: { paymentRequestId: alloc.paymentRequestId ?? undefined },
   });
   // Marker for "sent once"; kept out of the booking timeline (which already shows the email).
-  await prisma.auditLog.create({ data: { action: 'REFUND_EMAIL_SENT', entityType: 'refund_email', entityId: r.id, after: { template, messageId } } });
-}
-
-/** Credit note for a processed refund (Zoho adapter; mock does nothing). */
-async function createCreditNote(refundId: string) {
-  const r = await prisma.refund.findUniqueOrThrow({ where: { id: refundId } });
-  const inv = r.allocationId ? await invoiceOfAllocation(r.allocationId) : null;
-  if (!inv) return;
-  const { zohoCreditNoteId } = await zoho().createCreditNote({ invoiceNumber: invoiceLabel(inv), zohoInvoiceId: inv.zohoId, amountPaise: toPaise(r.amountPaise), reason: r.reason });
-  if (zohoCreditNoteId) await prisma.auditLog.create({ data: { action: 'CREDIT_NOTE_CREATED', entityType: 'refund', entityId: refundId, after: { zohoCreditNoteId } } });
+  await prisma.auditLog.create({ data: { action: 'REFUND_EMAIL_SENT', entityType: 'refund_email', entityId: r.id, after: { template, messageId, withPdf: !!attachments, creditNote } } });
 }
 
 let registered = false;
@@ -89,7 +102,11 @@ export function registerAllJobHandlers() {
   registerJobHandler('SEND_FAILED_NOTICE', sendFailedNotice);
   registerJobHandler('CANCEL_GATEWAY_REQUEST', cancelAtGateway);
   registerJobHandler('EXPIRE_PAYMENT_BATCH', expireBatch);
+  // Refund documents in Zoho (Step 6d); CREATE_CREDIT_NOTE also runs jobs queued before 6d.
+  registerJobHandler('CREATE_SALES_RETURN', createSalesReturn);
   registerJobHandler('CREATE_CREDIT_NOTE', createCreditNote);
+  registerJobHandler('SAVE_CREDIT_NOTE_PDF', saveCreditNotePdf);
+  registerJobHandler('RECORD_CREDIT_NOTE_REFUND', recordCreditNoteRefund);
   registerJobHandler('SEND_CANCEL_NOTICE', sendCancelNotice);
   registerJobHandler('SEND_REFUND_PROCESSED', (id) => sendRefundEmail(id, 'REFUND_PROCESSED'));
   registerJobHandler('SEND_REFUND_INITIATED', (id) => sendRefundEmail(id, 'REFUND_INITIATED'));
