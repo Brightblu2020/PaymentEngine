@@ -11,7 +11,7 @@ import { financialYear } from '../src/lib/fy.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { signWebhook } from '../src/services/razorpay/index.js';
-import { createDealer, EXAMPLE_SKU_ID, HONDA_OEM_ID, resetDb, seedPricing, userWithCookie } from './helpers.js';
+import { createDealer, EXAMPLE_SKU_ID, HONDA_OEM_ID, resetDb, seedPricing, userWithCookie, ZOHO_ITEMS } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -61,7 +61,7 @@ describe('Hyundai, end to end', () => {
     const sync = await request(app).post(`/api/v1/oems/${hy}/dealers/zoho-sync`).set('Cookie', as('ADMIN')).send({});
     expect(sync.body).toMatchObject({ total: 1, synced: 1, failed: 0 });
     await request(app).post(`/api/v1/oems/${hy}/charger-skus`).set('Cookie', as('ADMIN')).send({ chargerSkuIds: [EXAMPLE_SKU_ID] }).expect(201);
-    await request(app).put(`/api/v1/oems/${hy}/pricing`).set('Cookie', as('ADMIN')).send({ surveyAmountPaise: 236000, kitAmountPaise: 6490000, gstMode: 'INCLUSIVE' }).expect(200);
+    await request(app).put(`/api/v1/oems/${hy}/pricing`).set('Cookie', as('ADMIN')).send({ surveyAmountPaise: 236000, kitAmountPaise: 6490000, gstMode: 'INCLUSIVE', ...ZOHO_ITEMS }).expect(200);
     const unlocked = await request(app).post(`/api/v1/oems/${hy}/unlock`).set('Cookie', as('ADMIN'));
     expect(unlocked.body.status).toBe('ACTIVE');
     expect(await prisma.dealer.count()).toBe(2); // one dealer row per OEM, same GSTIN

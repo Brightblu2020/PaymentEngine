@@ -130,6 +130,7 @@ export const PLACEHOLDERS = [
   'amount',
   'gst_breakdown',
   'invoice_number',
+  'quote_number',
   'payment_link',
   'refund_amount',
   'refund_id',

@@ -50,6 +50,8 @@ export const REQUEST_STATUS: Record<string, { label: string; tone: ChipTone }> =
   SENT: { label: 'Sent', tone: 'info' },
   PAID: { label: 'Paid', tone: 'success' },
   CANCELLED: { label: 'Cancelled', tone: 'muted' },
+  FAILED_QUOTE: { label: 'Quote failed', tone: 'danger' },
+  FAILED_LINK: { label: 'Link failed', tone: 'danger' },
 };
 
 /** Invoice status = Zoho Books sync status. The payment is already received for every invoice. */

@@ -12,6 +12,7 @@ import { importChargerSkus, parseExport } from '../src/services/chargerSkuImport
 import { DEFAULT_TEMPLATES } from '../src/services/email.js';
 import { ensurePermissionCatalog } from '../src/services/permissions.js';
 import { syncDealerToZoho } from '../src/services/dealerZoho.js';
+import { zoho } from '../src/services/zoho/index.js';
 
 const prisma = new PrismaClient();
 const DAY = 24 * 60 * 60 * 1000;
@@ -137,6 +138,12 @@ async function main() {
 
   // Global settings: only the GST rate is global for prices.
   await prisma.setting.upsert({ where: { key: 'gst_rate' }, update: {}, create: { key: 'gst_rate', value: 18 } });
+  // Mock Zoho only: its GST taxes and items, so dev requests can create quotes. A real Zoho org is mapped in Settings.
+  const mockZoho = zoho().mode === 'mock';
+  const zohoItems = mockZoho ? { surveyZohoItemId: 'mock-item-survey', kitZohoItemId: 'mock-item-kit' } : {};
+  if (mockZoho) {
+    await prisma.setting.upsert({ where: { key: 'accounting_rules' }, update: {}, create: { key: 'accounting_rules', value: { zohoTaxIntraId: 'mock-tax-gst18', zohoTaxInterId: 'mock-tax-igst18' } } });
+  }
 
   const admin = await upsertUser({ ...BRIGHTBLU_USERS[0]!, passwordHash, orgType: 'BRIGHTBLU' });
   const users: Record<string, string> = { ADMIN: admin };
@@ -157,7 +164,7 @@ async function main() {
     await prisma.oemPricing.upsert({
       where: { oemId: oem.id },
       update: {},
-      create: { oemId: oem.id, surveyAmountPaise: o.survey, kitAmountPaise: o.kit, gstMode: o.gstMode, updatedById: admin },
+      create: { oemId: oem.id, surveyAmountPaise: o.survey, kitAmountPaise: o.kit, gstMode: o.gstMode, updatedById: admin, ...zohoItems },
     });
     for (const [templateKey, t] of Object.entries(DEFAULT_TEMPLATES)) {
       await prisma.oemEmailTemplate.create({ data: { oemId: oem.id, templateKey, subject: t.subject, body: t.body, keepInThread: t.keepInThread, updatedById: admin } });

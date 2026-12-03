@@ -5,7 +5,9 @@ import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { none, validate } from '../lib/validate.js';
 import { assertAccessTo, resolveBookingFor } from '../services/bookingRef.js';
-import { cancelRequest, createPaymentRequest, previewRequest, resendRequest } from '../services/paymentRequests.js';
+import { cancelRequest, createPaymentRequest, previewRequest, resendRequest, retryRequest } from '../services/paymentRequests.js';
+import { quoteOfRequest } from '../services/quotes.js';
+import { readStored } from '../services/storage.js';
 
 const StageParams = z.object({ id: z.string().trim().min(1).max(40), stage: z.enum(['SURVEY', 'INSTALLATION_KIT']) });
 /** Payment link only. Any other channel (e.g. the removed RAZORPAY_QR) is rejected with 400. */
@@ -41,6 +43,21 @@ paymentRequestRouter.post('/:id/resend', requirePermission('requests.send'), val
   await assertAccessTo(req, 'request', String(req.params.id));
   await resendRequest(String(req.params.id), req.user!, req.ip);
   res.json({ ok: true });
+});
+
+/** Retry a request stuck at the Zoho quote, the Razorpay link or the first email (Step 6b). */
+paymentRequestRouter.post('/:id/retry', requirePermission('requests.send'), validate({ params: IdParams, query: none }), async (req, res) => {
+  await assertAccessTo(req, 'request', String(req.params.id));
+  res.json(await retryRequest(String(req.params.id), req.user!, req.ip));
+});
+
+/** The Zoho quote PDF of a request; only through the API. */
+paymentRequestRouter.get('/:id/quote.pdf', requirePermission('invoices.download'), validate({ params: IdParams, query: none }), async (req, res) => {
+  await assertAccessTo(req, 'request', String(req.params.id));
+  const q = await quoteOfRequest(String(req.params.id));
+  if (!q) throw new HttpError(404, 'NOT_FOUND', 'This request has no quote');
+  if (!q.pdfPath) throw new HttpError(409, 'PDF_NOT_READY', 'The quote PDF is not ready yet');
+  res.type('application/pdf').attachment(`${(q.zohoNumber ?? q.publicId).replace(/[/\\ ]/g, '-')}.pdf`).send(await readStored(q.pdfPath));
 });
 
 paymentRequestRouter.post('/:id/cancel', requirePermission('requests.cancel'), validate({ params: IdParams, body: CancelBody, query: none }), async (req, res) => {

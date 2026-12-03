@@ -9,7 +9,7 @@ import { prisma } from '../src/lib/db.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
 import { runDueJobs } from '../src/services/jobs.js';
 import { signWebhook } from '../src/services/razorpay/index.js';
-import { createDealer, EXAMPLE_SKU_ID, resetDb, seedPricing, userWithCookie } from './helpers.js';
+import { createDealer, EXAMPLE_SKU_ID, resetDb, seedPricing, userWithCookie, ZOHO_ITEMS } from './helpers.js';
 
 const app = createApp();
 registerAllJobHandlers();
@@ -52,7 +52,7 @@ describe('OEM setup and unlock', () => {
     expect(blocked.body.error.code).toBe('CHECKLIST_INCOMPLETE');
     expect(blocked.body.error.details.checklist.filter((i: { ok: boolean }) => !i.ok).map((i: { key: string }) => i.key)).toEqual(['pricing', 'dealer', 'sku']);
 
-    await request(app).put(`/api/v1/oems/${hy}/pricing`).set('Cookie', as('ADMIN')).send({ surveyAmountPaise: 200000, kitAmountPaise: 6000000, gstMode: 'INCLUSIVE' }).expect(200);
+    await request(app).put(`/api/v1/oems/${hy}/pricing`).set('Cookie', as('ADMIN')).send({ surveyAmountPaise: 200000, kitAmountPaise: 6000000, gstMode: 'INCLUSIVE', ...ZOHO_ITEMS }).expect(200);
     // Dealers are OEM-owned: the same company (same GSTIN) gets its own Hyundai dealer row.
     const dealer = { name: 'Shared Motors Pune', gstin: '27AABCS1234F1Z5', emails: ['acc@shared.example'], billingAddress: '1 Road', state: 'Maharashtra', pincode: '411001' };
     const dealersBefore = await prisma.dealer.count();

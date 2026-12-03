@@ -9,7 +9,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { Role } from '@prisma/client';
 import { createApp } from '../src/app.js';
 import { prisma, scopeStore } from '../src/lib/db.js';
-import { createDealer, EXAMPLE_SKU_ID, HONDA_OEM_ID, resetDb, seedPricing, userWithCookie } from './helpers.js';
+import { createDealer, EXAMPLE_SKU_ID, HONDA_OEM_ID, resetDb, seedPricing, userWithCookie, ZOHO_ITEMS } from './helpers.js';
 
 const app = createApp();
 const PASSWORD = 'step-5h-password';
@@ -32,7 +32,7 @@ beforeAll(async () => {
   await seedPricing();
   ops = await userWithCookie('OPERATIONS');
   hy = (await prisma.oem.create({ data: { name: 'Hyundai', code: 'HYUNDAI', invoiceClientCode: 'HY', status: 'ACTIVE' } })).id;
-  await prisma.oemPricing.create({ data: { oemId: hy, surveyAmountPaise: 236000n, kitAmountPaise: 6490000n } });
+  await prisma.oemPricing.create({ data: { oemId: hy, surveyAmountPaise: 236000n, kitAmountPaise: 6490000n, ...ZOHO_ITEMS } });
   await prisma.oemChargerSku.create({ data: { oemId: hy, chargerSkuId: EXAMPLE_SKU_ID } });
   const company = { name: 'Shared Motors', emails: ['acc@shared.example'], state: 'Maharashtra', gstin: '27AABCS1234F1Z5', pincode: '411001', billingAddress: '1 Road' };
   hondaDealerId = (await createDealer(company, 'SM-1')).id;

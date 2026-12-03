@@ -10,7 +10,7 @@ import jwt from 'jsonwebtoken';
 import type { Role } from '@prisma/client';
 import { prisma } from '../src/lib/db.js';
 import { signWebhook } from '../src/services/razorpay/index.js';
-import { createDealer, EXAMPLE_SKU_ID, HONDA_OEM_ID, resetDb, seedPricing, userWithCookie } from './helpers.js';
+import { createDealer, EXAMPLE_SKU_ID, HONDA_OEM_ID, resetDb, seedPricing, userWithCookie, ZOHO_ITEMS } from './helpers.js';
 
 /* ---------- record every route as the app builds it (before the app modules load) ---------- */
 type AnyRouter = { stack?: unknown[] };
@@ -73,7 +73,7 @@ beforeAll(async () => {
   const ops = await userWithCookie('OPERATIONS');
   const admin = await userWithCookie('ADMIN');
   hy = (await prisma.oem.create({ data: { name: 'Hyundai', code: 'HYUNDAI', invoiceClientCode: 'HY', status: 'ACTIVE' } })).id;
-  await prisma.oemPricing.create({ data: { oemId: hy, surveyAmountPaise: 236000n, kitAmountPaise: 6490000n } });
+  await prisma.oemPricing.create({ data: { oemId: hy, surveyAmountPaise: 236000n, kitAmountPaise: 6490000n, ...ZOHO_ITEMS } });
   await prisma.oemChargerSku.create({ data: { oemId: hy, chargerSkuId: EXAMPLE_SKU_ID } });
 
   // Honda: dealer, booking, paid survey with invoice, a pending refund request, a follow-up.

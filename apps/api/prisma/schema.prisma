@@ -99,11 +99,15 @@ enum PaymentBatchItemStatus {
   RELEASED
 }
 
+/// CREATED → (Zoho quote + Razorpay link + email) → SENT → PAID. FAILED_QUOTE / FAILED_LINK (Step 6b) stay open
+/// for Retry or Cancel; they have no usable link.
 enum PaymentRequestStatus {
   CREATED
   SENT
   PAID
   CANCELLED
+  FAILED_QUOTE
+  FAILED_LINK
 }
 
 enum PaymentStatus {
@@ -375,6 +379,8 @@ model PaymentRequest {
   bookingStageId String               @map("booking_stage_id") @db.Uuid
   channel        PaymentChannel
   status         PaymentRequestStatus @default(CREATED)
+  /// Why the quote or link step failed (Step 6b); cleared on success.
+  lastError      String?              @map("last_error")
   amountPaise    BigInt               @map("amount_paise")
   createdById    String?              @map("created_by") @db.Uuid
   createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)

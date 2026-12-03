@@ -130,7 +130,8 @@ export async function getDashboard(now = new Date(), oemIds: string[] | null = n
       include: requestInclude,
     }),
     prisma.paymentRequest.findMany({
-      where: { status: { not: 'CREATED' }, ...inScope },
+      // Requests that actually went out (not still being created, not failed at the quote or link step).
+      where: { status: { notIn: ['CREATED', 'FAILED_QUOTE', 'FAILED_LINK'] }, ...inScope },
       orderBy: [{ lastSentAt: 'desc' }, { createdAt: 'desc' }],
       take: 10,
       include: requestInclude,

@@ -34,6 +34,8 @@ const paymentStatus: Record<PaymentRow['status'], { tone: ChipTone; icon: string
   SENT: { tone: 'info', icon: 'schedule_send', label: 'Sent' },
   CREATED: { tone: 'muted', icon: 'draft', label: 'Created' },
   CANCELLED: { tone: 'danger', icon: 'cancel', label: 'Cancelled' },
+  FAILED_QUOTE: { tone: 'danger', icon: 'error', label: 'Quote failed' },
+  FAILED_LINK: { tone: 'danger', icon: 'link_off', label: 'Link failed' },
 };
 
 

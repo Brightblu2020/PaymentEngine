@@ -5,7 +5,7 @@ import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/db.js';
-import { HONDA_OEM_ID, resetDb, seedPricing, userWithCookie, createDealer, EXAMPLE_SKU_ID } from './helpers.js';
+import { HONDA_OEM_ID, resetDb, seedPricing, userWithCookie, createDealer, EXAMPLE_SKU_ID, ZOHO_ITEMS } from './helpers.js';
 
 const app = createApp();
 let ops = { id: '', cookie: '' };
@@ -21,7 +21,7 @@ beforeAll(async () => {
   hyundaiId = (await prisma.oem.create({ data: { name: 'Hyundai', code: 'HYUNDAI', invoiceClientCode: 'HY', status: 'DRAFT' } })).id;
   // Dealers are OEM-owned: the same company is a separate Hyundai dealer row (same GSTIN is allowed).
   hyDealerId = (await createDealer({ name: 'Multi Motors Pune', emails: ['hy@multi.example'], state: 'Maharashtra', gstin: '27AABCM1234F1Z5' }, 'HY-G-01', hyundaiId)).id;
-  await prisma.oemPricing.create({ data: { oemId: hyundaiId, surveyAmountPaise: 236000n, kitAmountPaise: 6490000n } });
+  await prisma.oemPricing.create({ data: { oemId: hyundaiId, surveyAmountPaise: 236000n, kitAmountPaise: 6490000n, ...ZOHO_ITEMS } });
   await prisma.oemChargerSku.create({ data: { oemId: hyundaiId, chargerSkuId: EXAMPLE_SKU_ID } });
 });
 

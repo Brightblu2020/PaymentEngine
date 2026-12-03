@@ -1,3 +1,4 @@
+import { quoteAndLinkJob } from './quotes.js';
 import { syncDealerJob } from './dealerZoho.js';
 import { prisma } from '../lib/db.js';
 import { toPaise } from '../lib/money.js';
@@ -84,4 +85,5 @@ export function registerAllJobHandlers() {
   registerJobHandler('SEND_REFUND_INITIATED', (id) => sendRefundEmail(id, 'REFUND_INITIATED'));
   registerJobHandler('COMMISSIONING_REPORT', generateCommissioningReport, failCommissioningReport);
   registerJobHandler('SYNC_DEALER_ZOHO', syncDealerJob);
+  registerJobHandler('CREATE_QUOTE_AND_LINK', quoteAndLinkJob);
 }

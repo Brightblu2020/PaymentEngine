@@ -60,7 +60,7 @@ export async function assertOemTakesRequests(oemId: string, db: Db = prisma) {
 
 /** Open (CREATED/SENT) payment requests of an OEM, shown in the Suspend confirm dialog. */
 export const openRequestCount = (oemId: string, db: Db = prisma) =>
-  db.paymentRequest.count({ where: { status: { in: ['CREATED', 'SENT'] }, bookingStage: { booking: { oemId } } } });
+  db.paymentRequest.count({ where: { status: { in: ['CREATED', 'SENT', 'FAILED_QUOTE', 'FAILED_LINK'] }, bookingStage: { booking: { oemId } } } });
 
 export const oemView = (o: Oem) => ({
   id: o.id,

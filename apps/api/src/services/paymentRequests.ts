@@ -1,4 +1,5 @@
-import { assertDealerSynced } from './dealerZoho.js';
+import { assertZohoReady, createQuoteAndLink, enqueueQuoteAndLink, quoteOfRequest, zohoSetupFor } from './quotes.js';
+import { readStored } from './storage.js';
 import type { GstMode, PaymentChannel, Prisma, Role, StageType } from '@prisma/client';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
@@ -18,7 +19,8 @@ export type Actor = { id: string; role: Role } | null;
 
 export const STAGE_LABEL: Record<StageType, string> = { SURVEY: 'Site Survey', INSTALLATION_KIT: 'Installation Kit' };
 const STAGE_CODE: Record<StageType, string> = { SURVEY: 'SURVEY', INSTALLATION_KIT: 'KIT' };
-export const OPEN_STATUSES = ['CREATED', 'SENT'] as const;
+/** Open = blocks a second request for the stage and can be cancelled. Failed ones wait for Retry or Cancel. */
+export const OPEN_STATUSES = ['CREATED', 'SENT', 'FAILED_QUOTE', 'FAILED_LINK'] as const;
 
 /** Row-locks both stages of a booking for the rest of the transaction. */
 export async function lockStages(tx: Tx, bookingId: string) {
@@ -60,6 +62,7 @@ export async function previewRequest(bookingId: string, stage: StageType, channe
   const s = await loadStage(prisma, bookingId, stage);
   const { gst, defaultMode } = await pricingFor(prisma, stage, s.booking.oemId, mode);
   const check = await canRequestPayment(bookingId, stage);
+  const zohoSetup = await zohoSetupFor(prisma, { oemId: s.booking.oemId, stage, dealer: s.booking.dealer });
   const oem = await prisma.oem.findUniqueOrThrow({ where: { id: s.booking.oemId }, select: { status: true, name: true } });
   const open = await prisma.paymentRequest.findFirst({ where: { bookingStageId: s.id, channel, status: { in: [...OPEN_STATUSES] } }, select: { id: true } });
   const block: RequestBlock = {
@@ -78,7 +81,7 @@ export async function previewRequest(bookingId: string, stage: StageType, channe
   const next = await nextSubject(bookingId, template, requestVars(block));
   const { html } = renderEmail(fill(next.templates[template].body, next.vars), { dealerName: s.booking.dealer.name, supportContact: next.vars.support_contact ?? next.templates.supportContact, brand: next.vars.oem_name || undefined, block });
   return {
-    allowed: check.allowed && !open && oem.status === 'ACTIVE' && !!s.booking.dealer.zohoContactId,
+    allowed: check.allowed && !open && oem.status === 'ACTIVE' && zohoSetup.ok,
     reason:
       oem.status !== 'ACTIVE'
         ? `${oem.name} is ${oem.status.toLowerCase()}: no new payment requests`
@@ -86,8 +89,8 @@ export async function previewRequest(bookingId: string, stage: StageType, channe
           ? check.message
           : open
             ? 'An open payment link already exists for this stage'
-            : !s.booking.dealer.zohoContactId
-              ? 'Dealer not synced with Zoho (OEM settings → Dealers → Sync with Zoho)'
+            : !zohoSetup.ok
+              ? zohoSetup.message
               : null,
     defaultGstMode: defaultMode,
     gst,
@@ -134,7 +137,8 @@ export async function createPaymentRequest(input: {
     const open = await tx.paymentRequest.findFirst({ where: { bookingStageId: s.id, channel, status: { in: [...OPEN_STATUSES] } } });
     if (open) throw new HttpError(409, 'OPEN_REQUEST_EXISTS', 'An open payment link already exists for this stage. Resend or cancel it first.');
     if (s.booking.dealer.emails.length === 0) throw new HttpError(422, 'NO_DEALER_EMAIL', 'The dealer has no email address');
-    assertDealerSynced(s.booking.dealer);
+    // Quote needs: the dealer's Zoho contact, the OEM's Zoho item for the stage, the Zoho tax for the state.
+    await assertZohoReady(tx, { oemId: s.booking.oemId, stage, dealer: s.booking.dealer });
 
     const { gst, amount, rate, defaultMode } = await pricingFor(tx, stage, s.booking.oemId, input.gstMode);
     // Keep the stage's price in line with the price actually requested.
@@ -180,39 +184,26 @@ export async function createPaymentRequest(input: {
         ip: input.ip ?? null,
       },
     });
+    await enqueueQuoteAndLink(tx, created.id);
     await touchBooking(tx, bookingId);
     return { ...created, dealer: s.booking.dealer, customerName: s.booking.customerName, publicId: s.booking.publicId, oemBookingId: s.booking.oemBookingId };
   });
 
-  // Gateway call outside the transaction.
-  try {
-    const notes = { booking_id: req.publicId, oem_booking_id: req.oemBookingId, stage, payment_request_id: req.id };
-    const amountPaise = toPaise(req.amountPaise);
-    const description = `${STAGE_LABEL[stage]} - ${req.oemBookingId}`;
-    const link = await razorpay().createPaymentLink({
-      amountPaise,
-      referenceId: req.referenceId!,
-      description,
-      customer: { name: req.dealer.name, email: req.dealer.emails[0] },
-      notes,
-    });
-    await prisma.paymentRequest.update({ where: { id: req.id }, data: { razorpayLinkId: link.id, shortUrl: link.shortUrl } });
-  } catch (e) {
-    await prisma.paymentRequest.update({
-      where: { id: req.id },
-      data: { status: 'CANCELLED', cancelReason: `GATEWAY_ERROR: ${gatewayErrorMessage(e)}`.slice(0, 500), cancelledAt: new Date() },
-    });
-    throw new HttpError(502, 'GATEWAY_ERROR', `Razorpay could not create the request: ${gatewayErrorMessage(e)}`.slice(0, 300));
-  }
+  // Zoho quote → Razorpay link → email, right away (Step 6b). The job queued with the request is the
+  // safety net; a failure leaves the request FAILED_QUOTE / FAILED_LINK with Retry.
+  const out = await createQuoteAndLink(req.id, actor, { throwRetryable: false });
+  return { id: req.id, status: out.status === 'SKIPPED' ? 'SENT' : out.status, error: out.error, emailError: out.status === 'CREATED' ? out.error : null };
+}
 
-  // Email. A failure here leaves the request open (CREATED) so the user can resend.
-  let emailError: string | null = null;
-  try {
-    await sendRequestEmail(req.id, 'PAYMENT_REQUEST', actor, input.ip);
-  } catch (e) {
-    emailError = e instanceof Error ? e.message : String(e);
-  }
-  return { id: req.id, emailError };
+/** Retry (Admin, Manager, Ops): runs the missing quote / link / email step of a request again. Audited. */
+export async function retryRequest(requestId: string, actor: Actor, ip?: string | null) {
+  const r = await prisma.paymentRequest.findUnique({ where: { id: requestId }, select: { status: true, emailMessageId: true } });
+  if (!r) throw new HttpError(404, 'NOT_FOUND', 'Payment request not found');
+  const stuck = r.status === 'FAILED_QUOTE' || r.status === 'FAILED_LINK' || (r.status === 'CREATED' && !r.emailMessageId);
+  if (!stuck) throw new HttpError(409, 'NOTHING_TO_RETRY', `This request is ${r.status.toLowerCase()}; there is nothing to retry`);
+  await prisma.auditLog.create({ data: { actorId: actor?.id ?? null, actorRole: actor?.role ?? null, action: 'PAYMENT_REQUEST_RETRIED', entityType: 'payment_request', entityId: requestId, before: { status: r.status }, ip: ip ?? null } });
+  const out = await createQuoteAndLink(requestId, actor, { throwRetryable: false });
+  return { id: requestId, status: out.status, error: out.error };
 }
 
 /**
@@ -238,13 +229,17 @@ export async function sendRequestEmail(requestId: string, kind: 'PAYMENT_REQUEST
     shortUrl: r.shortUrl,
   };
   const effectiveKind = r.sendCount === 0 && kind === 'PAYMENT_REMINDER' ? 'PAYMENT_REQUEST' : kind;
+  // The Zoho quote PDF goes with every request email and resend (Step 6b).
+  const quote = await quoteOfRequest(r.id);
+  const attachments = quote?.pdfPath ? [{ filename: `${(quote.zohoNumber ?? quote.publicId).replace(/[/\\ ]/g, '-')}.pdf`, content: await readStored(quote.pdfPath), contentType: 'application/pdf' }] : undefined;
   const template: TemplateKey = 'PAYMENT_REQUEST_LINK';
 
   const messageId = await sendBookingEmail({
     bookingId: b.id,
     template,
     kind: effectiveKind === 'PAYMENT_REMINDER' ? 'PAYMENT_REMINDER' : template,
-    vars: requestVars(block),
+    vars: { ...requestVars(block), quote_number: quote?.zohoNumber ?? '' },
+    attachments,
     prefix: effectiveKind === 'PAYMENT_REMINDER' ? 'Reminder: this payment is still pending.\n\n' : undefined,
     block,
     refs: { paymentRequestId: r.id },
@@ -279,6 +274,7 @@ export async function resendRequest(requestId: string, actor: Actor, ip?: string
   const r = await prisma.paymentRequest.findUnique({ where: { id: requestId } });
   if (!r) throw new HttpError(404, 'NOT_FOUND', 'Payment request not found');
   if (!(OPEN_STATUSES as readonly string[]).includes(r.status)) throw new HttpError(409, 'NOT_OPEN', `This request is ${r.status.toLowerCase()} and cannot be resent`);
+  if (!r.shortUrl || r.status === 'FAILED_QUOTE' || r.status === 'FAILED_LINK') throw new HttpError(409, 'USE_RETRY', 'The quote or link is not ready yet. Use Retry.');
   try {
     await sendRequestEmail(requestId, 'PAYMENT_REMINDER', actor, ip);
   } catch (e) {

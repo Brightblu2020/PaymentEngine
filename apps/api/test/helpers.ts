@@ -18,6 +18,9 @@ export async function resetDb() {
   await ensurePermissionCatalog(prisma);
 }
 
+/** The mock Zoho items per stage (OEM settings → Pricing); quotes need them since Step 6b. */
+export const ZOHO_ITEMS = { surveyZohoItemId: 'mock-item-survey', kitZohoItemId: 'mock-item-kit' } as const;
+
 export const HONDA_OEM_ID = '00000000-0000-4000-8000-000000000001';
 export const EXAMPLE_SKU_ID = '00000000-0000-4000-8000-0000000000a1';
 
@@ -34,9 +37,11 @@ export async function seedPricing() {
       { key: 'gst_rate', value: 18 },
       // Same as the migration default (Option A): company state 27 = Maharashtra.
       { key: 'company', value: { stateCode: '27', stateName: 'Maharashtra', gstin: '' } },
+      // Zoho GST taxes of the mock Zoho (quotes need them since Step 6b).
+      { key: 'accounting_rules', value: { zohoTaxIntraId: 'mock-tax-gst18', zohoTaxInterId: 'mock-tax-igst18' } },
     ],
   });
-  await prisma.oemPricing.create({ data: { oemId: HONDA_OEM_ID, surveyAmountPaise: 177000n, kitAmountPaise: 5723000n, gstMode: 'INCLUSIVE' } });
+  await prisma.oemPricing.create({ data: { oemId: HONDA_OEM_ID, surveyAmountPaise: 177000n, kitAmountPaise: 5723000n, gstMode: 'INCLUSIVE', ...ZOHO_ITEMS } });
 }
 
 /** Booking uuid for an OEM booking ID (tests create bookings by their OEM ID). */

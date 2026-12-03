@@ -1,6 +1,5 @@
 import type { Dealer, Prisma, Role } from '@prisma/client';
 import { prisma } from '../lib/db.js';
-import { HttpError } from '../lib/errors.js';
 import { ZOHO_PLACE_OF_SUPPLY } from './gstStates.js';
 import { enqueueJob } from './jobs.js';
 import { ZohoError, zoho, type ZohoContactInput } from './zoho/index.js';
@@ -92,9 +91,4 @@ async function saveResult(d: Dealer, actor: Actor, r: { contactId: string; how: 
 /** Job SYNC_DEALER_ZOHO (ref = dealer id). */
 export async function syncDealerJob(dealerId: string) {
   await syncDealerToZoho(dealerId);
-}
-
-/** Payment requests are billed through Zoho, so the dealer must be linked to its Zoho contact first. */
-export function assertDealerSynced(dealer: { name: string; zohoContactId: string | null }) {
-  if (!dealer.zohoContactId) throw new HttpError(409, 'DEALER_NOT_SYNCED', `Dealer not synced with Zoho: ${dealer.name}. Use "Sync with Zoho" in OEM settings → Dealers.`);
 }

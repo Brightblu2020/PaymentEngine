@@ -49,7 +49,7 @@ export type PaymentRow = {
   stage: 'SURVEY' | 'INSTALLATION_KIT';
   stageStatus: 'PAUSE' | 'INITIATE_SURVEY' | 'LOCKED' | 'KIT_PAYMENT_PENDING' | 'INITIATE_INSTALLATION';
   channel: Channel;
-  status: 'CREATED' | 'SENT' | 'PAID' | 'CANCELLED';
+  status: 'CREATED' | 'SENT' | 'PAID' | 'CANCELLED' | 'FAILED_QUOTE' | 'FAILED_LINK';
   amountPaise: number;
   lastSentAt: string | null;
   paidAt: string | null;
