@@ -192,7 +192,7 @@ export function Invoices() {
                     <Td>
                       <div className="flex flex-col">
                         <span className="font-data-mono text-data-mono font-semibold text-bb-blue-bright whitespace-nowrap">{i.invoiceNumber}</span>
-                        <span className="font-data-mono text-data-mono text-on-surface-variant">{formatDate(i.createdAt)}</span>
+                        <span className="font-data-mono text-data-mono text-on-surface-variant">{formatDate(i.documentDate ?? i.createdAt)}</span>
                       </div>
                     </Td>
                     {showOem && <Td className="font-label-ui text-label-ui text-on-surface whitespace-nowrap">{i.oem.name}</Td>}

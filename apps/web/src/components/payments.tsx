@@ -712,6 +712,7 @@ const DOC_LABEL: Record<ZohoDocView['type'], string> = { QUOTE: 'Quote', INVOICE
 function DocumentChain({ docs, quotePdf }: { docs: ZohoDocView[]; quotePdf: string | null }) {
   const quote = docs.find((d) => d.type === 'QUOTE');
   const invoice = docs.find((d) => d.type === 'INVOICE');
+  const entry = docs.find((d) => d.type === 'CUSTOMER_PAYMENT');
   const credit = docs.filter((d) => d.type === 'CREDIT_NOTE');
   const step = (label: string, d: ZohoDocView | undefined, waiting: string, href?: string | null) => (
     <span className="inline-flex items-center gap-1">
@@ -737,6 +738,13 @@ function DocumentChain({ docs, quotePdf }: { docs: ZohoDocView[]; quotePdf: stri
       {step('Quote', quote, 'not created yet', quotePdf)}
       <Icon name="chevron_right" className="text-outline text-sm" />
       {step('Tax invoice', invoice, 'after payment', invoice?.hasPdf ? `/api/v1/invoices/${invoice.id}/pdf` : null)}
+      {invoice?.date && <span className="text-outline">{formatDate(invoice.date)}</span>}
+      {invoice && (
+        <>
+          <Icon name="chevron_right" className="text-outline text-sm" />
+          {step('Payment entry', entry, invoice.status === 'CREATED' ? 'being recorded' : 'after the invoice')}
+        </>
+      )}
       {credit.length > 0 && (
         <>
           <Icon name="chevron_right" className="text-outline text-sm" />

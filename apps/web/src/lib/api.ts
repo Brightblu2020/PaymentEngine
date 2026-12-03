@@ -276,6 +276,10 @@ export type InvoiceStatus = 'PENDING' | 'CREATED' | 'FAILED';
 export type InvoiceRow = {
   id: string;
   invoiceNumber: string;
+  /** Zoho's number (null until the tax invoice is created in Zoho) and the invoice date (= payment date, IST). */
+  zohoNumber: string | null;
+  documentDate: string | null;
+  referenceNumber: string | null;
   bookingId: string;
   publicId: string;
   oem: { id: string; name: string; code: string };
