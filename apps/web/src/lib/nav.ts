@@ -13,6 +13,7 @@ export const NAV_ITEMS: NavItem[] = [
   { path: '/bookings', label: 'Bookings', icon: 'electric_bolt', perms: ['bookings.view'], org: 'STAFF' },
   { path: '/dealer-dues', label: 'Dealer Dues', icon: 'account_balance_wallet', perms: ['dealer_dues.view'], org: 'STAFF' },
   { path: '/invoices', label: 'Invoices', icon: 'receipt_long', perms: ['invoices.view'], org: 'STAFF' },
+  { path: '/accounts', label: 'Accounts', icon: 'menu_book', perms: ['accounts.view'], org: 'STAFF' },
   { path: '/refunds', label: 'Refunds', icon: 'currency_exchange', perms: ['refunds.view'], org: 'STAFF' },
   { path: '/reconciliation', label: 'Reconciliation', icon: 'account_balance', perms: ['reconciliation.view'], org: 'STAFF' },
   { path: '/reports', label: 'Reports', icon: 'insights', perms: ['reports.view'], org: 'STAFF' },

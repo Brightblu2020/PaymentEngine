@@ -16,6 +16,7 @@ import { Settings } from './pages/Settings';
 import { OemSettings } from './pages/Oems';
 import { PaymentBatches } from './pages/PaymentBatches';
 import { Settlements } from './pages/Settlements';
+import { Accounts } from './pages/Accounts';
 import { DealerBookingDetail, DealerBookings, DealerDashboard, DealerInvoices, DealerPayments, DealerPending, DealerRefunds, DealerReports } from './pages/dealer/DealerPortal';
 import { Dashboard } from './pages/Dashboard';
 import { Login } from './pages/Login';
@@ -58,6 +59,7 @@ export function App() {
         <Route path="/settings/oems/:id" element={<RequireAuth perms={OEM_SETTINGS_PERMS}><OemSettings /></RequireAuth>} />
         <Route path="/payment-batches" element={<RequireAuth perms={['batches.view']}><PaymentBatches /></RequireAuth>} />
         <Route path="/settlements" element={<RequireAuth perms={['settlements.view']}><Settlements /></RequireAuth>} />
+        <Route path="/accounts" element={<RequireAuth perms={['accounts.view']}><Accounts /></RequireAuth>} />
         <Route path="/dealer" element={<RequireAuth org="DEALER"><DealerDashboard /></RequireAuth>} />
         <Route path="/dealer/bookings" element={<RequireAuth org="DEALER"><DealerBookings /></RequireAuth>} />
         <Route path="/dealer/bookings/:ref" element={<RequireAuth org="DEALER"><DealerBookingDetail /></RequireAuth>} />

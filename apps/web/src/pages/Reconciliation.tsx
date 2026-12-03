@@ -49,7 +49,8 @@ export function Reconciliation() {
   const [runs, setRuns] = useState<Runs | null>(null);
   const [items, setItems] = useState<Items | null>(null);
   const [status, setStatus] = useState<'OPEN' | 'RESOLVED' | ''>('OPEN');
-  const [kind, setKind] = useState('');
+  // ?kind=… opens the list on one flag type (links from the Accounts screen, Step 6f).
+  const [kind, setKind] = useState(() => new URLSearchParams(window.location.search).get('kind') ?? '');
   const [page, setPage] = useState(1);
   const [running, setRunning] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
