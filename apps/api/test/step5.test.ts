@@ -1,6 +1,6 @@
 /** Step 5: reconciliation, settings versioning, report totals, append-only audit log. */
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/db.js';
 import { registerAllJobHandlers } from '../src/services/jobHandlers.js';
@@ -125,7 +125,8 @@ describe('reports', () => {
     expect(total[0]).toBe('TOTAL');
     const amountCol = lines[0]!.replace(/^\uFEFF/, '').split(',').findIndex((h) => h.includes('Amount'));
     expect(total[amountCol]).toBe((Number(db._sum.amountPaise) / 100).toFixed(2));
-    expect(await prisma.auditLog.count({ where: { action: 'REPORT_EXPORTED', entityId: 'collections' } })).toBe(1);
+    // The export is audited right after the stream ends, so the entry can land just after the response.
+    await vi.waitFor(async () => expect(await prisma.auditLog.count({ where: { action: 'REPORT_EXPORTED', entityId: 'collections' } })).toBe(1), { timeout: 3000 });
 
     const preview = await request(app).get('/api/v1/reports/invoices').set('Cookie', accountant.cookie);
     expect(preview.status).toBe(200);
