@@ -1,3 +1,4 @@
+import { expectedSettlementDateFor } from './settlementDates.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -173,6 +174,8 @@ export async function capturePayment(ref: { linkId?: string }, pay: PaymentEntit
         feePaise: pay.fee != null ? BigInt(pay.fee) : null,
         taxPaise: pay.tax != null ? BigInt(pay.tax) : null,
         capturedAt,
+        // T+2 working days (Step 6e); checked against Razorpay's settlements.
+        expectedSettlementDate: await expectedSettlementDateFor(capturedAt, tx),
       },
     });
     await tx.auditLog.create({ data: { action: 'PAYMENT_CAPTURED', entityType: 'payment_request', entityId: req.id, after: { paymentId: payment.id, razorpayPaymentId: pay.id, amountPaise: pay.amount, method: pay.method ?? null, source } } });

@@ -1,3 +1,4 @@
+import { expectedSettlementDateFor } from './settlementDates.js';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
@@ -108,6 +109,7 @@ export async function captureBatch(orderId: string, pay: PaymentEntity, source: 
           feePaise: pay.fee != null ? BigInt(pay.fee) : null,
           taxPaise: pay.tax != null ? BigInt(pay.tax) : null,
           capturedAt,
+          expectedSettlementDate: await expectedSettlementDateFor(capturedAt, tx),
         },
       });
       await tx.auditLog.create({ data: { action: 'PAYMENT_CAPTURED', entityType: 'payment_batch', entityId: batch.id, after: { paymentId: payment.id, razorpayPaymentId: pay.id, razorpayOrderId: orderId, amountPaise: pay.amount, method: pay.method ?? null, source } } });
