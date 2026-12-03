@@ -45,7 +45,10 @@ fi
 
 echo "== user bb and folders"
 id bb >/dev/null 2>&1 || useradd --system --create-home --home-dir /opt/bb --shell /bin/bash bb
-install -d -o bb -g bb -m 750 /opt/bb/releases /opt/bb/incoming /opt/bb/shared
+install -d -o bb -g bb -m 750 /opt/bb/incoming /opt/bb/shared
+# Caddy (another user) serves the web build from /opt/bb/current: it may pass through, not list.
+install -d -o bb -g bb -m 711 /opt/bb/releases
+chmod 711 /opt/bb
 install -d -o bb -g bb -m 750 /var/lib/brightblu-payments
 install -d -o bb -g bb -m 700 /opt/bb/.ssh
 touch /opt/bb/.ssh/authorized_keys
