@@ -132,6 +132,13 @@ enum ZohoSyncStatus {
   FAILED
 }
 
+/// What one line of a Razorpay settlement is (Step 6e).
+enum SettlementItemType {
+  PAYMENT
+  REFUND
+  ADJUSTMENT
+}
+
 enum ZohoDocumentType {
   QUOTE
   INVOICE
@@ -248,6 +255,8 @@ model User {
   oemAccess              UserOemAccess[]          @relation("UserOemAccessUser")
   oemsCreated            Oem[]                    @relation("OemCreatedBy")
   apiClientsCreated      ApiClient[]
+
+  bankHolidaysCreated BankHoliday[] @relation("BankHolidaysCreated")
 
   @@map("users")
 }
@@ -455,37 +464,40 @@ model Setting {
 }
 
 model Payment {
-  id                  String         @id @default(uuid()) @db.Uuid
-  publicId            String         @unique @default(dbgenerated("gen_public_id('pay'::text)")) @map("public_id")
-  paymentRequestId    String?        @map("payment_request_id") @db.Uuid
+  id                     String         @id @default(uuid()) @db.Uuid
+  publicId               String         @unique @default(dbgenerated("gen_public_id('pay'::text)")) @map("public_id")
+  paymentRequestId       String?        @map("payment_request_id") @db.Uuid
   /// The stage of a single-link payment (also set on its FAILED attempts). Null for a bulk payment, which
   /// covers several stages: the allocations say which (Step 5i).
-  bookingStageId      String?        @map("booking_stage_id") @db.Uuid
-  channel             PaymentChannel
-  status              PaymentStatus
-  amountPaise         BigInt         @map("amount_paise")
-  razorpayPaymentId   String         @unique @map("razorpay_payment_id")
-  method              String?
-  vpa                 String?
-  errorCode           String?        @map("error_code")
-  errorReason         String?        @map("error_reason")
-  feePaise            BigInt?        @map("fee")
-  taxPaise            BigInt?        @map("tax")
-  amountRefundedPaise BigInt         @default(0) @map("amount_refunded_paise")
-  capturedAt          DateTime?      @map("captured_at") @db.Timestamptz(6)
-  createdAt           DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  bookingStageId         String?        @map("booking_stage_id") @db.Uuid
+  channel                PaymentChannel
+  status                 PaymentStatus
+  amountPaise            BigInt         @map("amount_paise")
+  razorpayPaymentId      String         @unique @map("razorpay_payment_id")
+  method                 String?
+  vpa                    String?
+  errorCode              String?        @map("error_code")
+  errorReason            String?        @map("error_reason")
+  feePaise               BigInt?        @map("fee")
+  taxPaise               BigInt?        @map("tax")
+  amountRefundedPaise    BigInt         @default(0) @map("amount_refunded_paise")
+  capturedAt             DateTime?      @map("captured_at") @db.Timestamptz(6)
+  createdAt              DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   /// Filled by reconciliation from Razorpay's settlement recon report.
-  settlementId        String?        @map("settlement_id")
-  updatedAt           DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  version             Int            @default(1)
+  settlementId           String?        @map("settlement_id")
+  /// T+2 rule at capture (Day 0 = IST date, after the cut-off the next day; Sundays and bank holidays not counted).
+  expectedSettlementDate DateTime?      @map("expected_settlement_date") @db.Date
+  updatedAt              DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version                Int            @default(1)
 
-  settlement     RazorpaySettlement? @relation(fields: [settlementId], references: [id])
-  paymentRequest PaymentRequest?     @relation(fields: [paymentRequestId], references: [id], onDelete: Restrict)
-  bookingStage   BookingStage?       @relation(fields: [bookingStageId], references: [id], onDelete: Restrict)
-  zohoDocuments  ZohoDocument[]
-  refunds        Refund[]
-  allocations    PaymentAllocation[]
-  batch          PaymentBatch?
+  settlement      RazorpaySettlement? @relation(fields: [settlementId], references: [id])
+  paymentRequest  PaymentRequest?     @relation(fields: [paymentRequestId], references: [id], onDelete: Restrict)
+  bookingStage    BookingStage?       @relation(fields: [bookingStageId], references: [id], onDelete: Restrict)
+  zohoDocuments   ZohoDocument[]
+  refunds         Refund[]
+  allocations     PaymentAllocation[]
+  batch           PaymentBatch?
+  settlementItems SettlementItem[]
 
   @@index([bookingStageId])
   @@index([capturedAt])
@@ -602,7 +614,8 @@ model Refund {
   requestedBy User               @relation("RefundRequestedBy", fields: [requestedById], references: [id])
   approvedBy  User?              @relation("RefundDecidedBy", fields: [approvedById], references: [id])
 
-  zohoDocuments ZohoDocument[]
+  zohoDocuments   ZohoDocument[]
+  settlementItems SettlementItem[]
 
   @@index([status])
   @@index([processedAt])
@@ -718,16 +731,24 @@ model ReconciliationItem {
 
 /// Razorpay settlements, synced by reconciliation (used by the settlements report).
 model RazorpaySettlement {
-  id          String    @id
-  amountPaise BigInt    @map("amount_paise")
-  feesPaise   BigInt    @default(0) @map("fees_paise")
-  taxPaise    BigInt    @default(0) @map("tax_paise")
-  utr         String?
-  status      String
-  settledAt   DateTime? @map("settled_at") @db.Timestamptz(6)
-  fetchedAt   DateTime  @default(now()) @map("fetched_at") @db.Timestamptz(6)
+  /// Razorpay settlement ID (setl_…).
+  id           String    @id
+  /// Net amount credited to our bank.
+  amountPaise  BigInt    @map("amount_paise")
+  /// Gross = net + fees + GST on fees (Step 6e).
+  grossPaise   BigInt    @default(0) @map("gross_paise")
+  feesPaise    BigInt    @default(0) @map("fees_paise")
+  taxPaise     BigInt    @default(0) @map("tax_paise")
+  utr          String?
+  status       String
+  settledAt    DateTime? @map("settled_at") @db.Timestamptz(6)
+  /// Latest expected settlement date of the payments in it (T+2 rule, Step 6e).
+  expectedDate DateTime? @map("expected_date") @db.Date
+  fetchedAt    DateTime  @default(now()) @map("fetched_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   payments Payment[]
+  items    SettlementItem[]
 
   @@index([settledAt])
   @@map("razorpay_settlements")
@@ -1221,4 +1242,41 @@ model ZohoDocument {
   @@index([createdAt])
   @@index([zohoNumber(ops: raw("gin_trgm_ops"))], type: Gin, map: "zoho_documents_number_trgm")
   @@map("zoho_documents")
+}
+
+/// One payment, refund or adjustment inside a Razorpay settlement, with its fee and GST on the fee (Step 6e).
+model SettlementItem {
+  id           String             @id @default(uuid()) @db.Uuid
+  settlementId String             @map("settlement_id")
+  type         SettlementItemType
+  /// Razorpay ID of the payment (pay_…), refund (rfnd_…) or adjustment.
+  entityId     String             @map("entity_id")
+  /// Credit (+) or debit (−) in paise; fees and tax are what Razorpay deducted for this item.
+  amountPaise  BigInt             @map("amount_paise")
+  feePaise     BigInt             @default(0) @map("fee_paise")
+  taxPaise     BigInt             @default(0) @map("tax_paise")
+  paymentId    String?            @map("payment_id") @db.Uuid
+  refundId     String?            @map("refund_id") @db.Uuid
+  createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  settlement RazorpaySettlement @relation(fields: [settlementId], references: [id], onDelete: Cascade)
+  payment    Payment?           @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  refund     Refund?            @relation(fields: [refundId], references: [id], onDelete: SetNull)
+
+  @@unique([settlementId, entityId])
+  @@index([paymentId])
+  @@index([refundId])
+  @@map("settlement_items")
+}
+
+/// Bank holidays for the expected settlement date (Settings → Company & GST → Settlements, Step 6e).
+model BankHoliday {
+  date        DateTime @id @db.Date
+  name        String
+  createdById String?  @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  createdBy User? @relation("BankHolidaysCreated", fields: [createdById], references: [id])
+
+  @@map("bank_holidays")
 }

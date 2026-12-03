@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import { formatDateTime } from '../lib/format';
 import { AccountingRules, type AccountingRulesData } from './AccountingRules';
 import { ChargerSkus } from './ChargerSkus';
+import { SettlementSettings, type BankHolidayRow, type SettlementRulesData } from './SettlementSettings';
 import { EmailSettings, type EmailData } from './EmailSettings';
 import { GstCompany, type CompanyData } from './GstCompany';
 import { Oems } from './Oems';
@@ -15,6 +16,8 @@ type Data = {
   email: EmailData;
   readSource: { value: string; available: boolean; note: string };
   accounting: AccountingRulesData;
+  settlement: SettlementRulesData;
+  bankHolidays: BankHolidayRow[];
 } & CompanyData & {
   history: { id: string; key: string; oldValue: unknown; newValue: unknown; changedAt: string; changedBy: string | null }[];
 };
@@ -143,6 +146,7 @@ export function Settings() {
       {tab === 'oems' && <Oems />}
       {tab === 'gst' && <GstCompany data={data} onSaved={load} />}
       {tab === 'gst' && <AccountingRules rules={data.accounting} onSaved={load} />}
+      {tab === 'gst' && <SettlementSettings rules={data.settlement} holidays={data.bankHolidays} onSaved={load} />}
       {tab === 'skus' && <ChargerSkus />}
       {tab === 'users' && <UsersAccess />}
       {tab === 'email' && (

@@ -1,3 +1,4 @@
+import { SETTLEMENT_RULES_KEY, getSettlementRules, parseHolidayCsv } from '../services/settlementRules.js';
 import { ACCOUNTING_RULES_KEY, getAccountingRules } from '../services/accountingRules.js';
 import { zoho } from '../services/zoho/index.js';
 import { env } from '../env.js';
@@ -63,7 +64,7 @@ export const settingsRouter = Router();
 // Each settings route checks its own settings.* permission (Step 5i).
 
 settingsRouter.get('/', requirePermission(...SETTINGS_KEYS), validate({ query: none }), async (_req, res) => {
-  const [gstRate, other, history, templates, company, gstRules, commissioning, accounting] = await Promise.all([
+  const [gstRate, other, history, templates, company, gstRules, commissioning, accounting, settlement, holidays] = await Promise.all([
     getGstRate(),
     getSettings(Object.keys(DEFAULTS)),
     prisma.settingsHistory.findMany({ orderBy: { changedAt: 'desc' }, take: 50, include: { changedBy: { select: { name: true } } } }),
@@ -72,6 +73,8 @@ settingsRouter.get('/', requirePermission(...SETTINGS_KEYS), validate({ query: n
     getGstRules(),
     getCommissioningConfig(),
     getAccountingRules(),
+    getSettlementRules(),
+    prisma.bankHoliday.findMany({ orderBy: { date: 'asc' }, where: { date: { gte: new Date(Date.now() - 400 * 86_400_000) } } }),
   ]);
   res.json({
     // Survey/Kit amounts and GST mode are per OEM (OEM settings → Pricing); only the GST rate is global.
@@ -93,6 +96,8 @@ settingsRouter.get('/', requirePermission(...SETTINGS_KEYS), validate({ query: n
     gstRules,
     commissioning,
     accounting,
+    settlement,
+    bankHolidays: holidays.map((h) => ({ date: h.date.toISOString().slice(0, 10), name: h.name })),
     history: history.map((h) => ({ id: h.id, key: h.key, oldValue: h.oldValue, newValue: h.newValue, changedAt: h.changedAt, changedBy: h.changedBy?.name ?? null })),
   });
 });
@@ -139,6 +144,59 @@ settingsRouter.put('/accounting', requirePermission('settings.company'), validat
   if (oemIds.length && (await prisma.oem.count({ where: { id: { in: oemIds } } })) !== oemIds.length) throw new HttpError(422, 'INVALID_OEM', 'Unknown OEM in the sales return settings');
   const changed = await prisma.$transaction((tx) => saveSettings(tx, { [ACCOUNTING_RULES_KEY]: b }, req.user!, req.ip, 'accounting'));
   res.json({ changed, accounting: await getAccountingRules() });
+});
+
+const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:mm (24 h, IST)');
+const SettlementBody = z.object({ day0CutoffTime: HHMM, sundayIsSkipDay: z.boolean(), settlementCreditTime: HHMM }).strict();
+const HolidayBody = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), name: z.string().trim().min(1).max(120) }).strict();
+const HolidayParams = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).strict();
+const HolidayCsvBody = z.object({ csv: z.string().min(1).max(200_000) }).strict();
+const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
+
+/** Settlement rules (Step 6e). Versioned and audited like every setting. */
+settingsRouter.put('/settlements', requirePermission('settings.company'), validate({ body: SettlementBody, query: none }), async (req, res) => {
+  const b = req.body as z.infer<typeof SettlementBody>;
+  const changed = await prisma.$transaction((tx) => saveSettings(tx, { [SETTLEMENT_RULES_KEY]: b }, req.user!, req.ip, 'settlements'));
+  res.json({ changed, settlement: await getSettlementRules() });
+});
+
+/** Bank holidays: add or rename one. Audited. */
+settingsRouter.post('/bank-holidays', requirePermission('settings.company'), validate({ body: HolidayBody, query: none }), async (req, res) => {
+  const b = req.body as z.infer<typeof HolidayBody>;
+  await prisma.$transaction(async (tx) => {
+    const before = await tx.bankHoliday.findUnique({ where: { date: day(b.date) } });
+    await tx.bankHoliday.upsert({ where: { date: day(b.date) }, create: { date: day(b.date), name: b.name, createdById: req.user!.id }, update: { name: b.name } });
+    await tx.auditLog.create({ data: { actorId: req.user!.id, actorRole: req.user!.role, action: 'BANK_HOLIDAY_SAVED', entityType: 'bank_holiday', entityId: b.date, before: before ? { name: before.name } : undefined, after: { name: b.name }, ip: req.ip } });
+  });
+  res.status(201).json({ date: b.date, name: b.name });
+});
+
+settingsRouter.delete('/bank-holidays/:date', requirePermission('settings.company'), validate({ params: HolidayParams, query: none }), async (req, res) => {
+  const { date } = HolidayParams.parse(req.params);
+  await prisma.$transaction(async (tx) => {
+    const before = await tx.bankHoliday.findUnique({ where: { date: day(date) } });
+    if (!before) throw new HttpError(404, 'NOT_FOUND', 'No bank holiday on that date');
+    await tx.bankHoliday.delete({ where: { date: day(date) } });
+    await tx.auditLog.create({ data: { actorId: req.user!.id, actorRole: req.user!.role, action: 'BANK_HOLIDAY_DELETED', entityType: 'bank_holiday', entityId: date, before: { name: before.name }, ip: req.ip } });
+  });
+  res.json({ ok: true });
+});
+
+/** Upload the year's holidays as CSV (date,name). Valid rows are saved (existing dates renamed); bad rows are listed. */
+settingsRouter.post('/bank-holidays/upload', requirePermission('settings.company'), validate({ body: HolidayCsvBody, query: none }), async (req, res) => {
+  const { rows, errors } = parseHolidayCsv((req.body as z.infer<typeof HolidayCsvBody>).csv);
+  if (rows.length === 0) throw new HttpError(422, 'NO_VALID_ROWS', 'No valid rows in the file', { errors });
+  const added = await prisma.$transaction(async (tx) => {
+    let n = 0;
+    for (const r of rows) {
+      const existed = await tx.bankHoliday.findUnique({ where: { date: day(r.date) }, select: { date: true } });
+      await tx.bankHoliday.upsert({ where: { date: day(r.date) }, create: { date: day(r.date), name: r.name, createdById: req.user!.id }, update: { name: r.name } });
+      if (!existed) n++;
+    }
+    await tx.auditLog.create({ data: { actorId: req.user!.id, actorRole: req.user!.role, action: 'BANK_HOLIDAYS_UPLOADED', entityType: 'bank_holiday', entityId: 'upload', after: { rows: rows.length, added: n, rejected: errors.length, dates: rows.map((r) => r.date) }, ip: req.ip } });
+    return n;
+  });
+  res.json({ saved: rows.length, added, updated: rows.length - added, errors });
 });
 
 /** Company details. PAN and state are derived from the GSTIN (read-only on screen). */
