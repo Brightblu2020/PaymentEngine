@@ -1,3 +1,4 @@
+import { settlementFindings, syncSettlements } from './settlements.js';
 import { invoiceLabel } from './invoices.js';
 import type { Prisma, ReconRunType, Role } from '@prisma/client';
 import { prisma } from '../lib/db.js';
@@ -15,7 +16,10 @@ export const MISMATCH_KINDS = [
   'RECEIPT_NOT_SENT',
   'DUPLICATE_PAYMENT_FOR_STAGE',
   'REFUND_MISMATCH',
-  'SETTLEMENT_PENDING',
+  'SETTLEMENT_PENDING', // before Step 6e; now SETTLEMENT_LATE
+  'SETTLEMENT_LATE',
+  'SETTLEMENT_MISSING_PAYMENT',
+  'SETTLEMENT_FEE_MISMATCH',
   // Dealer bulk payments (Step 5i)
   'BATCH_TOTAL_MISMATCH',
   'BULK_EXCESS_NOT_REFUNDED',
@@ -34,7 +38,6 @@ const DAY = 24 * HOUR;
 const INVOICE_GRACE_MS = 1 * HOUR;
 const RECEIPT_GRACE_MS = 2 * HOUR;
 const REFUND_GRACE_MS = 1 * DAY;
-const SETTLEMENT_GRACE_MS = 4 * DAY; // T+2 working days, with weekend slack
 
 type Finding = { kind: MismatchKind; bookingId?: string | null; razorpayId?: string | null; expected?: Prisma.InputJsonValue; actual?: Prisma.InputJsonValue; autoResolvedNote?: string };
 
@@ -239,24 +242,10 @@ export async function runReconciliation(input: { type: ReconRunType; from: Date;
     }
 
     // 5) Settlements: sync, then flag captured payments not settled in time.
-    const { settlements, paymentSettlement } = await gw.listSettlements(new Date(input.from.getTime() - 7 * DAY), input.to);
-    for (const s of settlements) {
-      await prisma.razorpaySettlement.upsert({
-        where: { id: s.id },
-        create: { id: s.id, amountPaise: BigInt(s.amount), feesPaise: BigInt(s.fees), taxPaise: BigInt(s.tax), utr: s.utr, status: s.status, settledAt: new Date(s.created_at * 1000) },
-        update: { amountPaise: BigInt(s.amount), feesPaise: BigInt(s.fees), taxPaise: BigInt(s.tax), utr: s.utr, status: s.status, settledAt: new Date(s.created_at * 1000), fetchedAt: new Date() },
-      });
-    }
-    for (const [paymentId, settlementId] of Object.entries(paymentSettlement)) {
-      if (settlements.some((s) => s.id === settlementId)) await prisma.payment.updateMany({ where: { razorpayPaymentId: paymentId, settlementId: null }, data: { settlementId } });
-    }
-    const unsettled = await prisma.payment.findMany({
-      where: { status: 'CAPTURED', settlementId: null, capturedAt: { gte: input.from, lt: new Date(Math.min(input.to.getTime(), now - SETTLEMENT_GRACE_MS)) } },
-      include: WITH_ALLOC,
-    });
-    for (const p of unsettled) {
-      findings.push({ kind: 'SETTLEMENT_PENDING', bookingId: bookingOfPayment(p), razorpayId: p.razorpayPaymentId, expected: { settledWithinDays: 4 }, actual: { capturedAt: p.capturedAt?.toISOString() ?? null, settlementId: null } });
-    }
+    //    Step 6e: settlements and their lines are matched to payments and refunds; a payment past its expected
+    //    T+2 date is late, or missing from that day's settlement; fees are checked line by line.
+    await syncSettlements(new Date(input.from.getTime() - 7 * DAY), input.to);
+    findings.push(...(await settlementFindings(input.from)));
 
     // Save items. An item already OPEN from an earlier run is not repeated.
     let mismatched = 0;

@@ -20,6 +20,9 @@ export type AccountingRules = {
   zohoTaxInterId: string | null;
   /** Zoho deposit account for Razorpay payments (customer payments, credit note refunds); null = Zoho's default. */
   zohoDepositAccountId: string | null;
+  /** Zoho accounts for the Razorpay fee expense and where it was paid from (needed when fees are posted, Step 6e). */
+  zohoFeeExpenseAccountId: string | null;
+  zohoFeePaidThroughAccountId: string | null;
 };
 
 export const ACCOUNTING_RULES_KEY = 'accounting_rules';
@@ -31,6 +34,8 @@ export const DEFAULT_ACCOUNTING_RULES: AccountingRules = {
   zohoTaxIntraId: null,
   zohoTaxInterId: null,
   zohoDepositAccountId: null,
+  zohoFeeExpenseAccountId: null,
+  zohoFeePaidThroughAccountId: null,
 };
 
 export async function getAccountingRules(): Promise<AccountingRules> {

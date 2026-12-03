@@ -1,3 +1,4 @@
+import { postSettlementFees } from './settlements.js';
 import { declineQuote, quoteAndLinkJob } from './quotes.js';
 import { syncDealerJob } from './dealerZoho.js';
 import { prisma } from '../lib/db.js';
@@ -107,6 +108,7 @@ export function registerAllJobHandlers() {
   registerJobHandler('CREATE_CREDIT_NOTE', createCreditNote);
   registerJobHandler('SAVE_CREDIT_NOTE_PDF', saveCreditNotePdf);
   registerJobHandler('RECORD_CREDIT_NOTE_REFUND', recordCreditNoteRefund);
+  registerJobHandler('POST_SETTLEMENT_FEES', postSettlementFees);
   registerJobHandler('SEND_CANCEL_NOTICE', sendCancelNotice);
   registerJobHandler('SEND_REFUND_PROCESSED', (id) => sendRefundEmail(id, 'REFUND_PROCESSED'));
   registerJobHandler('SEND_REFUND_INITIATED', (id) => sendRefundEmail(id, 'REFUND_INITIATED'));

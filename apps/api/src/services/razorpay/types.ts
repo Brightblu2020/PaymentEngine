@@ -16,6 +16,8 @@ export type GatewayPayment = {
 
 export type GatewayRefund = { id: string; payment_id: string; amount: number; status: string; created_at?: number | null };
 export type GatewaySettlement = { id: string; amount: number; fees: number; tax: number; utr: string | null; status: string; created_at: number };
+/** One line of a settlement (Razorpay settlement recon report): amount is signed (credit +, debit −). */
+export type GatewaySettlementItem = { settlement_id: string; entity_id: string; type: 'payment' | 'refund' | 'adjustment'; amount: number; fee: number; tax: number };
 
 /** Everything the app needs from Razorpay. Mock and real clients implement this. */
 export interface RazorpayClient {
@@ -38,6 +40,6 @@ export interface RazorpayClient {
   /** Reconciliation: payments created in [from, to). Includes notes when Razorpay has them. */
   listPayments(from: Date, to: Date): Promise<(GatewayPayment & { notes?: Record<string, string> | unknown[] | null })[]>;
   listRefunds(from: Date, to: Date): Promise<GatewayRefund[]>;
-  /** Settlements in [from, to) and which payment IDs each one paid out. */
-  listSettlements(from: Date, to: Date): Promise<{ settlements: GatewaySettlement[]; paymentSettlement: Record<string, string> }>;
+  /** Settlements in [from, to), their lines (payments, refunds, adjustments with fees), and payment → settlement. */
+  listSettlements(from: Date, to: Date): Promise<{ settlements: GatewaySettlement[]; items: GatewaySettlementItem[]; paymentSettlement: Record<string, string> }>;
 }

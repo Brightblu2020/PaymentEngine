@@ -1,5 +1,5 @@
 import Razorpay from 'razorpay';
-import type { GatewayPayment, GatewayRefund, GatewaySettlement, RazorpayClient } from './types.js';
+import type { GatewayPayment, GatewayRefund, GatewaySettlement, GatewaySettlementItem, RazorpayClient } from './types.js';
 
 /** Narrow view of the SDK methods we use, so SDK type changes stay contained here. */
 type Sdk = {
@@ -20,7 +20,7 @@ type Sdk = {
   refunds: { all(query: object): Promise<{ items: GatewayRefund[] }> };
   settlements: {
     all(query: object): Promise<{ items: GatewaySettlement[] }>;
-    reports(query: object): Promise<{ items: { entity_id: string; type: string; settlement_id: string | null }[] }>;
+    reports(query: object): Promise<{ items: { entity_id: string; type: string; settlement_id: string | null; credit?: number; debit?: number; amount?: number; fee?: number; tax?: number }[] }>;
   };
 };
 
@@ -95,13 +95,19 @@ export class RealRazorpayClient implements RazorpayClient {
 
   async listSettlements(from: Date, to: Date) {
     const settlements = await all((q) => this.sdk.settlements.all({ ...q, from: unix(from), to: unix(to) }));
-    // The settlement recon report maps each payment to its settlement, one day at a time.
+    // The settlement recon report lists every line of each settlement (with its fee and tax), one day at a time.
     const paymentSettlement: Record<string, string> = {};
+    const items: GatewaySettlementItem[] = [];
     for (let d = new Date(from); d < to; d = new Date(d.getTime() + 86_400_000)) {
-      const items = await all((q) => this.sdk.settlements.reports({ ...q, year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() }));
-      for (const it of items) if (it.type === 'payment' && it.settlement_id) paymentSettlement[it.entity_id] = it.settlement_id;
+      const rows = await all((q) => this.sdk.settlements.reports({ ...q, year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() }));
+      for (const it of rows) {
+        if (!it.settlement_id) continue;
+        const type = it.type === 'payment' || it.type === 'refund' ? it.type : 'adjustment';
+        items.push({ settlement_id: it.settlement_id, entity_id: it.entity_id, type, amount: (it.credit ?? 0) - (it.debit ?? 0) || (it.amount ?? 0), fee: it.fee ?? 0, tax: it.tax ?? 0 });
+        if (type === 'payment') paymentSettlement[it.entity_id] = it.settlement_id;
+      }
     }
-    return { settlements, paymentSettlement };
+    return { settlements, items, paymentSettlement };
   }
 
   async createRefund(input: Parameters<RazorpayClient['createRefund']>[0]) {

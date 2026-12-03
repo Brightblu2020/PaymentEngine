@@ -96,6 +96,10 @@ export interface ZohoClient {
   findSalesReturnByReference(ref: string): Promise<ZohoDoc | null>;
   findCreditNoteByReference(ref: string): Promise<ZohoDoc | null>;
   findCreditNoteRefund(creditNoteId: string, ref: string): Promise<ZohoDoc | null>;
+
+  // Razorpay fees per settlement (Step 6e, only when "Post Razorpay fees to Zoho" is on)
+  createExpense(input: { accountId: string; paidThroughAccountId: string; date: Date; amountPaise: number; referenceNumber: string; description: string }): Promise<ZohoDoc>;
+  findExpenseByReference(ref: string): Promise<ZohoDoc | null>;
 }
 
 /** A Zoho call that failed after retries, mapped to something readable. Never contains tokens. */

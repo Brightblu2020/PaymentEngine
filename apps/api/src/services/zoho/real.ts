@@ -283,6 +283,15 @@ export class RealZohoClient implements ZohoClient {
     const x = (r.creditnotes ?? []).find((d) => d.reference_number === ref);
     return x ? doc(x, 'creditnote') : null;
   }
+  async createExpense(input: Parameters<ZohoClient['createExpense']>[0]) {
+    const body = { account_id: input.accountId, paid_through_account_id: input.paidThroughAccountId, date: ymd(input.date), amount: toRupees(input.amountPaise), reference_number: input.referenceNumber, description: input.description };
+    return doc((await this.call<{ expense: Json }>('POST', '/expenses', { body })).expense, 'expense');
+  }
+  async findExpenseByReference(ref: string) {
+    const r = await this.call<{ expenses?: Json[] }>('GET', '/expenses', { query: { reference_number: ref } });
+    const x = (r.expenses ?? []).find((d) => d.reference_number === ref);
+    return x ? doc(x, 'expense') : null;
+  }
   async findCreditNoteRefund(creditNoteId: string, ref: string) {
     const r = await this.call<{ creditnote_refunds?: Json[] }>('GET', `/creditnotes/${enc(creditNoteId)}/refunds`);
     const x = (r.creditnote_refunds ?? []).find((d) => d.reference_number === ref);
@@ -301,7 +310,7 @@ function item(i: Json): ZohoItem {
 }
 
 /** Zoho names each document's id/number fields after its entity (estimate_id, invoice_number, …). */
-function doc(d: Json, entity: 'estimate' | 'invoice' | 'payment' | 'salesreturn' | 'creditnote' | 'creditnote_refund'): ZohoDoc {
+function doc(d: Json, entity: 'estimate' | 'invoice' | 'payment' | 'salesreturn' | 'creditnote' | 'creditnote_refund' | 'expense'): ZohoDoc {
   const total = d.total ?? d.amount;
   return {
     id: String(d[`${entity}_id`] ?? ''),

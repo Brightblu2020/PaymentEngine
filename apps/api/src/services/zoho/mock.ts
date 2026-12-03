@@ -11,8 +11,8 @@ export const MOCK_ZOHO_TAXES: ZohoTax[] = [
   { id: 'mock-tax-igst18', name: 'IGST18', percentage: 18, type: 'igst', isGroup: false },
 ];
 
-type Kind = 'estimate' | 'invoice' | 'payment' | 'salesreturn' | 'creditnote' | 'creditnote_refund';
-const PREFIX: Record<Kind, string> = { estimate: 'QT', invoice: 'INV', payment: 'PAY', salesreturn: 'SR', creditnote: 'CN', creditnote_refund: 'CNR' };
+type Kind = 'estimate' | 'invoice' | 'payment' | 'salesreturn' | 'creditnote' | 'creditnote_refund' | 'expense';
+const PREFIX: Record<Kind, string> = { estimate: 'QT', invoice: 'INV', payment: 'PAY', salesreturn: 'SR', creditnote: 'CN', creditnote_refund: 'CNR', expense: 'EXP' };
 
 const ymd = (d: Date) => new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 10);
 
@@ -60,7 +60,7 @@ export function mockPdf(title: string): Buffer {
  */
 export class MockZohoClient implements ZohoClient {
   readonly mode = 'mock' as const;
-  private seq: Record<Kind, number> = { estimate: 0, invoice: 0, payment: 0, salesreturn: 0, creditnote: 0, creditnote_refund: 0 };
+  private seq: Record<Kind, number> = { estimate: 0, invoice: 0, payment: 0, salesreturn: 0, creditnote: 0, creditnote_refund: 0, expense: 0 };
   private docs = new Map<string, ZohoDoc & { kind: Kind; invoiceId?: string }>();
   private contacts = new Map<string, ZohoContact>();
 
@@ -172,6 +172,13 @@ export class MockZohoClient implements ZohoClient {
   }
   async findCreditNoteByReference(ref: string) {
     return this.byRef(ref, 'creditnote');
+  }
+  async createExpense(input: Parameters<ZohoClient['createExpense']>[0]) {
+    const a = input.amountPaise;
+    return this.make('expense', { subTotalPaise: a, taxTotalPaise: 0, totalPaise: a }, input.date, input.referenceNumber, 'recorded');
+  }
+  async findExpenseByReference(ref: string) {
+    return this.byRef(ref, 'expense');
   }
   async findCreditNoteRefund(creditNoteId: string, ref: string) {
     return [...this.docs.values()].find((d) => d.kind === 'creditnote_refund' && d.referenceNumber === ref && d.invoiceId === creditNoteId) ?? null;

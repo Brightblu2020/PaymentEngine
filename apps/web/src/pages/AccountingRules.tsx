@@ -12,6 +12,8 @@ export type AccountingRulesData = {
   zohoTaxIntraId: string | null;
   zohoTaxInterId: string | null;
   zohoDepositAccountId: string | null;
+  zohoFeeExpenseAccountId: string | null;
+  zohoFeePaidThroughAccountId: string | null;
 };
 type ZohoTax = { id: string; name: string; percentage: number; isGroup: boolean };
 
@@ -44,7 +46,7 @@ export function AccountingRules({ rules, onSaved }: { rules: AccountingRulesData
     setBusy(true);
     setMsg(null);
     try {
-      await api('/settings/accounting', { method: 'PUT', body: JSON.stringify({ ...f, quoteValidityDays: days, zohoDepositAccountId: f.zohoDepositAccountId?.trim() || null }) });
+      await api('/settings/accounting', { method: 'PUT', body: JSON.stringify({ ...f, quoteValidityDays: days, zohoDepositAccountId: f.zohoDepositAccountId?.trim() || null, zohoFeeExpenseAccountId: f.zohoFeeExpenseAccountId?.trim() || null, zohoFeePaidThroughAccountId: f.zohoFeePaidThroughAccountId?.trim() || null }) });
       setMsg({ ok: true, text: 'Accounting rules saved. They apply to new documents only.' });
       await onSaved();
     } catch (e) {
@@ -98,6 +100,12 @@ export function AccountingRules({ rules, onSaved }: { rules: AccountingRulesData
           <input type="checkbox" checked={f.postRazorpayFeesToZoho} onChange={(e) => setF({ ...f, postRazorpayFeesToZoho: e.target.checked })} />
           Post Razorpay fees to Zoho <span className="text-outline">(off = report only)</span>
         </label>
+        {f.postRazorpayFeesToZoho && (
+          <>
+            <Input id="accFeeAccount" label="Zoho expense account ID for Razorpay fees" value={f.zohoFeeExpenseAccountId ?? ''} onChange={(e) => setF({ ...f, zohoFeeExpenseAccountId: e.target.value })} placeholder="Required to post fees" />
+            <Input id="accFeePaidThrough" label="Zoho paid-through account ID" value={f.zohoFeePaidThroughAccountId ?? ''} onChange={(e) => setF({ ...f, zohoFeePaidThroughAccountId: e.target.value })} placeholder="e.g. the Razorpay clearing account" />
+          </>
+        )}
       </div>
 
       <span className="font-label-caps text-label-caps text-on-surface-variant">SALES RETURN ON REFUND (PER OEM AND STAGE)</span>

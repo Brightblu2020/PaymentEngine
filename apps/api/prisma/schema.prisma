@@ -732,20 +732,22 @@ model ReconciliationItem {
 /// Razorpay settlements, synced by reconciliation (used by the settlements report).
 model RazorpaySettlement {
   /// Razorpay settlement ID (setl_…).
-  id           String    @id
+  id            String    @id
   /// Net amount credited to our bank.
-  amountPaise  BigInt    @map("amount_paise")
+  amountPaise   BigInt    @map("amount_paise")
   /// Gross = net + fees + GST on fees (Step 6e).
-  grossPaise   BigInt    @default(0) @map("gross_paise")
-  feesPaise    BigInt    @default(0) @map("fees_paise")
-  taxPaise     BigInt    @default(0) @map("tax_paise")
-  utr          String?
-  status       String
-  settledAt    DateTime? @map("settled_at") @db.Timestamptz(6)
+  grossPaise    BigInt    @default(0) @map("gross_paise")
+  feesPaise     BigInt    @default(0) @map("fees_paise")
+  taxPaise      BigInt    @default(0) @map("tax_paise")
+  utr           String?
+  status        String
+  settledAt     DateTime? @map("settled_at") @db.Timestamptz(6)
   /// Latest expected settlement date of the payments in it (T+2 rule, Step 6e).
-  expectedDate DateTime? @map("expected_date") @db.Date
-  fetchedAt    DateTime  @default(now()) @map("fetched_at") @db.Timestamptz(6)
-  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expectedDate  DateTime? @map("expected_date") @db.Date
+  /// Zoho expense for the fees + GST on fees, when "Post Razorpay fees to Zoho" is on (Step 6e).
+  zohoExpenseId String?   @map("zoho_expense_id")
+  fetchedAt     DateTime  @default(now()) @map("fetched_at") @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   payments Payment[]
   items    SettlementItem[]

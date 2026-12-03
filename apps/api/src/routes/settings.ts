@@ -128,6 +128,8 @@ const AccountingBody = z
     zohoTaxIntraId: NullableId,
     zohoTaxInterId: NullableId,
     zohoDepositAccountId: NullableId,
+    zohoFeeExpenseAccountId: NullableId.default(null),
+    zohoFeePaidThroughAccountId: NullableId.default(null),
   })
   .strict();
 
