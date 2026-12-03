@@ -31,6 +31,18 @@ enum BookingSource {
   API
 }
 
+/// ACTIVE, or CANCELLED (by the partner API or by staff): no new payment requests after a cancel.
+enum BookingStatus {
+  ACTIVE
+  CANCELLED
+}
+
+/// Site readiness from the partner (Tata Power): OK = ready for installation, NG = not good.
+enum SiteReadinessStatus {
+  OK
+  NG
+}
+
 /// OEM lifecycle: DRAFT (being set up) -> ACTIVE (new bookings) -> SUSPENDED (no new bookings/requests).
 enum OemStatus {
   DRAFT
@@ -226,6 +238,8 @@ model User {
   role               Role
   passwordHash       String?   @map("password_hash")
   active             Boolean   @default(true)
+  /// A non-login user that acts for an API client (e.g. "Tata Power API"); hidden from user lists.
+  isService          Boolean   @default(false) @map("is_service")
   lastLoginAt        DateTime? @map("last_login_at") @db.Timestamptz(6)
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -255,6 +269,8 @@ model User {
   oemAccess              UserOemAccess[]          @relation("UserOemAccessUser")
   oemsCreated            Oem[]                    @relation("OemCreatedBy")
   apiClientsCreated      ApiClient[]
+  serviceForApiClient    ApiClient?               @relation("ApiClientServiceUser")
+  bookingsCancelled      Booking[]                @relation("BookingCancelledBy")
 
   bankHolidaysCreated BankHoliday[] @relation("BankHolidaysCreated")
 
@@ -304,41 +320,54 @@ model Dealer {
 /// Keyed by an internal uuid. `public_id` (BK-YY-NNNNNN) is the reference for UI, emails and APIs;
 /// `oem_booking_id` is the OEM's own booking ID, unique per OEM.
 model Booking {
-  id                       String        @id @default(uuid()) @db.Uuid
-  publicId                 String        @unique @default(dbgenerated("next_booking_public_id()")) @map("public_id")
-  oemBookingId             String        @map("oem_booking_id")
-  customerName             String?       @map("customer_name")
+  id                       String               @id @default(uuid()) @db.Uuid
+  publicId                 String               @unique @default(dbgenerated("next_booking_public_id()")) @map("public_id")
+  oemBookingId             String               @map("oem_booking_id")
+  customerName             String?              @map("customer_name")
   phone                    String?
   email                    String?
   address                  String?
   city                     String?
   state                    String?
   pincode                  String?
-  carModel                 String?       @map("car_model")
+  carModel                 String?              @map("car_model")
   /// Charger model (SKU). Required on every booking.
-  chargerSkuId             String        @map("charger_sku_id") @db.Uuid
+  chargerSkuId             String               @map("charger_sku_id") @db.Uuid
   remarks                  String?
+  /// Partner case ID (Tata Power refers to the booking by it). Unique per OEM when set.
+  caseId                   String?              @map("case_id")
+  expectedDeliveryDate     DateTime?            @map("expected_delivery_date") @db.Date
+  status                   BookingStatus        @default(ACTIVE)
+  cancelledAt              DateTime?            @map("cancelled_at") @db.Timestamptz(6)
+  cancelReason             String?              @map("cancel_reason")
+  cancelledById            String?              @map("cancelled_by") @db.Uuid
+  /// Latest site readiness from the partner; every update is also in the audit log.
+  siteReadinessStatus      SiteReadinessStatus? @map("site_readiness_status")
+  siteReadinessAt          DateTime?            @map("site_readiness_at") @db.Timestamptz(6)
+  siteReadinessComments    String?              @map("site_readiness_comments")
+  siteReadinessReceivedAt  DateTime?            @map("site_readiness_received_at") @db.Timestamptz(6)
   /// One email thread per booking (Survey + Kit + all follow-ups).
-  emailThreadRootMessageId String?       @map("email_thread_root_message_id")
-  emailThreadSubject       String?       @map("email_thread_subject")
-  emailThreadLastMessageId String?       @map("email_thread_last_message_id")
+  emailThreadRootMessageId String?              @map("email_thread_root_message_id")
+  emailThreadSubject       String?              @map("email_thread_subject")
+  emailThreadLastMessageId String?              @map("email_thread_last_message_id")
   /// Space-separated Message-IDs, root first, capped to the last ~10.
-  emailThreadReferences    String?       @map("email_thread_references")
-  dealerId                 String        @map("dealer_id") @db.Uuid
-  oemId                    String        @map("oem_id") @db.Uuid
-  source                   BookingSource @default(MANUAL)
+  emailThreadReferences    String?              @map("email_thread_references")
+  dealerId                 String               @map("dealer_id") @db.Uuid
+  oemId                    String               @map("oem_id") @db.Uuid
+  source                   BookingSource        @default(MANUAL)
   /// Partner that created the booking through the API (null for manual bookings).
-  apiClientId              String?       @map("api_client_id") @db.Uuid
-  createdById              String?       @map("created_by") @db.Uuid
-  createdAt                DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt                DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
-  version                  Int           @default(1)
+  apiClientId              String?              @map("api_client_id") @db.Uuid
+  createdById              String?              @map("created_by") @db.Uuid
+  createdAt                DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version                  Int                  @default(1)
 
   /// The dealer belongs to the booking's OEM (composite FK on dealer_id + oem_id).
   dealer         Dealer          @relation(fields: [dealerId, oemId], references: [id, oemId], onUpdate: Restrict)
   oem            Oem             @relation(fields: [oemId], references: [id])
   chargerSku     ChargerSku      @relation(fields: [chargerSkuId], references: [id])
   createdBy      User?           @relation(fields: [createdById], references: [id])
+  cancelledBy    User?           @relation("BookingCancelledBy", fields: [cancelledById], references: [id])
   apiClient      ApiClient?      @relation(fields: [apiClientId], references: [id])
   stages         BookingStage[]
   followUps      FollowUp[]
@@ -346,6 +375,7 @@ model Booking {
   zohoDocuments  ZohoDocument[]
 
   @@unique([oemId, oemBookingId])
+  @@unique([oemId, caseId])
   @@index([dealerId])
   @@index([chargerSkuId])
   @@index([updatedAt])
@@ -355,6 +385,7 @@ model Booking {
   @@index([publicId(ops: raw("gin_trgm_ops"))], type: Gin, map: "bookings_public_id_trgm")
   @@index([customerName(ops: raw("gin_trgm_ops"))], type: Gin, map: "bookings_customer_name_trgm")
   @@index([phone(ops: raw("gin_trgm_ops"))], type: Gin, map: "bookings_phone_trgm")
+  @@index([caseId(ops: raw("gin_trgm_ops"))], type: Gin, map: "bookings_case_id_trgm")
   @@map("bookings")
 }
 
@@ -874,11 +905,14 @@ model ApiClient {
   /// e.g. bookings:write, bookings:read
   scopes        String[]        @default([])
   createdById   String?         @map("created_by") @db.Uuid
+  /// The service user this client acts as (refund requests, cancels, audit).
+  serviceUserId String?         @unique @map("service_user_id") @db.Uuid
   createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   version       Int             @default(1)
 
   createdBy       User?             @relation(fields: [createdById], references: [id])
+  serviceUser     User?             @relation("ApiClientServiceUser", fields: [serviceUserId], references: [id])
   keys            ApiKey[]
   idempotencyKeys IdempotencyKey[]
   webhooks        OutboundWebhook[]

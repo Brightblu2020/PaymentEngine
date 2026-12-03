@@ -125,7 +125,7 @@ export async function permissionsFor(user: { id: string; role: Role; orgType: Or
 
 /** Active BrightBlu users who would still hold settings.users (the last-admin guardrail). */
 export async function usersAdmins(db: Db = prisma) {
-  const users = await db.user.findMany({ where: { active: true, orgType: 'BRIGHTBLU' }, select: { id: true, role: true, orgType: true } });
+  const users = await db.user.findMany({ where: { active: true, orgType: 'BRIGHTBLU', isService: false }, select: { id: true, role: true, orgType: true } });
   const out: string[] = [];
   for (const u of users) if ((await computePermissions(u, db)).has('settings.users')) out.push(u.id);
   return out;

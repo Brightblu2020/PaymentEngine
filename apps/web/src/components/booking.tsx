@@ -127,6 +127,8 @@ const FIELD_LABEL: Record<string, string> = {
   chargerSku: 'Charger SKU',
   dealerId: 'Dealer',
   remarks: 'Remarks',
+  caseId: 'Case ID',
+  expectedDeliveryDate: 'Expected delivery',
 };
 
 /** An Admin approved a refund they raised themselves. */

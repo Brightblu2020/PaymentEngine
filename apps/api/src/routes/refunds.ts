@@ -49,7 +49,11 @@ paymentRefundRouter.post('/:id/refunds', requirePermission('refunds.request'), v
 
 /** "Awaiting my approval": a Manager sees others' requests, an Admin sees their own. */
 const awaitingFor = (me: { id: string; role: string }, canApprove: boolean): Prisma.RefundWhereInput =>
-  !canApprove ? { id: { in: [] } } : me.role === 'ADMIN' ? { requestedById: me.id } : { requestedById: { not: me.id } };
+  !canApprove
+    ? { id: { in: [] } }
+    : me.role === 'ADMIN'
+      ? { OR: [{ requestedById: me.id }, { requestedBy: { isService: true } }] }
+      : { requestedById: { not: me.id } };
 
 /** Mounted under /api/v1/refunds */
 export const refundRouter = Router();
@@ -76,7 +80,7 @@ refundRouter.get('/', requirePermission('refunds.view'), validate({ query: ListQ
       skip: (q.page - 1) * 20,
       take: 20,
       include: {
-        requestedBy: { select: { id: true, name: true, role: true } },
+        requestedBy: { select: { id: true, name: true, role: true, isService: true } },
         approvedBy: { select: { name: true } },
         payment: { select: { razorpayPaymentId: true, amountPaise: true } },
         // The paid request this refund is for (null only for bulk-payment excess).
@@ -128,7 +132,7 @@ refundRouter.get('/', requirePermission('refunds.view'), validate({ query: ListQ
       customerName: r.allocation?.bookingStage.booking.customerName ?? null,
       dealerName: r.allocation?.bookingStage.booking.dealer.name ?? null,
       selfApproved: r.selfApproved,
-      canDecide: r.status === 'REQUESTED' && can(req, 'refunds.approve') && canDecideRefund(me, r.requestedById),
+      canDecide: r.status === 'REQUESTED' && can(req, 'refunds.approve') && canDecideRefund(me, r.requestedById, r.requestedBy.isService),
     })),
   });
 });
@@ -166,9 +170,9 @@ refundRouter.post('/:id/zoho-retry', requirePermission('invoices.retry'), valida
 
 refundRouter.post('/:id/retry', requirePermission('refunds.approve'), validate({ params: IdParams, query: none }), async (req, res) => {
   await assertAccessTo(req, 'refund', String(req.params.id));
-  const existing = await prisma.refund.findUnique({ where: { id: String(req.params.id) }, select: { requestedById: true } });
+  const existing = await prisma.refund.findUnique({ where: { id: String(req.params.id) }, select: { requestedById: true, requestedBy: { select: { isService: true } } } });
   if (!existing) throw new HttpError(404, 'NOT_FOUND', 'Refund not found');
-  if (!canDecideRefund(req.user!, existing.requestedById)) throw new HttpError(403, 'FORBIDDEN', 'You cannot retry this refund');
+  if (!canDecideRefund(req.user!, existing.requestedById, existing.requestedBy.isService)) throw new HttpError(403, 'FORBIDDEN', 'You cannot retry this refund');
   await submitRefund(String(req.params.id), req.user!, req.ip);
   const r = await prisma.refund.findUniqueOrThrow({ where: { id: String(req.params.id) } });
   res.json({ id: r.id, status: r.status });

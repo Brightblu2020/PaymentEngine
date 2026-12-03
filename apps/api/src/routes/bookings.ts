@@ -11,13 +11,13 @@ import { none, validate } from '../lib/validate.js';
 import { gstBreakdown } from '../services/gst.js';
 import { bookingSkuView } from '../services/charger-sku.mapper.js';
 import { defaultOemId, resolveBookingFor } from '../services/bookingRef.js';
-import { assertOemTakesBookings } from '../services/oems.js';
 import { assertOemAllowed, getOemScope, scopeWhere } from '../services/oemScope.js';
 import { resolveChargerSku } from '../services/chargerSkus.js';
 import { canRequestPayment } from '../services/interlock.js';
 import { canDecideRefund } from '../services/refunds.js';
 import { canSeePii, maskPii, PII_FIELDS } from '../services/pii.js';
 import { getPricing } from '../services/settings.js';
+import { assertActiveDealer, assertSkuForOem, createBookingTx, dateOnly, duplicateBooking, duplicateCase } from '../services/bookingCreate.js';
 
 const PAGE_SIZE = 20;
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
@@ -55,6 +55,9 @@ const CustomerFields = {
   carModel: opt(text(120)),
   dealerId: z.string().uuid('Select a dealer'),
   remarks: opt(z.string().trim().max(1000)),
+  /** Partner case ID (Tata Power), unique per OEM. */
+  caseId: opt(z.string().trim().min(1).max(40).regex(/^[A-Za-z0-9][A-Za-z0-9/_.-]*$/, 'Use letters, numbers, - / _ . only')),
+  expectedDeliveryDate: opt(z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD').refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)), 'Not a valid date')),
 };
 
 /** Charger model (SKU): its modelCode (sku_code) or its id. Required on create. */
@@ -124,25 +127,7 @@ const istDayStart = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - IST_O
 
 /* ---------- helpers ---------- */
 
-const BOOKING_FIELDS = ['customerName', 'phone', 'email', 'address', 'city', 'state', 'pincode', 'carModel', 'dealerId', 'remarks'] as const;
-
-/** The dealer must be active and belong to the booking's OEM (dealers are OEM-owned). */
-async function assertActiveDealer(db: Prisma.TransactionClient | typeof prisma, dealerId: string, oemId: string) {
-  const dealer = await db.dealer.findFirst({ where: { id: dealerId, oemId }, select: { active: true } });
-  if (!dealer || !dealer.active) {
-    throw new HttpError(422, 'INVALID_DEALER', 'Selected dealer does not exist, is inactive, or does not work with this OEM');
-  }
-}
-
-/** The charger SKU must be enabled for the booking's OEM (Settings → OEMs → Charger SKUs). */
-async function assertSkuForOem(db: Prisma.TransactionClient | typeof prisma, chargerSkuId: string, oemId: string) {
-  const link = await db.oemChargerSku.findUnique({ where: { oemId_chargerSkuId: { oemId, chargerSkuId } }, select: { active: true } });
-  if (!link?.active) throw new HttpError(422, 'SKU_NOT_FOR_OEM', 'This charger SKU is not enabled for the booking\'s OEM');
-}
-
-function duplicate(oemBookingId: string, publicId?: string): never {
-  throw new HttpError(409, 'DUPLICATE_BOOKING', 'This OEM already has a booking with this ID', { existingBookingId: oemBookingId, existingPublicId: publicId ?? null });
-}
+const BOOKING_FIELDS = ['customerName', 'phone', 'email', 'address', 'city', 'state', 'pincode', 'carModel', 'dealerId', 'remarks', 'caseId'] as const;
 
 function stageView(s: { id: string; stage: string; status: StageStatus; amountPaise: bigint; gstRate: Prisma.Decimal; gstMode: 'INCLUSIVE' | 'EXCLUSIVE'; unlockedAt: Date | null; paidAt: Date | null }) {
   return {
@@ -192,6 +177,7 @@ bookingRouter.get('/', requirePermission('bookings.view'), validate({ query: Lis
     and.push({
       OR: [
         { oemBookingId: contains },
+        { caseId: contains },
         { publicId: contains },
         { customerName: contains },
         { dealer: { name: contains } },
@@ -248,6 +234,10 @@ bookingRouter.get('/', requirePermission('bookings.view'), validate({ query: Lis
         id: b.id,
         publicId: b.publicId,
         oemBookingId: b.oemBookingId,
+        caseId: b.caseId,
+        expectedDeliveryDate: b.expectedDeliveryDate ? b.expectedDeliveryDate.toISOString().slice(0, 10) : null,
+        status: b.status,
+        siteReadinessStatus: b.siteReadinessStatus,
         customerName: b.customerName,
         phone: b.phone,
         carModel: b.carModel,
@@ -278,56 +268,18 @@ bookingRouter.post('/', requirePermission('bookings.create'), validate({ body: C
       const scope = await getOemScope(req);
       const oemId = body.oemId ?? (await defaultOemId(tx, scope.allowed));
       assertOemAllowed(scope, oemId);
-      const existing = await tx.booking.findUnique({ where: { oemId_oemBookingId: { oemId, oemBookingId: body.bookingId } }, select: { oemBookingId: true, publicId: true } });
-      if (existing) duplicate(existing.oemBookingId, existing.publicId);
-      await assertOemTakesBookings(oemId, tx);
-      await assertActiveDealer(tx, body.dealerId, oemId);
-      const { chargerSku: skuInput, bookingId: oemBookingId, oemId: _oem, ...fields } = body;
-      const sku = await resolveChargerSku(tx, skuInput);
-      await assertSkuForOem(tx, sku.id, oemId);
-      const pricing = await getPricing(tx, oemId);
-      const now = new Date();
-
-      const created = await tx.booking.create({
-        data: {
-          ...fields,
-          oemId,
-          oemBookingId,
-          chargerSkuId: sku.id,
-          source: 'MANUAL',
-          createdById: actor.id,
-          stages: {
-            create: [
-              { stage: 'SURVEY', status: 'PAUSE', amountPaise: BigInt(pricing.surveyAmountPaise), gstRate: pricing.gstRate, gstMode: pricing.gstMode, unlockedAt: now },
-              { stage: 'INSTALLATION_KIT', status: 'LOCKED', amountPaise: BigInt(pricing.kitAmountPaise), gstRate: pricing.gstRate, gstMode: pricing.gstMode },
-            ],
-          },
-        },
-        include: { stages: true },
-      });
-
-      const base = { actorId: actor.id, actorRole: actor.role, ip: req.ip };
-      await tx.auditLog.create({
-        data: { ...base, action: 'BOOKING_CREATED', entityType: 'booking', entityId: created.id, after: { ...fields, oemId, oemBookingId, publicId: created.publicId, chargerSkuId: sku.id, chargerSkuCode: sku.skuCode, source: 'MANUAL' } },
-      });
-      for (const s of created.stages) {
-        await tx.auditLog.create({
-          data: {
-            ...base,
-            action: 'STAGE_CREATED',
-            entityType: 'booking_stage',
-            entityId: s.id,
-            after: { bookingId: created.id, publicId: created.publicId, stage: s.stage, status: s.status, amountPaise: Number(s.amountPaise), gstRate: Number(s.gstRate), gstMode: s.gstMode },
-          },
-        });
-      }
+      const { chargerSku, bookingId: oemBookingId, oemId: _oem, dealerId, ...fields } = body;
+      const created = await createBookingTx(tx, { oemId, oemBookingId, dealerId, chargerSku, fields }, { actorId: actor.id, actorRole: actor.role, ip: req.ip, source: 'MANUAL' });
       return created;
     });
 
     res.status(201).json({ id: booking.id, publicId: booking.publicId, oemBookingId: booking.oemBookingId });
   } catch (e) {
     // Two users creating the same ID at the same moment: the unique key catches it.
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') duplicate(body.bookingId);
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+      if (String(e.meta?.target ?? '').includes('case_id') && body.caseId) duplicateCase(body.caseId);
+      duplicateBooking(body.bookingId);
+    }
     throw e;
   }
 });
@@ -341,6 +293,8 @@ bookingRouter.get('/:id', requirePermission('bookings.view'), validate({ params:
       dealer: true,
       chargerSku: true,
       createdBy: { select: { name: true, role: true } },
+      cancelledBy: { select: { name: true } },
+      apiClient: { select: { name: true } },
       stages: {
         include: {
           paymentRequests: {
@@ -359,7 +313,7 @@ bookingRouter.get('/:id', requirePermission('bookings.view'), validate({ params:
             include: {
               payment: { include: { batch: { select: { id: true, publicId: true } }, settlement: { select: { settledAt: true, utr: true } } } },
               zohoDocuments: { ...INVOICE_OF_ALLOCATION, select: { id: true, zohoNumber: true, rawResponse: true, status: true, pdfPath: true } },
-              refunds: { orderBy: { createdAt: 'desc' }, include: { requestedBy: { select: { id: true, name: true } }, approvedBy: { select: { name: true } } } },
+              refunds: { orderBy: { createdAt: 'desc' }, include: { requestedBy: { select: { id: true, name: true, isService: true } }, approvedBy: { select: { name: true } } } },
             },
           },
           zohoDocuments: { select: { id: true } },
@@ -505,7 +459,7 @@ bookingRouter.get('/:id', requirePermission('bookings.view'), validate({ params:
                 approvedBy: r.approvedBy?.name ?? null,
                 requestedById: r.requestedBy.id,
                 // Manager (not their own) or the Admin who raised it; the API enforces this too.
-                canDecide: r.status === 'REQUESTED' && can(req, 'refunds.approve') && canDecideRefund(req.user!, r.requestedBy.id),
+                canDecide: r.status === 'REQUESTED' && can(req, 'refunds.approve') && canDecideRefund(req.user!, r.requestedBy.id, r.requestedBy.isService),
               })),
             };
           }),
@@ -549,6 +503,16 @@ bookingRouter.get('/:id', requirePermission('bookings.view'), validate({ params:
       carModel: b.carModel,
       chargerSku: bookingSkuView(b.chargerSku),
       remarks: b.remarks,
+      caseId: b.caseId,
+      expectedDeliveryDate: b.expectedDeliveryDate ? b.expectedDeliveryDate.toISOString().slice(0, 10) : null,
+      status: b.status,
+      cancelledAt: b.cancelledAt,
+      cancelReason: b.cancelReason,
+      cancelledBy: b.cancelledBy?.name ?? null,
+      siteReadiness: b.siteReadinessStatus
+        ? { status: b.siteReadinessStatus, at: b.siteReadinessAt, comments: b.siteReadinessComments, receivedAt: b.siteReadinessReceivedAt }
+        : null,
+      apiClient: b.apiClient?.name ?? null,
       detailsComplete: detailsComplete(b),
       source: b.source,
       createdAt: b.createdAt,
@@ -603,6 +567,19 @@ bookingRouter.patch('/:id', requirePermission('bookings.edit'), stripHiddenPii, 
         after[k] = next;
         (data as Record<string, unknown>)[k] = next;
       }
+    }
+    if ('expectedDeliveryDate' in patch) {
+      const next = patch.expectedDeliveryDate ?? null;
+      const cur = current.expectedDeliveryDate ? current.expectedDeliveryDate.toISOString().slice(0, 10) : null;
+      if (next !== cur) {
+        before.expectedDeliveryDate = cur;
+        after.expectedDeliveryDate = next;
+        data.expectedDeliveryDate = dateOnly(next);
+      }
+    }
+    if (after.caseId) {
+      const other = await tx.booking.findFirst({ where: { oemId: current.oemId, caseId: after.caseId as string, NOT: { id } }, select: { publicId: true } });
+      if (other) duplicateCase(after.caseId as string, other.publicId);
     }
     if (Object.keys(after).length === 0) return;
 

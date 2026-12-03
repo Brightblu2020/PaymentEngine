@@ -33,6 +33,7 @@ import { oemRouter } from './routes/oems.js';
 import { meRouter, userRouter } from './routes/users.js';
 import { dealerPortalRouter } from './routes/dealerPortal.js';
 import { paymentBatchRouter } from './routes/paymentBatches.js';
+import { partnerRouter } from './routes/partner.js';
 
 export function createApp() {
   const app = express();
@@ -85,6 +86,8 @@ export function createApp() {
   app.use('/api/v1/commissionings', requireAuth, requirePermission('bookings.view'), commissioningRouter);
   // Commissioning mobile app: no user session. mobileAppAuth (app key + device headers) runs inside.
   app.use('/api/v1/mobile/commissioning', createMobileCommissioningRouter());
+  // Partner API (Tata Power): X-API-Key, not a staff session.
+  app.use('/api/partner/v1', partnerRouter);
 
   app.use(notFound);
   app.use(errorHandler);

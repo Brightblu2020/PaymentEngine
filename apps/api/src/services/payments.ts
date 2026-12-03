@@ -224,6 +224,9 @@ export async function applyAllocation(
     });
     await audit('STAGE_PAID', 'booking_stage', stage.id, { status: 'INITIATE_SURVEY', paymentId: a.paymentId, allocationId: allocation.id });
     await audit('KIT_UNLOCKED', 'booking_stage', kit.id, { status: 'KIT_PAYMENT_PENDING' });
+    // Partner site readiness already OK: the Kit request goes out by itself (after this transaction commits).
+    const b = await tx.booking.findUnique({ where: { id: bookingId }, select: { siteReadinessStatus: true, status: true } });
+    if (b?.siteReadinessStatus === 'OK' && b.status === 'ACTIVE') await enqueueJob(tx, 'AUTO_KIT_REQUEST', bookingId);
   } else {
     await tx.bookingStage.update({ where: { id: stage.id }, data: { status: 'INITIATE_INSTALLATION', paidAt: a.capturedAt } });
     await audit('STAGE_PAID', 'booking_stage', stage.id, { status: 'INITIATE_INSTALLATION', paymentId: a.paymentId, allocationId: allocation.id });

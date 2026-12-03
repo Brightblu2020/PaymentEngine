@@ -251,6 +251,15 @@ export function Bookings() {
                     <Link to={`/bookings/${encodeURIComponent(b.publicId)}`} className="font-data-mono text-data-mono font-semibold text-bb-blue-bright hover:underline">
                       {b.oemBookingId}
                     </Link>
+                    {b.caseId && <div className="font-data-mono text-data-mono text-on-surface-variant">Case {b.caseId}</div>}
+                    {b.expectedDeliveryDate && <div className="font-data-mono text-data-mono text-on-surface-variant">Delivery {formatDate(b.expectedDeliveryDate)}</div>}
+                    {b.status === 'CANCELLED' && (
+                      <span className="mt-1 inline-block">
+                        <StatusChip tone="danger" icon="cancel">
+                          Cancelled
+                        </StatusChip>
+                      </span>
+                    )}
                   </Td>
                   {showOem && <Td className="font-label-ui text-label-ui text-on-surface whitespace-nowrap">{b.oem.name}</Td>}
                   <Td>

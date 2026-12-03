@@ -13,6 +13,7 @@ import { expireBatch } from './paymentBatches.js';
 import { createCreditNote, createSalesReturn, recordCreditNoteRefund, refundDoc, saveCreditNotePdf } from './creditNotes.js';
 import { REFUND_EMAIL_GRACE_MS } from './refunds.js';
 import { readStored } from './storage.js';
+import { autoKitRequest } from './partnerCases.js';
 
 /** "Last attempt failed" notice, in the booking's email thread. */
 async function sendFailedNotice(paymentId: string) {
@@ -116,4 +117,8 @@ export function registerAllJobHandlers() {
   registerJobHandler('SYNC_DEALER_ZOHO', syncDealerJob);
   registerJobHandler('CREATE_QUOTE_AND_LINK', quoteAndLinkJob);
   registerJobHandler('DECLINE_QUOTE', declineQuote);
+  // Partner API: Kit request once the Survey is paid and the site is ready (OK). Refid = booking id.
+  registerJobHandler('AUTO_KIT_REQUEST', async (bookingId) => {
+    await autoKitRequest(bookingId, null);
+  });
 }

@@ -32,6 +32,7 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
     ...scopeWhere.booking(ids),
     OR: [
       { oemBookingId: c },
+      { caseId: c },
       { publicId: c },
       { customerName: c },
       ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : []),
@@ -71,7 +72,7 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
               key: 'bookings',
               label: 'Bookings',
               total: bookingCount,
-              items: bookings.map((b) => ({ id: b.publicId, title: b.oemBookingId, subtitle: [b.customerName, pii ? b.phone : null, b.dealer.name, b.chargerSku.skuCode].filter(Boolean).join(' • '), href: `/bookings/${encodeURIComponent(b.publicId)}` })),
+              items: bookings.map((b) => ({ id: b.publicId, title: b.oemBookingId, subtitle: [b.caseId ? `Case ${b.caseId}` : null, b.customerName, pii ? b.phone : null, b.dealer.name, b.chargerSku.skuCode].filter(Boolean).join(' • '), href: `/bookings/${encodeURIComponent(b.publicId)}` })),
             },
           ]),
       ...(noInvoices ? [] : [{

@@ -7,7 +7,7 @@ import { SendRequestPanel } from '../components/payments';
 import { Button, Card, EmptyState, Icon, StatusChip } from '../components/ui';
 import { api, ApiError, type BookingDetail as Detail, type CommissioningView } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { formatDate } from '../lib/format';
+import { formatDate, formatDateTime } from '../lib/format';
 import { OemBadge, useOem } from '../lib/oem';
 
 function MetaTile({ icon, iconClass, label, title, sub }: { icon: string; iconClass: string; label: string; title: string | null; sub?: string | null }) {
@@ -130,7 +130,12 @@ export function BookingDetail() {
                   </span>
                   <StageStatusChip status={survey?.status ?? null} />
                   <StageStatusChip status={kit?.status ?? null} />
-                  <StatusChip tone="muted">{b.source === 'API' ? 'VIA API' : 'MANUAL'}</StatusChip>
+                  {b.status === 'CANCELLED' && (
+                    <StatusChip tone="danger" icon="cancel">
+                      Cancelled
+                    </StatusChip>
+                  )}
+                  <StatusChip tone="muted">{b.source === 'API' ? `VIA API${b.apiClient ? ` • ${b.apiClient}` : ''}` : 'MANUAL'}</StatusChip>
                   {commissioning?.current?.status === 'COMPLETED' && !commissioning.refundedAfterCommissioning && (
                     <StatusChip tone="success" icon="ev_station">
                       Commissioned
@@ -160,6 +165,27 @@ export function BookingDetail() {
             <MetaTile icon="storefront" iconClass="text-bb-mint" label="DEALER" title={dealer.name} sub={`${dealer.dealerCode}${dealer.gstin ? ` • GSTIN ${dealer.gstin}` : ''}`} />
             <MetaTile icon="calendar_clock" iconClass="text-tertiary" label="CREATED" title={formatDate(b.createdAt)} sub={b.createdBy ? `by ${b.createdBy}` : null} />
           </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-space-sm">
+            <MetaTile icon="tag" iconClass="text-primary" label="CASE ID" title={b.caseId ?? null} sub={b.apiClient ? `from ${b.apiClient}` : null} />
+            <MetaTile icon="local_shipping" iconClass="text-secondary" label="EXPECTED DELIVERY" title={b.expectedDeliveryDate ? formatDate(b.expectedDeliveryDate) : null} />
+            <MetaTile
+              icon={b.siteReadiness?.status === 'OK' ? 'task_alt' : b.siteReadiness?.status === 'NG' ? 'report' : 'pending'}
+              iconClass={b.siteReadiness?.status === 'OK' ? 'text-bb-status-available' : b.siteReadiness?.status === 'NG' ? 'text-error' : 'text-outline'}
+              label="SITE READINESS"
+              title={b.siteReadiness ? `${b.siteReadiness.status === 'OK' ? 'OK, ready' : 'NG, not ready'}${b.siteReadiness.at ? ` • ${formatDateTime(b.siteReadiness.at)}` : ''}` : null}
+              sub={b.siteReadiness?.comments ?? null}
+            />
+          </div>
+          {b.status === 'CANCELLED' && (
+            <div role="status" className="p-space-sm rounded-lg bg-bb-status-faulted/10 flex items-start gap-space-sm">
+              <Icon name="cancel" className="text-error text-base mt-0.5" />
+              <p className="font-body-sm text-body-sm text-on-surface">
+                Cancelled{b.cancelledBy ? ` by ${b.cancelledBy}` : ''}
+                {b.cancelledAt ? ` on ${formatDateTime(b.cancelledAt)}` : ''}
+                {b.cancelReason ? `: ${b.cancelReason}` : ''}. No new payment requests; open links were cancelled and paid stages got refund requests for approval.
+              </p>
+            </div>
+          )}
           {!b.detailsComplete && canEdit && (
             <div className="p-space-sm rounded-lg bg-bb-status-preparing/10 flex flex-wrap items-center justify-between gap-space-sm">
               <span className="font-body-sm text-body-sm text-on-surface flex items-center gap-2">

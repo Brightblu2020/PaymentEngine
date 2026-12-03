@@ -78,22 +78,24 @@ export async function requestRefund(paymentId: string, amountPaise: number, reas
 /**
  * Who may approve or reject a refund request:
  * - a Manager, for any request except their own;
- * - an Admin, only for a request they raised themselves (saved as self-approved).
+ * - an Admin, for a request they raised themselves (saved as self-approved), or one raised by a partner API
+ *   service user (e.g. a Tata Power cancel; nobody approves their own request there);
  * Ops and Accountant never.
  */
-export const canDecideRefund = (actor: { id: string; role: Role }, requestedById: string) =>
+export const canDecideRefund = (actor: { id: string; role: Role }, requestedById: string, requesterIsService = false) =>
   // Callers check the refunds.approve permission first (Step 5i). Maker-checker stays: an Admin decides only
   // the requests they raised (self-approved); anyone else (a Manager, or a user granted refunds.approve)
   // decides only other people's requests.
-  actor.role === 'ADMIN' ? requestedById === actor.id : requestedById !== actor.id;
+  actor.role === 'ADMIN' ? requestedById === actor.id || requesterIsService : requestedById !== actor.id;
 
 export async function decideRefund(refundId: string, approve: boolean, note: string | null, actor: { id: string; role: Role }, ip?: string | null) {
   const refund = await prisma.$transaction(async (tx) => {
-    const rows = await tx.$queryRaw<{ status: string; requested_by: string }[]>`SELECT status, requested_by FROM refunds WHERE id = ${refundId}::uuid FOR UPDATE`;
+    const rows = await tx.$queryRaw<{ status: string; requested_by: string; is_service: boolean }[]>`
+      SELECT r.status, r.requested_by, u.is_service FROM refunds r JOIN users u ON u.id = r.requested_by WHERE r.id = ${refundId}::uuid FOR UPDATE OF r`;
     const r = rows[0];
     if (!r) throw new HttpError(404, 'NOT_FOUND', 'Refund not found');
-    if (!canDecideRefund(actor, r.requested_by)) {
-      if (actor.role === 'ADMIN') throw new HttpError(403, 'NOT_YOUR_REFUND', 'An Admin can only decide refund requests they raised; a Manager decides the rest');
+    if (!canDecideRefund(actor, r.requested_by, r.is_service)) {
+      if (actor.role === 'ADMIN') throw new HttpError(403, 'NOT_YOUR_REFUND', 'An Admin can only decide refund requests they raised or a partner API raised; a Manager decides the rest');
       throw new HttpError(403, 'SELF_APPROVAL', 'You cannot approve or reject your own refund request');
     }
     const selfApproved = approve && r.requested_by === actor.id;

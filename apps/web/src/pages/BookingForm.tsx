@@ -22,6 +22,8 @@ const EMPTY: BookingInput = {
   chargerSku: '',
   dealerId: '',
   remarks: '',
+  caseId: '',
+  expectedDeliveryDate: '',
 };
 
 /** Same rules as the API zod schema: Booking ID, dealer and charger SKU are required; filled optional fields must be valid. */
@@ -40,6 +42,8 @@ function validate(v: BookingInput, isEdit: boolean): Errors {
   if (email && !/^\S+@\S+\.\S+$/.test(email)) e.email = 'Enter a valid email';
   const pin = (v.pincode ?? '').trim();
   if (pin && !/^[1-9]\d{5}$/.test(pin)) e.pincode = 'Pincode must be 6 digits';
+  const caseId = (v.caseId ?? '').trim();
+  if (caseId && !/^[A-Za-z0-9][A-Za-z0-9/_.-]{0,39}$/.test(caseId)) e.caseId = 'Use letters, numbers, - / _ . only (max 40)';
   return e;
 }
 
@@ -151,6 +155,8 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
           carModel: b.carModel ?? '',
           chargerSku: b.chargerSku.id,
           remarks: b.remarks ?? '',
+          caseId: b.caseId ?? '',
+          expectedDeliveryDate: b.expectedDeliveryDate ?? '',
         });
         setCurrentSku(b.chargerSku);
         setOemId(d.oem.id);
@@ -184,7 +190,7 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
     setBusy(true);
     try {
       // Send only editable fields; the API rejects unknown keys.
-      const { bookingId, customerName, phone, email, address, city, state, pincode, carModel, chargerSku, dealerId, remarks } = values;
+      const { bookingId, customerName, phone, email, address, city, state, pincode, carModel, chargerSku, dealerId, remarks, caseId, expectedDeliveryDate } = values;
       const blank = (x: string | null | undefined) => (x && x.trim() ? x.trim() : null);
       const payload = {
         customerName: blank(customerName),
@@ -196,6 +202,8 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
         chargerSku,
         dealerId,
         remarks: blank(remarks),
+        caseId: blank(caseId),
+        expectedDeliveryDate: blank(expectedDeliveryDate),
       };
       if (isEdit) {
         await api(`/bookings/${encodeURIComponent(id!)}`, { method: 'PATCH', body: JSON.stringify(payload) });
@@ -215,6 +223,8 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
         setOemError(ex.message);
       } else if (ex instanceof ApiError && (ex.code === 'UNKNOWN_SKU' || ex.code === 'INACTIVE_SKU' || ex.code === 'SKU_NOT_FOR_OEM')) {
         setErrors((x) => ({ ...x, chargerSku: ex.message }));
+      } else if (ex instanceof ApiError && ex.code === 'DUPLICATE_CASE_ID') {
+        setErrors((x) => ({ ...x, caseId: `${ex.message}${ex.details?.existingPublicId ? ` (${String(ex.details.existingPublicId)})` : ''}` }));
       } else if (ex instanceof ApiError && ex.code === 'INVALID_DEALER') {
         setErrors((x) => ({ ...x, dealerId: ex.message }));
       } else {
@@ -360,6 +370,24 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
               setTouched((t) => ({ ...t, dealerId: true }));
             }}
             error={err('dealerId')}
+          />
+          <Input
+            id="caseId"
+            label="Case ID (Tata Power)"
+            value={values.caseId ?? ''}
+            onChange={(e) => set('caseId')(e.target.value)}
+            onBlur={blur('caseId')}
+            className="font-data-mono"
+            placeholder="Optional, e.g. TP-CASE-778812"
+            error={err('caseId')}
+          />
+          <Input
+            id="expectedDeliveryDate"
+            type="date"
+            label="Expected delivery date"
+            value={values.expectedDeliveryDate ?? ''}
+            onChange={(e) => set('expectedDeliveryDate')(e.target.value)}
+            error={err('expectedDeliveryDate')}
           />
           <Input id="carModel" label="Car model" list="car-models" value={values.carModel} onChange={(e) => set('carModel')(e.target.value)} onBlur={blur('carModel')} error={err('carModel')} placeholder="Type or pick a model" />
           <datalist id="car-models">

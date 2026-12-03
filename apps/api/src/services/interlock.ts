@@ -3,7 +3,7 @@ import { prisma } from '../lib/db.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
-export type InterlockReason = 'BOOKING_NOT_FOUND' | 'STAGE_NOT_FOUND' | 'ALREADY_PAID' | 'SURVEY_NOT_PAID';
+export type InterlockReason = 'BOOKING_NOT_FOUND' | 'STAGE_NOT_FOUND' | 'ALREADY_PAID' | 'SURVEY_NOT_PAID' | 'BOOKING_CANCELLED';
 export type InterlockResult = { allowed: true; reason: null; message: null } | { allowed: false; reason: InterlockReason; message: string };
 
 const deny = (reason: InterlockReason, message: string): InterlockResult => ({ allowed: false, reason, message });
@@ -19,6 +19,8 @@ export async function canRequestPayment(bookingId: string, stage: StageType, db:
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(bookingId)) return deny('BOOKING_NOT_FOUND', 'Booking not found');
   const stages = await db.bookingStage.findMany({ where: { bookingId }, select: { stage: true, status: true, paidAt: true } });
   if (stages.length === 0) return deny('BOOKING_NOT_FOUND', 'Booking not found');
+  const booking = await db.booking.findUnique({ where: { id: bookingId }, select: { status: true } });
+  if (booking?.status === 'CANCELLED') return deny('BOOKING_CANCELLED', 'This booking is cancelled: no new payment requests');
 
   const survey = stages.find((s) => s.stage === 'SURVEY');
   const kit = stages.find((s) => s.stage === 'INSTALLATION_KIT');

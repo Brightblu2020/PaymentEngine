@@ -76,6 +76,7 @@ userRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
   const f = ListQuery.parse(req.query);
   const users = await prisma.user.findMany({
     where: {
+      isService: false, // API service users (e.g. "Tata Power API") cannot log in and are managed with their API client
       ...(f.orgType !== 'ALL' ? { orgType: f.orgType } : {}),
       ...(f.oemId ? { OR: [{ oemId: f.oemId }, { oemAccess: { some: { oemId: f.oemId } } }] } : {}),
       ...(f.dealerId ? { dealerId: f.dealerId } : {}),

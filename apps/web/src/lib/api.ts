@@ -93,6 +93,10 @@ export type BookingListItem = {
   publicId: string;
   /** The OEM's booking ID (shown to users). */
   oemBookingId: string;
+  caseId: string | null;
+  expectedDeliveryDate: string | null;
+  status: BookingStatus;
+  siteReadinessStatus: 'OK' | 'NG' | null;
   oem: { id: string; name: string; code: string };
   customerName: string | null;
   phone: string | null;
@@ -135,7 +139,14 @@ export type BookingInput = {
   chargerSku: string;
   dealerId: string;
   remarks?: string | null;
+  /** Partner case ID (Tata Power), unique per OEM. */
+  caseId?: string | null;
+  /** YYYY-MM-DD */
+  expectedDeliveryDate?: string | null;
 };
+
+export type BookingStatus = 'ACTIVE' | 'CANCELLED';
+export type SiteReadiness = { status: 'OK' | 'NG'; at: string | null; comments: string | null; receivedAt: string | null };
 
 export type Connector = { standard: string; type: string };
 /** Admin view of a SKU (charger_skus columns). */
@@ -352,7 +363,9 @@ export type BookingDetail = {
     id: string;
     publicId: string;
     oemBookingId: string;
-    chargerSku: BookingSku; detailsComplete: boolean; source: 'MANUAL' | 'API'; createdAt: string; updatedAt: string; createdBy: string | null };
+    chargerSku: BookingSku; detailsComplete: boolean; source: 'MANUAL' | 'API'; createdAt: string; updatedAt: string; createdBy: string | null;
+    status: BookingStatus; cancelledAt: string | null; cancelReason: string | null; cancelledBy: string | null;
+    siteReadiness: SiteReadiness | null; apiClient: string | null };
   dealer: { id: string; name: string; dealerCode: string; state: string | null; gstin: string | null; active: boolean };
   oem: { id: string; publicId: string; name: string; code: string; status: 'DRAFT' | 'ACTIVE' | 'SUSPENDED' };
   stages: StageDetail[];
