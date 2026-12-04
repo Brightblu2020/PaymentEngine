@@ -63,7 +63,7 @@ const OEMS: OemSeed[] = [
     survey: 177_000n, // ₹1,770 incl. 18% GST
     kit: 5_723_000n, // ₹57,230 incl. 18% GST
     gstMode: 'INCLUSIVE',
-    sender: 'Honda Home Charging – BrightBlu',
+    sender: 'Honda Home Charging – BRIGHTBLU',
     support: 'honda.support@brightblu.com',
     cars: ['Honda Elevate EV', 'Honda e:Ny1'],
     dealers: [
@@ -92,7 +92,7 @@ const OEMS: OemSeed[] = [
     survey: 236_000n, // ₹2,360
     kit: 6_490_000n, // ₹64,900
     gstMode: 'INCLUSIVE',
-    sender: 'Hyundai Home Charging – BrightBlu',
+    sender: 'Hyundai Home Charging – BRIGHTBLU',
     support: 'hyundai.support@brightblu.com',
     cars: ['Hyundai Creta Electric', 'Hyundai Ioniq 5'],
     dealers: [
@@ -204,7 +204,7 @@ async function main() {
     });
   }
 
-  console.log(`Seeded ${BRIGHTBLU_USERS.length} BrightBlu users, ${OEMS.length} OEMs (each with dealers, dealer users, SKUs, pricing, invoice pattern, templates and an OEM user), ${bookings} bookings. SKUs: +${imported.add.length} imported.`);
+  console.log(`Seeded ${BRIGHTBLU_USERS.length} BRIGHTBLU users, ${OEMS.length} OEMs (each with dealers, dealer users, SKUs, pricing, invoice pattern, templates and an OEM user), ${bookings} bookings. SKUs: +${imported.add.length} imported.`);
 }
 
 async function upsertUser(u: { email: string; name: string; role: Role; orgType: 'BRIGHTBLU' | 'OEM' | 'DEALER'; oemId?: string; dealerId?: string; passwordHash: string }) {

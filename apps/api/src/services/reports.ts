@@ -507,7 +507,7 @@ export async function streamPdf(type: ReportType, f: Filters, res: Response, gen
 
   const header = () => {
     doc.rect(36, 30, width, 4).fill('#2160e6').fillColor('black');
-    doc.font('Helvetica-Bold').fontSize(14).text('BrightBlu Payment Engine', 36, 42);
+    doc.font('Helvetica-Bold').fontSize(14).text('BLUOps Payments Engine', 36, 42);
     doc.font('Helvetica').fontSize(11).text(def.title, 36, 60);
     const filters = [
       `Period: ${fmtDate(r.from)} to ${fmtDate(new Date(r.to.getTime() - 1))}`,

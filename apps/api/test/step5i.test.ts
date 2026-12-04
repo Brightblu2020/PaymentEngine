@@ -7,7 +7,7 @@ import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { prisma, scopeStore } from '../src/lib/db.js';
-import { createDealer, HONDA_OEM_ID, resetDb, seedPricing, userWithCookie } from './helpers.js';
+import { createDealer, HONDA_OEM_ID, resetDb, seedPricing, userWithCookie, acceptInvite, INVITED_PASSWORD } from './helpers.js';
 
 const app = createApp();
 const PASSWORD = process.env.TEST_USER_PASSWORD!;
@@ -33,7 +33,7 @@ describe('dealer users (Admin)', () => {
   const base = () => `/api/v1/oems/${HONDA_OEM_ID}/dealers/${aarya}/users`;
 
   it('only the Admin invites dealer users; the user is tied to the dealer and its OEM', async () => {
-    const body = { email: 'dealer.aaryahonda@test.local', name: 'Aarya Honda Accounts' };
+    const body = { email: 'dealer.aaryahonda@test.local', name: 'Aarya Honda Accounts', phone: '9820011144', designation: 'Accounts Executive' };
     expect((await request(app).post(base()).set('Cookie', U.MANAGER!.cookie).send(body)).status).toBe(403);
     const r = await request(app).post(base()).set('Cookie', U.ADMIN!.cookie).send(body);
     expect(r.status).toBe(201);
@@ -47,7 +47,8 @@ describe('dealer users (Admin)', () => {
   });
 
   it('the dealer user signs in and gets its dealer on /auth/me', async () => {
-    const login = await request(app).post('/api/v1/auth/login').send({ email: 'dealer.aaryahonda@test.local', password: PASSWORD });
+    await acceptInvite(app, 'dealer.aaryahonda@test.local');
+    const login = await request(app).post('/api/v1/auth/login').send({ email: 'dealer.aaryahonda@test.local', password: INVITED_PASSWORD });
     expect(login.status).toBe(200);
     dealerCookie = login.headers['set-cookie'] as unknown as string[];
     const me = await request(app).get('/api/v1/auth/me').set('Cookie', dealerCookie);
@@ -81,7 +82,7 @@ describe('dealer scope', () => {
   it('a deactivated dealer user cannot sign in; changes are audited', async () => {
     await request(app).patch(`/api/v1/oems/${HONDA_OEM_ID}/dealers/${aarya}/users/${dealerUserId}`).set('Cookie', U.ADMIN!.cookie).send({ active: false }).expect(200);
     expect((await request(app).get('/api/v1/auth/me').set('Cookie', dealerCookie)).status).toBe(401);
-    const login = await request(app).post('/api/v1/auth/login').send({ email: 'dealer.aaryahonda@test.local', password: PASSWORD });
+    const login = await request(app).post('/api/v1/auth/login').send({ email: 'dealer.aaryahonda@test.local', password: INVITED_PASSWORD });
     expect(login.body.error.code).toBe('USER_INACTIVE');
     const actions = (await prisma.auditLog.findMany({ where: { entityId: dealerUserId }, select: { action: true } })).map((a) => a.action);
     expect(actions).toEqual(expect.arrayContaining(['USER_CREATED', 'USER_DEACTIVATED']));

@@ -19,6 +19,19 @@ enum Role {
   DEALER_USER
 }
 
+/// Account state (Step 7a): INVITED until the set-password link is used, then ACTIVE; DISABLED by an Admin.
+enum UserStatus {
+  INVITED
+  ACTIVE
+  DISABLED
+}
+
+/// Single-use emailed links: INVITE (set password, 72 h) and RESET (forgot password, 60 min).
+enum AuthTokenType {
+  INVITE
+  RESET
+}
+
 /// Which organisation a user belongs to.
 enum OrgType {
   BRIGHTBLU
@@ -224,25 +237,37 @@ enum SerialSource {
 }
 
 model User {
-  id                 String    @id @default(uuid()) @db.Uuid
-  publicId           String    @unique @default(dbgenerated("gen_public_id('usr'::text)")) @map("public_id")
-  email              String    @unique
+  id                 String     @id @default(uuid()) @db.Uuid
+  publicId           String     @unique @default(dbgenerated("gen_public_id('usr'::text)")) @map("public_id")
+  email              String     @unique
   name               String
-  orgType            OrgType   @default(BRIGHTBLU) @map("org_type")
+  orgType            OrgType    @default(BRIGHTBLU) @map("org_type")
   /// Bumped on every change to this user's effective permissions (cache key, Step 5i).
-  permissionsVersion Int       @default(1) @map("permissions_version")
+  permissionsVersion Int        @default(1) @map("permissions_version")
   /// Required for OEM and DEALER users: the OEM they belong to.
-  oemId              String?   @map("oem_id") @db.Uuid
+  oemId              String?    @map("oem_id") @db.Uuid
   /// Required for DEALER users.
-  dealerId           String?   @map("dealer_id") @db.Uuid
+  dealerId           String?    @map("dealer_id") @db.Uuid
   role               Role
-  passwordHash       String?   @map("password_hash")
-  active             Boolean   @default(true)
+  passwordHash       String?    @map("password_hash")
+  /// Kept in sync with status (false only when DISABLED) for older code paths.
+  active             Boolean    @default(true)
+  /// Step 7a: invite, set password, lockout and session revocation.
+  status             UserStatus @default(ACTIVE)
+  phone              String?
+  designation        String?
+  passwordSetAt      DateTime?  @map("password_set_at") @db.Timestamptz(6)
+  invitedById        String?    @map("invited_by") @db.Uuid
+  invitedAt          DateTime?  @map("invited_at") @db.Timestamptz(6)
+  failedLoginCount   Int        @default(0) @map("failed_login_count")
+  lockedUntil        DateTime?  @map("locked_until") @db.Timestamptz(6)
+  /// Bumped on disable and password reset: sessions signed with an older value end.
+  sessionVersion     Int        @default(1) @map("session_version")
   /// A non-login user that acts for an API client (e.g. "Tata Power API"); hidden from user lists.
-  isService          Boolean   @default(false) @map("is_service")
-  lastLoginAt        DateTime? @map("last_login_at") @db.Timestamptz(6)
-  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  isService          Boolean    @default(false) @map("is_service")
+  lastLoginAt        DateTime?  @map("last_login_at") @db.Timestamptz(6)
+  createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   oem    Oem?    @relation("OemUsers", fields: [oemId], references: [id], onDelete: Restrict)
   dealer Dealer? @relation("DealerUsers", fields: [dealerId], references: [id], onDelete: Restrict)
@@ -273,6 +298,9 @@ model User {
   bookingsCancelled      Booking[]                @relation("BookingCancelledBy")
 
   bankHolidaysCreated BankHoliday[] @relation("BankHolidaysCreated")
+  invitedBy           User?         @relation("UserInvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
+  usersInvited        User[]        @relation("UserInvitedBy")
+  authTokens          AuthToken[]
 
   @@map("users")
 }
@@ -1315,4 +1343,23 @@ model BankHoliday {
   createdBy User? @relation("BankHolidaysCreated", fields: [createdById], references: [id])
 
   @@map("bank_holidays")
+}
+
+/// Step 7a: invite and reset links. Only the SHA-256 of the token is stored; the token is in the email only.
+model AuthToken {
+  id        String        @id @default(uuid()) @db.Uuid
+  userId    String        @map("user_id") @db.Uuid
+  type      AuthTokenType
+  tokenHash String        @unique @map("token_hash")
+  expiresAt DateTime      @map("expires_at") @db.Timestamptz(6)
+  usedAt    DateTime?     @map("used_at") @db.Timestamptz(6)
+  /// Set when a newer link of the same type is issued, or the invite is revoked.
+  revokedAt DateTime?     @map("revoked_at") @db.Timestamptz(6)
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdIp String?       @map("created_ip")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@map("auth_tokens")
 }

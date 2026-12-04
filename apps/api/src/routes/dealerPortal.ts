@@ -60,7 +60,7 @@ dealerPortalRouter.post('/payment-batches', requirePermission('dealer_portal.pay
       orderId: batch.razorpayOrderId,
       amountPaise: toPaise(batch.totalPaise),
       currency: 'INR',
-      name: 'BrightBlu',
+      name: 'BRIGHTBLU',
       description: `${batch.itemCount} payment(s) – ${batch.publicId}`,
       prefill: { name: dealer.name, email: req.user!.email },
       notes: { batch_public_id: batch.publicId },

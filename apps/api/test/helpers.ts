@@ -53,3 +53,16 @@ export async function createDealer(data: Omit<Prisma.DealerUncheckedCreateInput,
   const zoho = data.zohoContactId === null ? {} : { zohoContactId: `test-contact-${oemId.slice(0, 4)}-${code}`, zohoSyncStatus: 'SYNCED' as const };
   return prisma.dealer.create({ data: { ...zoho, ...data, oemId, dealerCode: code } });
 }
+
+/** A password that meets the Step 7a rules (10+ characters, a letter and a number). */
+export const INVITED_PASSWORD = 'Invited-User-2026';
+
+/** Accepts the invite of an INVITED user the way the email link does (a fresh link, then set-password). */
+export async function acceptInvite(app: import('express').Express, email: string, password = INVITED_PASSWORD) {
+  const { issueToken } = await import('../src/services/accounts.js');
+  const supertest = (await import('supertest')).default;
+  const u = await prisma.user.findUniqueOrThrow({ where: { email: email.toLowerCase() } });
+  const { token } = await prisma.$transaction((tx) => issueToken(tx, u.id, 'INVITE'));
+  await supertest(app).post('/api/v1/auth/set-password').send({ token, password }).expect(200);
+  return password;
+}

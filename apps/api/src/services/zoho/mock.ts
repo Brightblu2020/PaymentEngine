@@ -80,7 +80,7 @@ export class MockZohoClient implements ZohoClient {
   }
 
   async getOrganization() {
-    return { id: 'mock-org', name: 'BrightBlu (mock Zoho)', gstin: null, currency: 'INR' };
+    return { id: 'mock-org', name: 'BRIGHTBLU (mock Zoho)', gstin: null, currency: 'INR' };
   }
 
   async findContactByGstin(gstin: string) {

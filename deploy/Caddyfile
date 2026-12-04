@@ -1,4 +1,4 @@
-# BrightBlu Payment Engine DEV. setup-droplet.sh fills __DOMAIN__ and __MAILPIT_HASH__.
+# BLUOps Payments Engine DEV. setup-droplet.sh fills __DOMAIN__ and __MAILPIT_HASH__.
 # Caddy gets and renews the HTTPS certificate itself.
 __DOMAIN__ {
 	encode gzip

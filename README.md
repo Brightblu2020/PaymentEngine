@@ -1,4 +1,4 @@
-# BrightBlu Payment Engine (v0.1)
+# BLUOps Payments Engine (v0.1)
 
 Internal web app to collect two payments per Honda EV charger booking: **Survey** first, then **Installation Kit** (kit stays locked until the survey is paid).
 

@@ -5,18 +5,36 @@ import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { none, validate } from '../lib/validate.js';
 import { assertOemAllowed, getOemScope } from '../services/oemScope.js';
-import { testPasswordHash, userView } from '../services/users.js';
+import { AccountFields, IndianMobile, userView } from '../services/users.js';
+import { createInvitedUserTx, deliverInvite, LATEST_INVITE, resendInvite, revokeInvite, revokeOpenLinks, statusChange } from '../services/accounts.js';
 import { computePermissions, isAllowedFor, PERMISSION_KEYS, PERMISSIONS, ROLE_ORG, usersAdmins, type PermissionKey } from '../services/permissions.js';
 
 const OemBody = z.object({ oemId: z.string().uuid().nullable() }).strict();
 const IdParams = z.object({ id: z.string().uuid() }).strict();
 const AccessBody = z.object({ oemIds: z.array(z.string().uuid()).max(50) }).strict();
 const StaffRole = z.enum(['ADMIN', 'MANAGER', 'OPERATIONS', 'ACCOUNTANT']);
+/**
+ * Add a user of any org type (Step 7a): name, email, mobile and designation are required; no password.
+ * BRIGHTBLU: a staff role and an optional OEM restriction. OEM: the OEM (role OEM_USER). DEALER: OEM + dealer.
+ */
 const NewUserBody = z
-  .object({ email: z.string().trim().toLowerCase().email().max(200), name: z.string().trim().min(1, 'Required').max(120), role: StaffRole, oemIds: z.array(z.string().uuid()).max(50).default([]) })
-  .strict();
+  .object({
+    ...AccountFields,
+    orgType: z.enum(['BRIGHTBLU', 'OEM', 'DEALER']).default('BRIGHTBLU'),
+    role: z.enum(['ADMIN', 'MANAGER', 'OPERATIONS', 'ACCOUNTANT', 'OEM_USER', 'DEALER_USER']).default('OPERATIONS'),
+    oemId: z.string().uuid().optional(),
+    dealerId: z.string().uuid().optional(),
+    oemIds: z.array(z.string().uuid()).max(50).default([]),
+  })
+  .strict()
+  .superRefine((b, ctx) => {
+    if (ROLE_ORG[b.role] !== b.orgType) ctx.addIssue({ code: 'custom', path: ['role'], message: `Role ${b.role} is not for ${b.orgType.toLowerCase()} users` });
+    if (b.orgType !== 'BRIGHTBLU' && !b.oemId) ctx.addIssue({ code: 'custom', path: ['oemId'], message: 'Select the OEM' });
+    if (b.orgType === 'DEALER' && !b.dealerId) ctx.addIssue({ code: 'custom', path: ['dealerId'], message: 'Select the dealer' });
+    if (b.orgType !== 'BRIGHTBLU' && b.oemIds.length) ctx.addIssue({ code: 'custom', path: ['oemIds'], message: 'OEM restriction is for BRIGHTBLU users only' });
+  });
 const UserPatch = z
-  .object({ name: z.string().trim().min(1).max(120), role: StaffRole, active: z.boolean() })
+  .object({ name: z.string().trim().min(1).max(120), phone: IndianMobile, designation: z.string().trim().min(1).max(80), role: StaffRole, active: z.boolean() })
   .partial()
   .strict()
   .refine((o) => Object.keys(o).length > 0, 'Nothing to update');
@@ -84,7 +102,7 @@ userRouter.get('/', validate({ query: ListQuery }), async (req, res) => {
       ...(f.q ? { AND: [{ OR: [{ name: { contains: f.q, mode: 'insensitive' } }, { email: { contains: f.q, mode: 'insensitive' } }] }] } : {}),
     },
     orderBy: [{ active: 'desc' }, { orgType: 'asc' }, { role: 'asc' }, { name: 'asc' }],
-    include: { oemAccess: { include: { oem: { select: { id: true, name: true } } } }, oem: { select: { id: true, name: true } }, dealer: { select: { id: true, name: true, dealerCode: true } }, _count: { select: { permissionOverrides: true } } },
+    include: { ...LATEST_INVITE, oemAccess: { include: { oem: { select: { id: true, name: true } } } }, oem: { select: { id: true, name: true } }, dealer: { select: { id: true, name: true, dealerCode: true } }, _count: { select: { permissionOverrides: true } } },
   });
   res.json({ items: users.map(({ _count, ...u }) => ({ ...userView(u), oems: u.oemAccess.map((a) => a.oem), oem: u.oem, dealer: u.dealer, overrides: _count.permissionOverrides })) });
 });
@@ -105,7 +123,7 @@ const RoleBody = z.object({ keys: z.array(z.enum(PERMISSION_KEYS as [PermissionK
  */
 async function assertGuardrails(tx: Prisma.TransactionClient, req: Request) {
   const admins = await usersAdmins(tx);
-  if (admins.length === 0) throw new HttpError(422, 'LAST_ADMIN', 'At least one active BrightBlu user must keep "Users and access" (settings.users)');
+  if (admins.length === 0) throw new HttpError(422, 'LAST_ADMIN', 'At least one active BRIGHTBLU user must keep "Users and access" (settings.users)');
   if (!admins.includes(req.user!.id)) throw new HttpError(422, 'SELF_LOCKOUT', 'You cannot remove your own "Users and access" permission');
 }
 
@@ -207,44 +225,108 @@ userRouter.put('/roles/:role/permissions', validate({ params: RoleParam, body: R
   res.json({ ok: true, role, affectedUsers: affected, added, removed: removedKeys });
 });
 
-/** "Invite" in test mode = create the user; they sign in with TEST_USER_PASSWORD. */
+/** Add a user (any org type) as INVITED and email the set-password link (72 h, single use). */
 userRouter.post('/', validate({ body: NewUserBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof NewUserBody>;
   const oemIds = [...new Set(b.oemIds)];
-  await assertOemsExist(oemIds);
-  const passwordHash = await testPasswordHash();
+  await assertOemsExist(b.oemId ? [b.oemId, ...oemIds] : oemIds);
+  if (b.orgType === 'DEALER' && !(await prisma.dealer.findFirst({ where: { id: b.dealerId!, oemId: b.oemId! }, select: { id: true } }))) {
+    throw new HttpError(422, 'INVALID_DEALER', 'The dealer does not belong to this OEM');
+  }
+  const actor = req.user!;
   try {
-    const u = await prisma.$transaction(async (tx) => {
-      const created = await tx.user.create({ data: { email: b.email, name: b.name, role: b.role, orgType: 'BRIGHTBLU', passwordHash } });
-      if (oemIds.length) await tx.userOemAccess.createMany({ data: oemIds.map((oemId) => ({ userId: created.id, oemId, createdById: req.user!.id })) });
-      await audit(tx, req, 'USER_CREATED', created.id, null, { email: created.email, name: created.name, role: created.role, orgType: 'BRIGHTBLU', oemIds });
-      return created;
+    const { user, token } = await prisma.$transaction(async (tx) => {
+      const out = await createInvitedUserTx(
+        tx,
+        { email: b.email, name: b.name, phone: b.phone, designation: b.designation, role: b.role, orgType: b.orgType, oemId: b.orgType === 'BRIGHTBLU' ? null : b.oemId, dealerId: b.orgType === 'DEALER' ? b.dealerId : null },
+        actor,
+        req.ip,
+      );
+      if (oemIds.length) await tx.userOemAccess.createMany({ data: oemIds.map((oemId) => ({ userId: out.user.id, oemId, createdById: actor.id })) });
+      const u = out.user;
+      await audit(tx, req, 'USER_CREATED', u.id, null, { email: u.email, name: u.name, phone: u.phone, designation: u.designation, role: u.role, orgType: u.orgType, oemId: u.oemId, dealerId: u.dealerId, oemIds, status: u.status });
+      return out;
     });
-    res.status(201).json(userView(u));
+    const inviteEmail = await deliverInvite(user, token, actor, req.ip);
+    const fresh = await prisma.user.findUniqueOrThrow({ where: { id: user.id }, include: LATEST_INVITE });
+    res.status(201).json({ ...userView(fresh), inviteEmail });
   } catch (e) {
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new HttpError(409, 'DUPLICATE_EMAIL', 'A user with this email already exists');
     throw e;
   }
 });
 
-/** Name, role, active. An Admin cannot deactivate or demote themselves (so there is always an Admin). */
+/**
+ * Edit name, mobile, designation (any user) and role (BRIGHTBLU users). `active` disables or enables, like the
+ * actions below. An Admin cannot disable or demote themselves (there is always an Admin).
+ */
 userRouter.patch('/:id', validate({ params: IdParams, body: UserPatch, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof UserPatch>;
   const id = String(req.params.id);
   if (id === req.user!.id && (b.active === false || (b.role && b.role !== 'ADMIN'))) throw new HttpError(422, 'SELF_CHANGE', 'You cannot deactivate yourself or remove your own Admin role');
   const u = await prisma.$transaction(async (tx) => {
-    const current = await tx.user.findFirst({ where: { id, orgType: 'BRIGHTBLU' } });
+    const current = await tx.user.findFirst({ where: { id, isService: false } });
     if (!current) throw new HttpError(404, 'NOT_FOUND', 'User not found');
-    const roleOrActive = (b.role && b.role !== current.role) || (b.active !== undefined && b.active !== current.active);
-    const updated = await tx.user.update({ where: { id }, data: { ...b, ...(roleOrActive ? { permissionsVersion: { increment: 1 } } : {}) } });
-    if (roleOrActive) await assertGuardrails(tx, req);
-    const keys = (['name', 'role', 'active'] as const).filter((k) => k in b && current[k] !== updated[k]);
+    if (b.role && current.orgType !== 'BRIGHTBLU') throw new HttpError(422, 'ROLE_FIXED', "Only a BRIGHTBLU user's role can change");
+    const { active, ...fields } = b;
+    const activeChanged = active !== undefined && active !== current.active;
+    const roleChanged = !!b.role && b.role !== current.role;
+    const data: Prisma.UserUpdateInput = { ...fields, ...(activeChanged ? statusChange(current, active!) : roleChanged ? { permissionsVersion: { increment: 1 } } : {}) };
+    const updated = await tx.user.update({ where: { id }, data, include: LATEST_INVITE });
+    if (activeChanged && !active) await revokeOpenLinks(tx, id);
+    if (activeChanged || roleChanged) await assertGuardrails(tx, req);
+    const keys = (['name', 'phone', 'designation', 'role', 'active', 'status'] as const).filter((k) => current[k] !== updated[k]);
     if (keys.length) {
-      const action = keys.length === 1 && keys[0] === 'active' ? (updated.active ? 'USER_ACTIVATED' : 'USER_DEACTIVATED') : 'USER_UPDATED';
+      const action = activeChanged && keys.every((k) => k === 'active' || k === 'status') ? (updated.active ? 'USER_ACTIVATED' : 'USER_DEACTIVATED') : 'USER_UPDATED';
       await audit(tx, req, action, id, Object.fromEntries(keys.map((k) => [k, current[k]])), Object.fromEntries(keys.map((k) => [k, updated[k]])));
     }
     return updated;
   });
+  res.json(userView(u));
+});
+
+/** Disable: the user cannot sign in, open sessions end on their next request, open links stop working. */
+userRouter.post('/:id/disable', validate({ params: IdParams, query: none }), async (req, res) => {
+  const id = String(req.params.id);
+  if (id === req.user!.id) throw new HttpError(422, 'SELF_CHANGE', 'You cannot disable yourself');
+  const u = await prisma.$transaction(async (tx) => {
+    const current = await tx.user.findFirst({ where: { id, isService: false } });
+    if (!current) throw new HttpError(404, 'NOT_FOUND', 'User not found');
+    if (current.status === 'DISABLED') return tx.user.findUniqueOrThrow({ where: { id }, include: LATEST_INVITE });
+    const updated = await tx.user.update({ where: { id }, data: statusChange(current, false), include: LATEST_INVITE });
+    await revokeOpenLinks(tx, id);
+    await assertGuardrails(tx, req);
+    await audit(tx, req, 'USER_DEACTIVATED', id, { status: current.status, active: current.active }, { status: updated.status, active: updated.active });
+    return updated;
+  });
+  res.json(userView(u));
+});
+
+/** Enable: ACTIVE again (INVITED if the password was never set; resend the invite then). */
+userRouter.post('/:id/enable', validate({ params: IdParams, query: none }), async (req, res) => {
+  const id = String(req.params.id);
+  const u = await prisma.$transaction(async (tx) => {
+    const current = await tx.user.findFirst({ where: { id, isService: false } });
+    if (!current) throw new HttpError(404, 'NOT_FOUND', 'User not found');
+    if (current.status !== 'DISABLED') return tx.user.findUniqueOrThrow({ where: { id }, include: LATEST_INVITE });
+    const updated = await tx.user.update({ where: { id }, data: statusChange(current, true), include: LATEST_INVITE });
+    await audit(tx, req, 'USER_ACTIVATED', id, { status: current.status, active: current.active }, { status: updated.status, active: updated.active });
+    return updated;
+  });
+  res.json(userView(u));
+});
+
+/** A new invite email with a new link; the old link stops working. */
+userRouter.post('/:id/resend-invite', validate({ params: IdParams, query: none }), async (req, res) => {
+  const inviteEmail = await resendInvite(String(req.params.id), req.user!, req.ip);
+  const u = await prisma.user.findUniqueOrThrow({ where: { id: String(req.params.id) }, include: LATEST_INVITE });
+  res.json({ ...userView(u), inviteEmail });
+});
+
+/** The open invite link stops working; the user stays Invited until a resend. */
+userRouter.post('/:id/revoke-invite', validate({ params: IdParams, query: none }), async (req, res) => {
+  await revokeInvite(String(req.params.id), req.user!, req.ip);
+  const u = await prisma.user.findUniqueOrThrow({ where: { id: String(req.params.id) }, include: LATEST_INVITE });
   res.json(userView(u));
 });
 
@@ -255,7 +337,7 @@ userRouter.put('/:id/oem-access', validate({ params: IdParams, body: AccessBody,
   const user = await prisma.user.findUnique({ where: { id }, include: { oemAccess: true } });
   if (!user) throw new HttpError(404, 'NOT_FOUND', 'User not found');
   // OEM users are tied to their one OEM; OEM restrictions are for BrightBlu users only.
-  if (user.orgType !== 'BRIGHTBLU') throw new HttpError(422, 'NOT_BRIGHTBLU_USER', 'OEM access applies to BrightBlu users only');
+  if (user.orgType !== 'BRIGHTBLU') throw new HttpError(422, 'NOT_BRIGHTBLU_USER', 'OEM access applies to BRIGHTBLU users only');
   await assertOemsExist(oemIds);
   const before = user.oemAccess.map((a) => a.oemId).sort();
   await prisma.$transaction(async (tx) => {

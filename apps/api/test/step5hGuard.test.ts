@@ -144,7 +144,7 @@ function fill(path: string) {
 }
 
 /** Public or non-staff routes: no session, so nothing OEM-scoped can leak through them. */
-const NOT_STAFF = [/^\/api\/partner\//, /^\/api\/v1\/health$/, /^\/api\/v1\/auth\/config$/, /^\/api\/v1\/mobile\//, /^\/api\/v1\/dealer-master\/template\./];
+const NOT_STAFF = [/^\/api\/partner\//, /^\/api\/v1\/health$/, /^\/api\/v1\/auth\/(config|link)$/, /^\/api\/v1\/mobile\//, /^\/api\/v1\/dealer-master\/template\./];
 
 describe('OEM scope guard (every GET route)', () => {
   it('discovers the staff GET routes', () => {
@@ -191,7 +191,7 @@ describe('OEM scope guard (every GET route)', () => {
 
   it('every write route refuses OEM and dealer users (read-only), except sign-out and dealer bulk payments', async () => {
     const root = (app as unknown as { router: AnyRouter }).router;
-    const open = [/^\/api\/partner\//, /^\/api\/v1\/auth\/(login|logout)$/, /^\/api\/v1\/webhooks\//, /^\/api\/v1\/mobile\//];
+    const open = [/^\/api\/partner\//, /^\/api\/v1\/auth\/(login|logout|set-password|forgot-password|reset-password)$/, /^\/api\/v1\/webhooks\//, /^\/api\/v1\/mobile\//];
     const wrong: string[] = [];
     let checked = 0;
     for (const u of users.filter((x) => !x.label.startsWith('ADMIN'))) {

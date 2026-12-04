@@ -64,7 +64,7 @@ erDiagram
 | `commissionings` / `commissioning_photos` | Charger commissioning from the mobile app; one active per booking. |
 | `commissioning_counters` | Gap-free commissioning report numbers per FY. |
 | `users` | Logins: `org_type` BRIGHTBLU / OEM / DEALER, `role` (ADMIN, MANAGER, OPERATIONS, ACCOUNTANT; OEM_USER read-only; OEM_ADMIN and DEALER_USER reserved, login refused), `oem_id` (OEM and DEALER users), `dealer_id` (DEALER users), `preferred_oem_id` = the top-bar OEM switcher. |
-| `user_oem_access` | Limits a BrightBlu user to some OEMs (no rows = all OEMs). OEM users always see only their `oem_id`. |
+| `user_oem_access` | Limits a BRIGHTBLU user to some OEMs (no rows = all OEMs). OEM users always see only their `oem_id`. |
 | `dealer_imports` | Per-OEM dealer-master uploads with counts and rejected rows. |
 | `api_clients` | Partner systems (e.g. Tata Power): allowed OEMs and scopes. No endpoints yet. |
 | `api_keys` | Hashed partner API keys (prefix, expiry, revoked). |
@@ -82,6 +82,6 @@ erDiagram
 
 Every staff request runs inside an OEM scope (`lib/db.ts`): a Prisma client extension adds
 `oem_id IN (allowed OEMs)` to every query on bookings, booking stages, payment requests, payments,
-invoices, refunds, dealers, follow-ups, commissionings and dealer imports. BrightBlu users get their
+invoices, refunds, dealers, follow-ups, commissionings and dealer imports. BRIGHTBLU users get their
 `user_oem_access` OEMs (or all); OEM users get exactly their own OEM. Raw SQL uses `scopeSql()`.
 `test/step5hGuard.test.ts` calls every GET route as a user limited to one OEM and fails on any leak.

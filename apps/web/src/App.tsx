@@ -20,6 +20,7 @@ import { Accounts } from './pages/Accounts';
 import { DealerBookingDetail, DealerBookings, DealerDashboard, DealerInvoices, DealerPayments, DealerPending, DealerRefunds, DealerReports } from './pages/dealer/DealerPortal';
 import { Dashboard } from './pages/Dashboard';
 import { Login } from './pages/Login';
+import { ForgotPassword, PasswordLinkPage } from './pages/AccountPages';
 import { Placeholder } from './pages/Placeholder';
 
 /** OEM settings tabs (any of them opens the page). */
@@ -35,6 +36,9 @@ export function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/set-password" element={<PasswordLinkPage key="invite" type="invite" />} />
+      <Route path="/reset-password" element={<PasswordLinkPage key="reset" type="reset" />} />
       <Route
         element={
           <RequireAuth>

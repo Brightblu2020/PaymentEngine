@@ -47,7 +47,7 @@ const SAMPLE: Record<string, string> = {
   original_amount: '₹1,770',
   remaining_amount: '₹0',
   reason: 'Payment declined by the bank',
-  company_name: 'BrightBlu',
+  company_name: 'BRIGHTBLU',
   date: '28 Nov 2026',
 };
 
@@ -131,7 +131,7 @@ export function EmailSettings({ email, onSaved, oem }: { email: EmailData; onSav
         {oem ? (
           <label className="flex flex-col gap-1">
             <span className="font-label-caps text-label-caps text-on-surface-variant">SENDER DISPLAY NAME (OPTIONAL)</span>
-            <input value={senderName} maxLength={100} onChange={(e) => setSenderName(e.target.value)} placeholder={`${oem.name} Home Charging – BrightBlu`} className="bg-surface-container text-on-surface px-3 py-2 rounded-lg outline-none focus:shadow-focus-ring" />
+            <input value={senderName} maxLength={100} onChange={(e) => setSenderName(e.target.value)} placeholder={`${oem.name} Home Charging – BRIGHTBLU`} className="bg-surface-container text-on-surface px-3 py-2 rounded-lg outline-none focus:shadow-focus-ring" />
           </label>
         ) : (
           <label className="flex flex-col gap-1">

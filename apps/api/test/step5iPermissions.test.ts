@@ -55,7 +55,7 @@ function routesWithChecks() {
   return out;
 }
 /** No session at all: login, webhooks (signature), the mobile app (app key), health. */
-const PUBLIC = [/^\/api\/v1\/auth\/(login|config|logout|me)$/, /^\/api\/v1\/webhooks\//, /^\/api\/v1\/mobile\//, /^\/api\/v1\/health$/, /^\/api\/partner\//];
+const PUBLIC = [/^\/api\/v1\/auth\/(login|config|logout|me|link|set-password|forgot-password|reset-password)$/, /^\/api\/v1\/webhooks\//, /^\/api\/v1\/mobile\//, /^\/api\/v1\/health$/, /^\/api\/partner\//];
 
 describe('route coverage', () => {
   it('every route has an access check; every write checks a permission that is more than "view"', () => {

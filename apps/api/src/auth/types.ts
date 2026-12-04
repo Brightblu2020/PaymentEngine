@@ -18,7 +18,11 @@ export type AuthUser = {
 export const DISABLED_ROLES: Role[] = ['OEM_ADMIN'];
 
 export class AuthError extends Error {
-  constructor(public code: 'INVALID_CREDENTIALS' | 'USER_INACTIVE' | 'UNAUTHENTICATED' | 'ROLE_NOT_ENABLED') {
+  constructor(
+    public code: 'INVALID_CREDENTIALS' | 'USER_INACTIVE' | 'UNAUTHENTICATED' | 'ROLE_NOT_ENABLED' | 'USER_INVITED' | 'ACCOUNT_LOCKED',
+    /** ACCOUNT_LOCKED: when the lock ends. */
+    public until?: Date,
+  ) {
     super(code);
   }
 }

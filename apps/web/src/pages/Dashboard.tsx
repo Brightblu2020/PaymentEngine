@@ -142,7 +142,7 @@ export function Dashboard() {
         <div className="flex items-center gap-space-md">
           <div className="w-1.5 h-12 bg-bb-status-faulted rounded-full flex-shrink-0 shadow-glow-crimson" />
           <div className="flex flex-col">
-            <h1 className="font-headline-md text-headline-md text-on-surface tracking-tight">Payment Engine Overview</h1>
+            <h1 className="font-headline-md text-headline-md text-on-surface tracking-tight">BLUOps Payments Engine Overview</h1>
             <span className="font-label-caps text-label-caps text-secondary tracking-wider mt-0.5">
               {(selectedOem ? `${selectedOem.name} EV` : 'ALL OEMS').toUpperCase()} HOME-CHARGER COLLECTIONS • 2-STAGE PAYMENT WORKFLOW
             </span>

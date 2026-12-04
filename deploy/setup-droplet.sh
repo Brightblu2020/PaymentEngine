@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time setup of the BrightBlu Payment Engine DEV server (Ubuntu 24.04, run as root, once).
+# One-time setup of the BLUOps Payments Engine DEV server (Ubuntu 24.04, run as root, once).
 #
 #   scp deploy/setup-droplet.sh deploy/Caddyfile deploy/env.dev.example root@<IP>:/root/
 #   ssh root@<IP> 'bash /root/setup-droplet.sh <domain> "<CI deploy public key>"'
@@ -112,7 +112,7 @@ EOF
 echo "== API service"
 cat > /etc/systemd/system/bb-api.service <<'EOF'
 [Unit]
-Description=BrightBlu Payment Engine API (dev)
+Description=BLUOps Payments Engine API (dev)
 After=network.target postgresql.service
 [Service]
 User=bb

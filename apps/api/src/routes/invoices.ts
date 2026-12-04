@@ -127,7 +127,7 @@ invoiceRouter.get('/export.pdf', requirePermission('reports.export'), validate({
 function streamListPdf(res: Response, rows: ReturnType<typeof view>[]) {
   const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 36 });
   doc.pipe(res);
-  doc.fontSize(14).text('BrightBlu Payment Engine - Invoices').fontSize(9).text(`Generated ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC • ${rows.length} invoices`).moveDown();
+  doc.fontSize(14).text('BLUOps Payments Engine - Invoices').fontSize(9).text(`Generated ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC • ${rows.length} invoices`).moveDown();
   const cols = [110, 60, 110, 150, 70, 60, 60, 60, 80, 60];
   const head = ['Invoice', 'Date', 'Booking', 'Dealer', 'Taxable', 'CGST', 'SGST', 'IGST', 'Total', 'Zoho status'];
   const line = (cells: string[], bold = false) => {

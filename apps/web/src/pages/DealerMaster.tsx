@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AccountActions, AccountFields, accountBody, accountErrors, emptyAccount, InviteStateChip, invitedText, type AccountForm, type AccountUser } from '../components/accounts';
 import { Dialog, SlideOver } from '../components/payments';
 import { Button, Card, CardHeader, EmptyState, Icon, Pagination, Select, SkeletonRows, StatusChip, Table, Td, Th, Tr, cx } from '../components/ui';
 import { api, ApiError } from '../lib/api';
@@ -523,13 +524,14 @@ function EditDealer({ oem, dealer, onClose, onSaved }: { oem: { id: string; name
   );
 }
 
-type DealerUser = { id: string; email: string; name: string; active: boolean; lastLoginAt: string | null };
+type DealerUser = AccountUser & { lastLoginAt: string | null };
 
 /** OEM settings → Dealers → [dealer] → Users: dealer-portal logins for this dealer (BrightBlu Admin only). */
 function DealerUsers({ oem, dealer, onClose }: { oem: { id: string; name: string }; dealer: Dealer; onClose: () => void }) {
   const base = `/oems/${oem.id}/dealers/${dealer.id}/users`;
   const [items, setItems] = useState<DealerUser[] | null>(null);
-  const [f, setF] = useState({ email: '', name: '' });
+  const [f, setF] = useState<AccountForm>(emptyAccount);
+  const [tried, setTried] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => {
@@ -562,30 +564,35 @@ function DealerUsers({ oem, dealer, onClose }: { oem: { id: string; name: string
             <div className="flex flex-col min-w-0">
               <span className="font-label-ui text-label-ui text-on-surface truncate">{u.name}</span>
               <span className="font-data-mono text-data-mono text-on-surface-variant truncate">{u.email}</span>
+              {(u.designation || u.phone) && <span className="font-body-sm text-body-sm text-outline truncate">{[u.designation, u.phone ? `+91 ${u.phone}` : null].filter(Boolean).join(' • ')}</span>}
               <span className="font-data-mono text-data-mono text-outline">Last sign-in: {u.lastLoginAt ? formatDateTime(u.lastLoginAt) : '—'}</span>
             </div>
-            <div className="flex items-center gap-1">
-              <StatusChip tone={u.active ? 'success' : 'muted'}>{u.active ? 'Active' : 'Inactive'}</StatusChip>
-              <Button size="sm" variant="soft" disabled={busy} onClick={() => run(() => api(`${base}/${u.id}`, { method: 'PATCH', body: JSON.stringify({ active: !u.active }) }), `${u.name} is now ${u.active ? 'inactive' : 'active'}.`)}>
-                {u.active ? 'Deactivate' : 'Activate'}
-              </Button>
+            <div className="flex items-center gap-1 flex-wrap justify-end">
+              <InviteStateChip user={u} />
+              <AccountActions user={u} busy={busy} run={run} />
             </div>
           </li>
         ))}
       </ul>
       <div className="flex flex-col gap-space-sm pt-space-md">
         <span className="font-label-caps text-label-caps text-on-surface-variant">INVITE A USER</span>
-        <input aria-label="Email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} placeholder="accounts@dealer.example" className="bg-surface-container text-on-surface px-3 py-2 rounded-lg outline-none focus:shadow-focus-ring" />
-        <input aria-label="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Name" className="bg-surface-container text-on-surface px-3 py-2 rounded-lg outline-none focus:shadow-focus-ring" />
+        <AccountFields f={f} set={setF} idPrefix="du" showErrors={tried} />
         <Button
           variant="primary"
           icon="person_add"
-          disabled={busy || !f.email.trim() || !f.name.trim()}
+          disabled={busy}
           onClick={async () => {
-            if (await run(() => api(base, { method: 'POST', body: JSON.stringify({ email: f.email.trim(), name: f.name.trim() }) }), `${f.name.trim()} invited. In test mode they sign in with the test password.`)) setF({ email: '', name: '' });
+            setTried(true);
+            if (Object.keys(accountErrors(f)).length) return;
+            let sent: { inviteEmail?: 'SENT' | 'FAILED' } = {};
+            if (await run(async () => { sent = await api(base, { method: 'POST', body: JSON.stringify(accountBody(f)) }); }, '')) {
+              setMsg({ ok: true, text: invitedText(f.name.trim(), sent) });
+              setF(emptyAccount);
+              setTried(false);
+            }
           }}
         >
-          Invite
+          Send invite
         </Button>
       </div>
     </SlideOver>

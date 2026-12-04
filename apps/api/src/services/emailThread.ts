@@ -46,7 +46,7 @@ export function resolveSubject(t: Templates, template: TemplateKey, vars: Vars, 
 /** Shared placeholders. `t.supportContact` is already the OEM's contact when it has one (loadOemTemplates). */
 async function baseVars(t: Templates): Promise<Vars> {
   const c = await getCompany();
-  return { support_contact: t.supportContact, company_name: c.tradeName || c.legalName || 'BrightBlu', date: istDate() };
+  return { support_contact: t.supportContact, company_name: c.tradeName || c.legalName || 'BRIGHTBLU', date: istDate() };
 }
 
 /** The OEM logo as an inline attachment, when the OEM shows it in emails. A missing file just drops the logo. */

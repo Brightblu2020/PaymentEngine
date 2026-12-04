@@ -144,7 +144,7 @@ async function exportRows(req: Request, res: Response, format: 'csv' | 'pdf') {
   res.type('application/pdf').attachment(`${name}.pdf`);
   const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 30 });
   doc.pipe(res);
-  doc.fontSize(13).text(`BrightBlu - ${q.tab.replace('_', ' ').toLowerCase()} ${from}${to !== from ? ` to ${to}` : ''}`).fontSize(8).text(`${sum.count} documents • total Rs. ${rupees(sum.totalPaise)} • taxable ${rupees(sum.taxablePaise)} • CGST ${rupees(sum.cgstPaise)} • SGST ${rupees(sum.sgstPaise)} • IGST ${rupees(sum.igstPaise)}`).moveDown();
+  doc.fontSize(13).text(`BRIGHTBLU - ${q.tab.replace('_', ' ').toLowerCase()} ${from}${to !== from ? ` to ${to}` : ''}`).fontSize(8).text(`${sum.count} documents • total Rs. ${rupees(sum.totalPaise)} • taxable ${rupees(sum.taxablePaise)} • CGST ${rupees(sum.cgstPaise)} • SGST ${rupees(sum.sgstPaise)} • IGST ${rupees(sum.igstPaise)}`).moveDown();
   const cols = [70, 50, 55, 70, 110, 80, 45, 50, 40, 40, 40, 55, 80];
   const line = (c: string[], bold = false) => {
     const y = doc.y;

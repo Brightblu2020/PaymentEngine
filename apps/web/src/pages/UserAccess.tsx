@@ -1,137 +1,79 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { AccountFields, accountBody, accountErrors, invitedText, type AccountForm } from '../components/accounts';
 import { Dialog } from '../components/payments';
-import { Button, Card, CardHeader, Input, RoleBadge, Select, StatusChip, Table, Td, Th, Tr, cx } from '../components/ui';
-import { api } from '../lib/api';
-import { useAuth } from '../lib/auth';
-import { formatDateTime } from '../lib/format';
+import { Select } from '../components/ui';
+import { Button } from '../components/ui';
+import { api, type OrgType } from '../lib/api';
 import { useOem } from '../lib/oem';
 
 export type StaffRole = 'ADMIN' | 'MANAGER' | 'OPERATIONS' | 'ACCOUNTANT';
-export type UserRow = { id: string; name: string; email: string; role: StaffRole; active: boolean; lastLoginAt: string | null; oems: { id: string; name: string }[] };
-const ROLES: StaffRole[] = ['ADMIN', 'MANAGER', 'OPERATIONS', 'ACCOUNTANT'];
+/** A user being edited (Users & access). */
+export type UserRow = {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  orgType: OrgType;
+  phone: string | null;
+  designation: string | null;
+  oems: { id: string; name: string }[];
+};
+const STAFF_ROLES: StaffRole[] = ['ADMIN', 'MANAGER', 'OPERATIONS', 'ACCOUNTANT'];
 
 /**
- * Global settings → BrightBlu users (Admin): invite (test mode: they sign in with the test password), role,
- * OEM restriction (none ticked = all OEMs) and activate/deactivate. OEM users are under OEMs → [OEM] → Users.
+ * Settings → Users & access: add a user of any org type (BRIGHTBLU, OEM or dealer) or edit one. A new user gets an
+ * invite email with a set-password link (Step 7a); there is no password field. BRIGHTBLU users: role and OEM
+ * restriction (none ticked = all OEMs). OEM users: their OEM. Dealer users: OEM and dealer.
  */
-export function UserAccess() {
-  const { user: me } = useAuth();
-  const [items, setItems] = useState<UserRow[] | null>(null);
-  const [edit, setEdit] = useState<UserRow | 'new' | null>(null);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-
-  const load = useCallback(() => {
-    api<{ items: UserRow[] }>('/users')
-      .then((r) => setItems(r.items))
-      .catch((e: Error) => setMsg({ ok: false, text: e.message }));
-  }, []);
-  useEffect(load, [load]);
-
-  const toggle = async (u: UserRow) => {
-    try {
-      await api(`/users/${u.id}`, { method: 'PATCH', body: JSON.stringify({ active: !u.active }) });
-      setMsg({ ok: true, text: `${u.name} is now ${u.active ? 'inactive' : 'active'}.` });
-      load();
-    } catch (e) {
-      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Failed' });
-    }
-  };
-
-  return (
-    <Card>
-      <CardHeader
-        title="BrightBlu users"
-        subtitle="ROLE AND OEM ACCESS • NOTHING TICKED = ALL OEMS • EVERY CHANGE IS AUDITED"
-        accent="cyan"
-        aside={
-          <Button variant="primary" icon="person_add" onClick={() => setEdit('new')}>
-            Invite user
-          </Button>
-        }
-      />
-      {msg && <p className={cx('px-space-lg pt-space-sm font-body-sm text-body-sm', msg.ok ? 'text-bb-status-available' : 'text-error')}>{msg.text}</p>}
-      <Table
-        head={
-          <>
-            <Th>User</Th>
-            <Th>Role</Th>
-            <Th>OEM access</Th>
-            <Th>Last sign-in</Th>
-            <Th>Status</Th>
-            <Th align="right">Action</Th>
-          </>
-        }
-      >
-        {(items ?? []).map((u) => (
-          <Tr key={u.id}>
-            <Td>
-              <div className="flex flex-col">
-                <span className="font-label-ui text-label-ui text-on-surface">{u.name}</span>
-                <span className="font-data-mono text-data-mono text-on-surface-variant">{u.email}</span>
-              </div>
-            </Td>
-            <Td>
-              <RoleBadge role={u.role} />
-            </Td>
-            <Td>
-              <div className="flex flex-wrap gap-1">
-                {u.oems.length === 0 ? <StatusChip tone="info">All OEMs</StatusChip> : u.oems.map((o) => <StatusChip key={o.id} tone="primary">{o.name}</StatusChip>)}
-              </div>
-            </Td>
-            <Td className="font-data-mono text-data-mono text-on-surface-variant">{u.lastLoginAt ? formatDateTime(u.lastLoginAt) : '—'}</Td>
-            <Td>
-              <StatusChip tone={u.active ? 'success' : 'muted'}>{u.active ? 'Active' : 'Inactive'}</StatusChip>
-            </Td>
-            <Td align="right">
-              <div className="flex justify-end gap-1">
-                <Button size="sm" variant="ghost" icon="tune" onClick={() => setEdit(u)}>
-                  Edit
-                </Button>
-                {u.id !== me?.id && (
-                  <Button size="sm" variant="soft" onClick={() => toggle(u)}>
-                    {u.active ? 'Deactivate' : 'Activate'}
-                  </Button>
-                )}
-              </div>
-            </Td>
-          </Tr>
-        ))}
-      </Table>
-      {edit && (
-        <UserDialog
-          user={edit === 'new' ? null : edit}
-          self={edit !== 'new' && edit.id === me?.id}
-          onClose={() => setEdit(null)}
-          onSaved={(text) => {
-            setEdit(null);
-            setMsg({ ok: true, text });
-            load();
-          }}
-        />
-      )}
-    </Card>
-  );
-}
-
 export function UserDialog({ user, self, onClose, onSaved }: { user: UserRow | null; self: boolean; onClose: () => void; onSaved: (text: string) => void }) {
   const { oems } = useOem();
-  const [f, setF] = useState({ email: user?.email ?? '', name: user?.name ?? '', role: user?.role ?? ('OPERATIONS' as StaffRole) });
+  const [acc, setAcc] = useState<AccountForm>({ name: user?.name ?? '', email: user?.email ?? '', phone: user?.phone ?? '', designation: user?.designation ?? '' });
+  const [orgType, setOrgType] = useState<OrgType>(user?.orgType ?? 'BRIGHTBLU');
+  const [role, setRole] = useState<string>(user?.role ?? 'OPERATIONS');
+  const [oemId, setOemId] = useState('');
+  const [dealerId, setDealerId] = useState('');
+  const [dealers, setDealers] = useState<{ id: string; name: string; dealerCode: string }[]>([]);
   const [picked, setPicked] = useState<string[]>(user?.oems.map((o) => o.id) ?? []);
   const [error, setError] = useState<string | null>(null);
+  const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    if (orgType !== 'DEALER' || !oemId) return setDealers([]);
+    api<{ items: { id: string; name: string; dealerCode: string }[] }>(`/dealer-master?oemId=${oemId}`)
+      .then((r) => setDealers(r.items))
+      .catch(() => setDealers([]));
+  }, [orgType, oemId]);
+
+  const pickOrg = (o: OrgType) => {
+    setOrgType(o);
+    setRole(o === 'OEM' ? 'OEM_USER' : o === 'DEALER' ? 'DEALER_USER' : 'OPERATIONS');
+    setDealerId('');
+  };
+  const missingOrg = !user && ((orgType !== 'BRIGHTBLU' && !oemId) || (orgType === 'DEALER' && !dealerId));
+
   const save = async () => {
+    setTried(true);
+    if (Object.keys(accountErrors(acc)).length || missingOrg) return;
     setBusy(true);
     setError(null);
     try {
       if (!user) {
-        await api('/users', { method: 'POST', body: JSON.stringify({ email: f.email.trim(), name: f.name.trim(), role: f.role, oemIds: picked }) });
-        onSaved(`${f.name.trim()} invited. In test mode they sign in with the test password.`);
+        const r = await api<{ inviteEmail?: 'SENT' | 'FAILED' }>('/users', {
+          method: 'POST',
+          body: JSON.stringify({ ...accountBody(acc), orgType, role, ...(orgType !== 'BRIGHTBLU' ? { oemId } : {}), ...(orgType === 'DEALER' ? { dealerId } : {}), oemIds: orgType === 'BRIGHTBLU' ? picked : [] }),
+        });
+        onSaved(invitedText(acc.name.trim(), r));
       } else {
-        if (f.name.trim() !== user.name || f.role !== user.role) await api(`/users/${user.id}`, { method: 'PATCH', body: JSON.stringify({ name: f.name.trim(), role: f.role }) });
-        const before = user.oems.map((o) => o.id).sort().join();
-        if ([...picked].sort().join() !== before) await api(`/users/${user.id}/oem-access`, { method: 'PUT', body: JSON.stringify({ oemIds: picked }) });
-        onSaved(`${f.name.trim()} saved. The change is in the audit log.`);
+        const { email: _email, ...fields } = accountBody(acc);
+        const patch: Record<string, string> = {};
+        for (const [k, v] of Object.entries(fields)) if (v !== ((user as Record<string, unknown>)[k] ?? '')) patch[k] = v;
+        if (user.orgType === 'BRIGHTBLU' && role !== user.role) patch.role = role;
+        if (Object.keys(patch).length) await api(`/users/${user.id}`, { method: 'PATCH', body: JSON.stringify(patch) });
+        if (user.orgType === 'BRIGHTBLU' && [...picked].sort().join() !== user.oems.map((o) => o.id).sort().join()) {
+          await api(`/users/${user.id}/oem-access`, { method: 'PUT', body: JSON.stringify({ oemIds: picked }) });
+        }
+        onSaved(`${acc.name.trim()} saved. The change is in the audit log.`);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save');
@@ -142,42 +84,73 @@ export function UserDialog({ user, self, onClose, onSaved }: { user: UserRow | n
 
   return (
     <Dialog
-      title={user ? `Edit ${user.name}` : 'Invite a BrightBlu user'}
+      title={user ? `Edit ${user.name}` : 'Add a user'}
       onClose={onClose}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" disabled={busy || !f.name.trim() || !f.email.trim()} onClick={save}>
-            {user ? 'Save' : 'Invite'}
+          <Button variant="primary" disabled={busy} onClick={save}>
+            {user ? 'Save' : 'Send invite'}
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-space-md">
         {error && <p role="alert" className="rounded-lg bg-bb-status-faulted/15 text-error px-space-md py-2 font-body-sm text-body-sm">{error}</p>}
-        <Input id="uEmail" label="Email" required value={f.email} readOnly={!!user} onChange={(e) => setF({ ...f, email: e.target.value })} placeholder="name@brightblu.com" />
-        <Input id="uName" label="Name" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-        <Select id="uRole" label="Role" value={f.role} disabled={self} onChange={(e) => setF({ ...f, role: e.target.value as StaffRole })}>
-          {ROLES.map((r) => (
-            <option key={r} value={r}>
-              {r}
-            </option>
-          ))}
-        </Select>
-        {self && <p className="-mt-space-sm font-body-sm text-body-sm text-outline">You cannot change your own role.</p>}
-        <div>
-          <span className="font-label-caps text-label-caps text-on-surface-variant">OEM ACCESS (NONE TICKED = ALL OEMS, INCLUDING NEW ONES)</span>
-          <div className="flex flex-col gap-1 mt-1">
-            {oems.map((o) => (
-              <label key={o.id} className="flex items-center gap-2 font-body-sm text-body-sm text-on-surface">
-                <input type="checkbox" checked={picked.includes(o.id)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, o.id] : p.filter((x) => x !== o.id)))} />
-                {o.name} <span className="text-outline">({o.status.toLowerCase()})</span>
-              </label>
+        {!user && (
+          <Select id="uOrg" label="User type" value={orgType} onChange={(e) => pickOrg(e.target.value as OrgType)}>
+            <option value="BRIGHTBLU">BRIGHTBLU team</option>
+            <option value="OEM">OEM user (read-only, one OEM)</option>
+            <option value="DEALER">Dealer user (dealer portal)</option>
+          </Select>
+        )}
+        <AccountFields f={acc} set={setAcc} editing={!!user} idPrefix="u" showErrors={tried} />
+        {orgType === 'BRIGHTBLU' && (
+          <Select id="uRole" label="Role" value={role} disabled={self} onChange={(e) => setRole(e.target.value)}>
+            {STAFF_ROLES.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
             ))}
+          </Select>
+        )}
+        {self && <p className="-mt-space-sm font-body-sm text-body-sm text-outline">You cannot change your own role.</p>}
+        {!user && orgType !== 'BRIGHTBLU' && (
+          <Select id="uOem" label="OEM" required value={oemId} onChange={(e) => { setOemId(e.target.value); setDealerId(''); }} error={tried && !oemId ? 'Select the OEM' : undefined}>
+            <option value="">Select the OEM</option>
+            {oems.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.name}
+              </option>
+            ))}
+          </Select>
+        )}
+        {!user && orgType === 'DEALER' && (
+          <Select id="uDealer" label="Dealer" required value={dealerId} disabled={!oemId} onChange={(e) => setDealerId(e.target.value)} error={tried && oemId && !dealerId ? 'Select the dealer' : undefined}>
+            <option value="">{oemId ? 'Select the dealer' : 'Select the OEM first'}</option>
+            {dealers.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name} ({d.dealerCode})
+              </option>
+            ))}
+          </Select>
+        )}
+        {orgType === 'BRIGHTBLU' && (
+          <div>
+            <span className="font-label-caps text-label-caps text-on-surface-variant">OEM ACCESS (NONE TICKED = ALL OEMS, INCLUDING NEW ONES)</span>
+            <div className="flex flex-col gap-1 mt-1">
+              {oems.map((o) => (
+                <label key={o.id} className="flex items-center gap-2 font-body-sm text-body-sm text-on-surface">
+                  <input type="checkbox" checked={picked.includes(o.id)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, o.id] : p.filter((x) => x !== o.id)))} />
+                  {o.name} <span className="text-outline">({o.status.toLowerCase()})</span>
+                </label>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
+        {!user && <p className="font-body-sm text-body-sm text-on-surface-variant">They get an email with a link to set their password. The link works once and expires in 72 hours.</p>}
       </div>
     </Dialog>
   );

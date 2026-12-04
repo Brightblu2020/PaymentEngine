@@ -9,7 +9,7 @@ How to use it day to day (logins, demo flow, problems): [dev-server-manual.md](d
 | App | `https://<domain>` (`64.227.172.247.sslip.io` until DNS for `dev-payments.brightblu.com` exists) |
 | Emails | `https://<domain>/mailpit` (user `bb`, password in `/opt/bb/shared/.mailpit-password`). Nothing leaves the server. |
 | Razorpay | test keys; webhook `https://<domain>/api/v1/webhooks/razorpay` |
-| Zoho | the personal Zoho test organisation only, never BrightBlu's live org |
+| Zoho | the personal Zoho test organisation only, never BRIGHTBLU's live org |
 
 Layout on the server: user `bb` (no root; may only restart `bb-api`), releases in `/opt/bb/releases/<sha>`,
 `/opt/bb/current` → live release, secrets in `/opt/bb/shared/.env`, files in `/var/lib/brightblu-payments`,
@@ -55,4 +55,4 @@ PostgreSQL 16 (owner `bb_owner`, app `bb_app`), Caddy (HTTPS), Mailpit, systemd 
 
 - 1 GB is enough because nothing is built on the server; resize to 2 GB in DigitalOcean if memory gets tight.
 - `NODE_ENV=production` on DEV: dev-only tools (webhook simulator) are off; Razorpay test mode is used instead.
-- Production will get its own droplet, domain, live keys and BrightBlu's Zoho org after the accounts team review.
+- Production will get its own droplet, domain, live keys and BRIGHTBLU's Zoho org after the accounts team review.

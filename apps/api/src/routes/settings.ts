@@ -16,6 +16,7 @@ import { getGstRate } from '../services/settings.js';
 import { SETTINGS_KEYS } from '../services/permissions.js';
 import { COMMISSIONING_CONFIG_KEY, CommissioningConfigSchema, getCommissioningConfig } from '../services/commissioning.js';
 import { DEFAULTS, getSettings, saveSettings } from '../services/settingsStore.js';
+import { ACCOUNT_EMAIL_SETTING, ACCOUNT_PLACEHOLDERS, APP_NAME, DEFAULT_ACCOUNT_TEMPLATES, loadAccountTemplates, unknownAccountPlaceholders } from '../services/accounts.js';
 
 
 const Sac = z.string().trim().regex(/^\d{4,8}$/, 'SAC/HSN must be 4-8 digits');
@@ -250,4 +251,28 @@ settingsRouter.put('/read-source', requirePermission('settings.system'), validat
 settingsRouter.post('/email/test', requirePermission('settings.email_templates'), validate({ body: TestEmailBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof TestEmailBody>;
   res.json(await sendTestThread({ templates: await loadTemplates(), template: b.template, to: b.to ?? req.user!.email, gstRate: await getGstRate() }));
+});
+
+/* ---------- Step 7a: account emails (invite, reset password, password changed). Global, not per OEM. ---------- */
+
+const AccountTemplate = z.object({ subject: z.string().trim().min(1, 'Required').max(150), body: z.string().trim().min(1, 'Required').max(5000) }).strict();
+const AccountEmailsBody = z.object({ INVITE: AccountTemplate, RESET: AccountTemplate, PASSWORD_CHANGED: AccountTemplate }).strict();
+
+settingsRouter.get('/account-emails', requirePermission('settings.email_templates'), validate({ query: none }), async (_req, res) => {
+  const { templates } = await loadAccountTemplates();
+  res.json({ templates, defaults: DEFAULT_ACCOUNT_TEMPLATES, placeholders: ACCOUNT_PLACEHOLDERS, appName: APP_NAME });
+});
+
+/** Saved as one versioned setting (settings_history + audit). The link placeholder must stay in invite and reset. */
+settingsRouter.put('/account-emails', requirePermission('settings.email_templates'), validate({ body: AccountEmailsBody, query: none }), async (req, res) => {
+  const b = req.body as z.infer<typeof AccountEmailsBody>;
+  const bad: Record<string, string[]> = {};
+  for (const [k, t] of Object.entries(b)) {
+    const unknown = unknownAccountPlaceholders(`${t.subject} ${t.body}`);
+    if (unknown.length) bad[k] = [`Unknown placeholders: ${unknown.map((u) => `{${u}}`).join(', ')}`];
+    else if (k !== 'PASSWORD_CHANGED' && !t.body.includes('{link}')) bad[k] = ['The body must contain {link}'];
+  }
+  if (Object.keys(bad).length) throw new HttpError(422, 'INVALID_TEMPLATE', 'Fix the account email templates', bad);
+  await prisma.$transaction((tx) => saveSettings(tx, { [ACCOUNT_EMAIL_SETTING]: b }, req.user!, req.ip, 'account_email_templates'));
+  res.json({ templates: (await loadAccountTemplates()).templates });
 });

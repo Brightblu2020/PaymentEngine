@@ -66,7 +66,7 @@ describe('one thread per booking', () => {
     let b = await prisma.booking.findFirstOrThrow({ where: { oemBookingId: B } });
     const root = b.emailThreadRootMessageId!;
     expect(root).toBeTruthy();
-    expect(b.emailThreadSubject).toBe(`Payment request – Booking ${B} – BrightBlu`); // placeholders render
+    expect(b.emailThreadSubject).toBe(`Payment request – Booking ${B} – BRIGHTBLU`); // placeholders render
 
     await pay(survey, 'pay_thread_survey');
     const kit = await sendRequest(B, 'INSTALLATION_KIT');

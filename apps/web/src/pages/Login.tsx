@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Button, Icon, Input } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -8,7 +8,7 @@ export function Login() {
   const { user, login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => (location.state as { email?: string } | null)?.email ?? '');
   const [password, setPassword] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -70,12 +70,12 @@ export function Login() {
           <div className="flex flex-col items-center text-center">
             <div className="relative mb-5 group">
               <div className="absolute inset-0 rounded-full bg-secondary blur-md opacity-40 group-hover:opacity-75 transition-opacity duration-300" />
-              <img alt="BrightBlu" src="/brightblu-mark.svg" className="relative w-16 h-16 rounded-xl shadow-md" />
+              <img alt="BRIGHTBLU" src="/brightblu-mark.svg" className="relative w-16 h-16 rounded-xl shadow-md" />
             </div>
             <div className="flex items-center gap-2 mb-2">
               <span className="font-headline-sm text-headline-sm font-bold tracking-tight text-white">BRIGHTBLU</span>
               <span className="px-2 py-0.5 rounded-full bg-primary-container/20 text-bb-blue-bright font-label-caps text-label-caps uppercase">
-                Payment Engine
+                BLUOps Payments Engine
               </span>
             </div>
             <h1 className="font-headline-md text-headline-md text-white mb-1">EV Charging Operations</h1>
@@ -127,9 +127,14 @@ export function Login() {
                 </button>
               }
             />
+            <div className="flex justify-end -mt-2">
+              <Link to="/forgot-password" className="font-label-ui text-label-ui text-bb-blue-bright hover:underline">
+                Forgot password?
+              </Link>
+            </div>
             <div className="pt-2">
               <Button type="submit" variant="primary" size="lg" iconRight="arrow_forward" disabled={busy || !email || !password}>
-                {busy ? 'Signing in…' : 'Sign In to Payment Engine'}
+                {busy ? 'Signing in…' : 'Sign In to BLUOps Payments Engine'}
               </Button>
             </div>
           </form>
@@ -146,7 +151,7 @@ export function Login() {
         </div>
 
         <footer className="relative mt-8 text-center font-data-mono text-data-mono text-outline">
-          © BrightBlu Charging Private Limited. Internal use only.
+          © BRIGHTBLU Charging Private Limited. Internal use only.
         </footer>
       </div>
     </main>

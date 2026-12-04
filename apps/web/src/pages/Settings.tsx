@@ -10,6 +10,7 @@ import { EmailSettings, type EmailData } from './EmailSettings';
 import { GstCompany, type CompanyData } from './GstCompany';
 import { Oems } from './Oems';
 import { UsersAccess } from './UsersAccess';
+import { AccountEmails } from './AccountEmails';
 import { useAuth } from '../lib/auth';
 
 type Data = {
@@ -125,7 +126,7 @@ export function Settings() {
             <Icon name="admin_panel_settings" className="text-xs" /> ADMIN ONLY • EVERY CHANGE IS VERSIONED AND AUDITED
           </span>
         }
-        subtitle="BrightBlu-wide settings. Open an OEM for its pricing, invoice numbering, email templates, dealers, SKUs and users."
+        subtitle="BRIGHTBLU-wide settings. Open an OEM for its pricing, invoice numbering, email templates, dealers, SKUs and users."
       />
 
       <div className="flex flex-wrap gap-1.5" role="tablist">
@@ -155,6 +156,7 @@ export function Settings() {
             <Icon name="info" className="text-base" /> These are the starting copies for a new OEM. Emails are always sent with the booking's OEM templates (OEMs → [OEM] → Email templates).
           </p>
           <EmailSettings email={data.email} onSaved={load} />
+          <AccountEmails />
         </>
       )}
       {tab === 'system' && <ZohoHealth />}

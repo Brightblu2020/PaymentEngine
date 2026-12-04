@@ -7,6 +7,7 @@ import { formatDateTime } from '../lib/format';
 import { navFor } from '../lib/nav';
 import { useOem } from '../lib/oem';
 import { UserDialog, type UserRow } from './UserAccess';
+import { AccountActions, InviteStateChip, type InviteState } from '../components/accounts';
 
 /*
  * Settings → Users & access (needs settings.users, Step 5i). Users of every org type with filters; per user
@@ -22,6 +23,10 @@ type ListUser = {
   role: Role;
   orgType: OrgType;
   active: boolean;
+  status: 'INVITED' | 'ACTIVE' | 'DISABLED';
+  inviteState: InviteState;
+  phone: string | null;
+  designation: string | null;
   lastLoginAt: string | null;
   oems: { id: string; name: string }[];
   oem: { id: string; name: string } | null;
@@ -42,7 +47,7 @@ const SOURCE: Record<Source, { text: string; tone: 'info' | 'success' | 'danger'
   NONE: { text: 'Off', tone: 'muted' },
 };
 const errText = (e: unknown, fallback: string) => (e instanceof ApiError || e instanceof Error ? e.message : fallback);
-const orgLabel = (u: ListUser) => (u.orgType === 'DEALER' ? `${u.dealer?.name ?? 'Dealer'} (${u.oem?.name ?? ''})` : u.orgType === 'OEM' ? (u.oem?.name ?? 'OEM') : 'BrightBlu');
+const orgLabel = (u: ListUser) => (u.orgType === 'DEALER' ? `${u.dealer?.name ?? 'Dealer'} (${u.oem?.name ?? ''})` : u.orgType === 'OEM' ? (u.oem?.name ?? 'OEM') : 'BRIGHTBLU');
 const byModule = <T extends { module: string }>(rows: T[]) => rows.reduce<Record<string, T[]>>((acc, r) => ((acc[r.module] ??= []).push(r), acc), {});
 
 export function UsersAccess() {
@@ -78,6 +83,7 @@ function UsersTab() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [access, setAccess] = useState<ListUser | null>(null);
   const [edit, setEdit] = useState<UserRow | 'new' | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => {
     const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v));
@@ -89,6 +95,18 @@ function UsersTab() {
     const t = setTimeout(load, 200);
     return () => clearTimeout(t);
   }, [load]);
+  const run = async (fn: () => Promise<unknown>, ok: string) => {
+    setBusy(true);
+    try {
+      await fn();
+      setMsg({ ok: true, text: ok });
+      load();
+    } catch (e) {
+      setMsg({ ok: false, text: errText(e, 'Failed') });
+    } finally {
+      setBusy(false);
+    }
+  };
   useEffect(() => {
     if (!f.oemId) return setDealers([]);
     api<{ items: { id: string; name: string; dealerCode: string }[] }>(`/dealer-master?oemId=${f.oemId}`)
@@ -104,14 +122,14 @@ function UsersTab() {
         subtitle="BRIGHTBLU, OEM AND DEALER USERS • OPEN A USER FOR THEIR ACCESS • EVERY CHANGE IS AUDITED"
         aside={
           <Button variant="primary" icon="person_add" onClick={() => setEdit('new')}>
-            Invite BrightBlu user
+            Add user
           </Button>
         }
       />
       <div className="px-space-md pt-space-sm grid grid-cols-2 md:grid-cols-5 gap-space-sm">
         <Select aria-label="Org type" value={f.orgType} onChange={(e) => setF({ ...f, orgType: e.target.value })}>
           <option value="ALL">All org types</option>
-          <option value="BRIGHTBLU">BrightBlu</option>
+          <option value="BRIGHTBLU">BRIGHTBLU</option>
           <option value="OEM">OEM</option>
           <option value="DEALER">Dealer</option>
         </Select>
@@ -143,6 +161,7 @@ function UsersTab() {
               <div className="flex flex-col">
                 <span className="font-label-ui text-label-ui text-on-surface">{u.name}</span>
                 <span className="font-data-mono text-data-mono text-on-surface-variant">{u.email}</span>
+                {(u.designation || u.phone) && <span className="font-body-sm text-body-sm text-outline">{[u.designation, u.phone ? `+91 ${u.phone}` : null].filter(Boolean).join(' • ')}</span>}
               </div>
             </Td>
             <Td>
@@ -151,15 +170,14 @@ function UsersTab() {
             </Td>
             <Td><RoleBadge role={u.role} /></Td>
             <Td align="right" className="font-data-mono text-data-mono">{u.overrides || '—'}</Td>
-            <Td><StatusChip tone={u.active ? 'success' : 'muted'}>{u.active ? 'Active' : 'Inactive'}</StatusChip></Td>
+            <Td><InviteStateChip user={u} /></Td>
             <Td className="font-data-mono text-data-mono text-on-surface-variant">{u.lastLoginAt ? formatDateTime(u.lastLoginAt) : '—'}</Td>
             <Td align="right">
-              <div className="flex justify-end gap-1">
-                {u.orgType === 'BRIGHTBLU' && (
-                  <Button size="sm" variant="ghost" icon="tune" onClick={() => setEdit({ id: u.id, name: u.name, email: u.email, role: u.role as UserRow['role'], active: u.active, lastLoginAt: u.lastLoginAt, oems: u.oems })}>
-                    Edit
-                  </Button>
-                )}
+              <div className="flex justify-end gap-1 flex-wrap">
+                <Button size="sm" variant="ghost" icon="tune" onClick={() => setEdit({ id: u.id, name: u.name, email: u.email, role: u.role, orgType: u.orgType, phone: u.phone, designation: u.designation, oems: u.oems })}>
+                  Edit
+                </Button>
+                <AccountActions user={u} self={u.id === me?.id} busy={busy} run={run} />
                 <Button size="sm" variant="soft" icon="admin_panel_settings" onClick={() => setAccess(u)}>
                   Access
                 </Button>

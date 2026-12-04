@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // In-memory stand-in for Prisma so tests run without a database.
 const db = vi.hoisted(() => ({
-  users: [] as Array<{ id: string; email: string; name: string; role: string; passwordHash: string; active: boolean; orgType: string; oemId: string | null }>,
+  users: [] as Array<{ id: string; email: string; name: string; role: string; passwordHash: string; active: boolean; orgType: string; oemId: string | null; status?: string; sessionVersion?: number; isService?: boolean; failedLoginCount?: number }>,
   audit: [] as unknown[],
 }));
 
@@ -61,8 +61,8 @@ beforeEach(async () => {
   const hash = await bcrypt.hash(PASSWORD, 4);
   db.audit.length = 0;
   db.users = [
-    { id: '00000000-0000-0000-0000-000000000001', email: 'admin@brightblu.com', name: 'Admin', role: 'ADMIN', passwordHash: hash, active: true, orgType: 'BRIGHTBLU', oemId: null },
-    { id: '00000000-0000-0000-0000-000000000004', email: 'accountant@brightblu.com', name: 'Accountant', role: 'ACCOUNTANT', passwordHash: hash, active: true, orgType: 'BRIGHTBLU', oemId: null },
+    { id: '00000000-0000-0000-0000-000000000001', email: 'admin@brightblu.com', name: 'Admin', role: 'ADMIN', passwordHash: hash, active: true, orgType: 'BRIGHTBLU', oemId: null, status: 'ACTIVE', sessionVersion: 1, isService: false, failedLoginCount: 0 },
+    { id: '00000000-0000-0000-0000-000000000004', email: 'accountant@brightblu.com', name: 'Accountant', role: 'ACCOUNTANT', passwordHash: hash, active: true, orgType: 'BRIGHTBLU', oemId: null, status: 'ACTIVE', sessionVersion: 1, isService: false, failedLoginCount: 0 },
     { id: '00000000-0000-0000-0000-000000000009', email: 'inactive@brightblu.com', name: 'Inactive', role: 'OPERATIONS', passwordHash: hash, active: false, orgType: 'BRIGHTBLU', oemId: null },
   ];
 });

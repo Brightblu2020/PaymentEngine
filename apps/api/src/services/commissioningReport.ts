@@ -49,7 +49,7 @@ async function renderReportPdf(id: string, reportNumber: string, completedAt: Da
 
   // Header (same text header as the invoice PDF).
   doc.fontSize(18).text('CHARGER COMMISSIONING REPORT', { align: 'right' }).moveDown(0.2);
-  doc.fontSize(12).text(company.tradeName || company.legalName || 'BrightBlu Charging Private Limited').fontSize(10);
+  doc.fontSize(12).text(company.tradeName || company.legalName || 'BRIGHTBLU Charging Private Limited').fontSize(10);
   if (company.gstin) doc.text(`GSTIN: ${company.gstin}`);
   if (company.address) doc.text([company.address, company.city, company.pincode].filter(Boolean).join(', '));
   doc.moveDown(0.5).text(`Report number: ${reportNumber}`).text(`Date: ${istFormat(completedAt, false)}`).moveDown();

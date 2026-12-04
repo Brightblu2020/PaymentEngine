@@ -5,7 +5,13 @@ const EnvSchema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
   DATABASE_URL: z.string().min(1),
   JWT_SECRET: z.string().min(16, 'JWT_SECRET must be at least 16 characters'),
-  AUTH_MODE: z.enum(['test']).default('test'),
+  // password: email + password against users.password_hash (normal). test: same login, and the seed may give
+  // users TEST_USER_PASSWORD; refused in production.
+  AUTH_MODE: z.enum(['password', 'test']).default('password'),
+  // Public address of the web app, used in invite and reset links (no trailing slash).
+  APP_BASE_URL: z.string().url().default('http://localhost:5173'),
+  // Sender of account emails (invite, reset, password changed). Default: the accounts address.
+  AUTH_EMAIL_FROM: z.string().optional().default(''),
   CORS_ORIGIN: z.string().min(1),
 
   // Razorpay. "mock" never calls Razorpay; "test"/"live" need the three keys below.
@@ -20,7 +26,7 @@ const EnvSchema = z.object({
   // Email. "json" builds messages without sending (tests).
   EMAIL_TRANSPORT: z.enum(['smtp', 'json']).default('smtp'),
   // Dealer emails come from the accounts address, and replies go back to it (Step 6a).
-  ACCOUNTS_FROM: z.string().min(3).default('BrightBlu Accounts <accounts.receivable@brightblu.com>'),
+  ACCOUNTS_FROM: z.string().min(3).default('BRIGHTBLU Accounts <accounts.receivable@brightblu.com>'),
   SMTP_HOST: z.string().default('localhost'),
   SMTP_PORT: z.coerce.number().int().positive().default(1025),
   SMTP_SECURE: z.enum(['true', 'false']).default('false'),
@@ -50,6 +56,9 @@ const parsed = EnvSchema.superRefine((v, ctx) => {
     for (const k of ['ZOHO_CLIENT_ID', 'ZOHO_CLIENT_SECRET', 'ZOHO_REFRESH_TOKEN', 'ZOHO_ORG_ID'] as const) {
       if (!v[k]) ctx.addIssue({ code: 'custom', path: [k], message: `${k} is required when ZOHO_MODE=${v.ZOHO_MODE}` });
     }
+  }
+  if (v.NODE_ENV === 'production' && v.AUTH_MODE === 'test') {
+    ctx.addIssue({ code: 'custom', path: ['AUTH_MODE'], message: 'AUTH_MODE=test is not allowed when NODE_ENV=production; use AUTH_MODE=password' });
   }
   if (v.NODE_ENV === 'production' && v.MOBILE_APP_KEY.length < 32) {
     ctx.addIssue({ code: 'custom', path: ['MOBILE_APP_KEY'], message: 'MOBILE_APP_KEY is required in production and must be at least 32 characters' });

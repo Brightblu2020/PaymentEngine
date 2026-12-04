@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AccountActions, AccountFields, accountBody, accountErrors, emptyAccount, InviteStateChip, invitedText, type AccountForm, type AccountUser } from '../components/accounts';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Dialog } from '../components/payments';
 import { Button, Card, CardHeader, EmptyState, Icon, Input, Select, StatusChip, Table, Td, Th, Tr, cx } from '../components/ui';
@@ -645,13 +646,14 @@ function SkusTab({ oem, onChanged }: { oem: Oem; onChanged: () => void }) {
   );
 }
 
-type OemUser = { id: string; email: string; name: string; role: string; active: boolean; lastLoginAt: string | null; createdAt: string };
+type OemUser = AccountUser & { role: string; lastLoginAt: string | null; createdAt: string };
 
 /** OEM settings → Users: the OEM's read-only users (OEM_USER), managed only by the BrightBlu Admin. */
 function UsersTab({ oem }: { oem: Oem }) {
   const [items, setItems] = useState<OemUser[] | null>(null);
   const [inviting, setInviting] = useState(false);
-  const [f, setF] = useState({ email: '', name: '' });
+  const [f, setF] = useState<AccountForm>(emptyAccount);
+  const [tried, setTried] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => {
@@ -705,6 +707,7 @@ function UsersTab({ oem }: { oem: Oem }) {
               <div className="flex flex-col">
                 <span className="font-label-ui text-label-ui text-on-surface">{u.name}</span>
                 <span className="font-data-mono text-data-mono text-on-surface-variant">{u.email}</span>
+                {(u.designation || u.phone) && <span className="font-body-sm text-body-sm text-outline">{[u.designation, u.phone ? `+91 ${u.phone}` : null].filter(Boolean).join(' • ')}</span>}
               </div>
             </Td>
             <Td>
@@ -712,12 +715,12 @@ function UsersTab({ oem }: { oem: Oem }) {
             </Td>
             <Td className="font-data-mono text-data-mono text-on-surface-variant">{u.lastLoginAt ? formatDateTime(u.lastLoginAt) : '—'}</Td>
             <Td>
-              <StatusChip tone={u.active ? 'success' : 'muted'}>{u.active ? 'Active' : 'Inactive'}</StatusChip>
+              <InviteStateChip user={u} />
             </Td>
             <Td align="right">
-              <Button size="sm" variant="soft" disabled={busy} onClick={() => run(() => api(`/oems/${oem.id}/users/${u.id}`, { method: 'PATCH', body: JSON.stringify({ active: !u.active }) }), `${u.name} is now ${u.active ? 'inactive' : 'active'}.`)}>
-                {u.active ? 'Deactivate' : 'Activate'}
-              </Button>
+              <div className="flex justify-end gap-1 flex-wrap">
+                <AccountActions user={u} busy={busy} run={run} />
+              </div>
             </Td>
           </Tr>
         ))}
@@ -733,22 +736,26 @@ function UsersTab({ oem }: { oem: Oem }) {
               </Button>
               <Button
                 variant="primary"
-                disabled={busy || !f.email.trim() || !f.name.trim()}
+                disabled={busy}
                 onClick={async () => {
-                  if (await run(() => api(`/oems/${oem.id}/users`, { method: 'POST', body: JSON.stringify({ email: f.email.trim(), name: f.name.trim() }) }), `${f.name.trim()} invited. In test mode they sign in with the test password.`)) {
+                  setTried(true);
+                  if (Object.keys(accountErrors(f)).length) return;
+                  let sent: { inviteEmail?: 'SENT' | 'FAILED' } = {};
+                  if (await run(async () => { sent = await api(`/oems/${oem.id}/users`, { method: 'POST', body: JSON.stringify(accountBody(f)) }); }, '')) {
+                    setMsg({ ok: true, text: invitedText(f.name.trim(), sent) });
                     setInviting(false);
-                    setF({ email: '', name: '' });
+                    setF(emptyAccount);
+                    setTried(false);
                   }
                 }}
               >
-                Invite
+                Send invite
               </Button>
             </>
           }
         >
           <div className="flex flex-col gap-space-md">
-            <Input id="ouEmail" label="Email" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} placeholder={`name@${oem.code.toLowerCase()}.example`} />
-            <Input id="ouName" label="Name" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+            <AccountFields f={f} set={setF} idPrefix="ou" showErrors={tried} />
             <p className="font-body-sm text-body-sm text-on-surface-variant">The user gets read-only access to {oem.name} only. They cannot create bookings, send requests, refund, or change settings.</p>
           </div>
         </Dialog>

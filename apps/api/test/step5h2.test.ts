@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/db.js';
 import { getEmailSender, LOGO_CID, setEmailSender, type EmailSender, type OutgoingEmail } from '../src/services/email.js';
-import { createDealer, HONDA_OEM_ID, resetDb, seedPricing, userWithCookie } from './helpers.js';
+import { createDealer, HONDA_OEM_ID, resetDb, seedPricing, userWithCookie, acceptInvite, INVITED_PASSWORD } from './helpers.js';
 
 const app = createApp();
 const sent: (OutgoingEmail & { messageId: string })[] = [];
@@ -82,14 +82,15 @@ describe('email templates per OEM', () => {
 describe('users', () => {
   let oemUserId = '';
   it('only the BrightBlu Admin creates OEM users; they sign in read-only', async () => {
-    const body = { email: 'Ravi@Honda.example', name: 'Ravi (Honda)' };
+    const body = { email: 'Ravi@Honda.example', name: 'Ravi (Honda)', phone: '9820011122', designation: 'Regional Manager' };
     expect((await request(app).post(`/api/v1/oems/${HONDA_OEM_ID}/users`).set('Cookie', as('MANAGER')).send(body)).status).toBe(403);
     const r = await request(app).post(`/api/v1/oems/${HONDA_OEM_ID}/users`).set('Cookie', as('ADMIN')).send(body);
     expect(r.status).toBe(201);
-    expect(r.body).toMatchObject({ email: 'ravi@honda.example', role: 'OEM_USER', orgType: 'OEM', oemId: HONDA_OEM_ID, active: true });
+    expect(r.body).toMatchObject({ email: 'ravi@honda.example', role: 'OEM_USER', orgType: 'OEM', oemId: HONDA_OEM_ID, active: true, status: 'INVITED' });
     oemUserId = r.body.id;
     expect((await request(app).post(`/api/v1/oems/${HONDA_OEM_ID}/users`).set('Cookie', as('ADMIN')).send(body)).status).toBe(409);
-    const login = await request(app).post('/api/v1/auth/login').send({ email: 'ravi@honda.example', password: PASSWORD });
+    await acceptInvite(app, 'ravi@honda.example');
+    const login = await request(app).post('/api/v1/auth/login').send({ email: 'ravi@honda.example', password: INVITED_PASSWORD });
     expect(login.status).toBe(200);
     const cookie = login.headers['set-cookie'] as unknown as string[];
     expect((await request(app).post(`/api/v1/oems/${HONDA_OEM_ID}/users`).set('Cookie', cookie).send({ email: 'x@honda.example', name: 'X' })).body.error.code).toBe('READ_ONLY');
@@ -98,7 +99,7 @@ describe('users', () => {
 
   it('a deactivated OEM user cannot sign in; changes are audited', async () => {
     await request(app).patch(`/api/v1/oems/${HONDA_OEM_ID}/users/${oemUserId}`).set('Cookie', as('ADMIN')).send({ active: false }).expect(200);
-    const login = await request(app).post('/api/v1/auth/login').send({ email: 'ravi@honda.example', password: PASSWORD });
+    const login = await request(app).post('/api/v1/auth/login').send({ email: 'ravi@honda.example', password: INVITED_PASSWORD });
     expect(login.status).toBe(403);
     expect(login.body.error.code).toBe('USER_INACTIVE');
     const actions = (await prisma.auditLog.findMany({ where: { entityId: oemUserId }, select: { action: true } })).map((a) => a.action);
@@ -107,10 +108,11 @@ describe('users', () => {
   });
 
   it('the Admin invites BrightBlu users with a role and OEM restriction; the list has BrightBlu users only', async () => {
-    const r = await request(app).post('/api/v1/users').set('Cookie', as('ADMIN')).send({ email: 'neha@brightblu.test', name: 'Neha', role: 'MANAGER', oemIds: [HONDA_OEM_ID] });
+    const r = await request(app).post('/api/v1/users').set('Cookie', as('ADMIN')).send({ email: 'neha@brightblu.test', name: 'Neha', phone: '9820011133', designation: 'Ops Manager', role: 'MANAGER', oemIds: [HONDA_OEM_ID] });
     expect(r.status).toBe(201);
     expect(r.body).toMatchObject({ role: 'MANAGER', orgType: 'BRIGHTBLU' });
     const list = await request(app).get('/api/v1/users').set('Cookie', as('ADMIN'));
+    expect(list.body.items.find((u: { id: string }) => u.id === r.body.id)).toMatchObject({ status: 'INVITED', inviteState: 'INVITED', phone: '9820011133', designation: 'Ops Manager' });
     expect(list.body.items.every((u: { orgType: string }) => u.orgType === 'BRIGHTBLU')).toBe(true);
     expect(list.body.items.find((u: { id: string }) => u.id === r.body.id).oems.map((o: { id: string }) => o.id)).toEqual([HONDA_OEM_ID]);
     await request(app).patch(`/api/v1/users/${r.body.id}`).set('Cookie', as('ADMIN')).send({ role: 'OPERATIONS' }).expect(200);

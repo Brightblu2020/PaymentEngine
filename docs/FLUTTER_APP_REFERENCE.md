@@ -1,6 +1,6 @@
-# BrightBlu Payment Engine: reference for planning the Tata Power commissioning app
+# BLUOps Payments Engine: reference for planning the Tata Power commissioning app
 
-This document describes the **existing BrightBlu Payment Engine** (web app + API + PostgreSQL database). It is meant to be uploaded to a separate planning conversation for a **new Flutter app**. Tata Power technicians will use that app while commissioning (installing and starting up) Honda EV home chargers. The new app will use **this same database** to look up booking IDs.
+This document describes the **existing BLUOps Payments Engine** (web app + API + PostgreSQL database). It is meant to be uploaded to a separate planning conversation for a **new Flutter app**. Tata Power technicians will use that app while commissioning (installing and starting up) Honda EV home chargers. The new app will use **this same database** to look up booking IDs.
 
 Everything below reflects the system as built (status: late November 2026). Section 9 lists the open questions the new app's plan must answer.
 
@@ -8,13 +8,13 @@ Everything below reflects the system as built (status: late November 2026). Sect
 
 ## 1. What the existing system does
 
-- An internal web app for BrightBlu to collect **two payments per Honda EV home-charger booking** from Honda dealerships:
+- An internal web app for BRIGHTBLU to collect **two payments per Honda EV home-charger booking** from Honda dealerships:
   1. **Survey** payment (site survey), then
   2. **Installation Kit** payment (charger + installation kit).
 - The kit payment is **locked until the survey is paid** (the "interlock", enforced in the backend in a DB transaction).
 - Payments go through **Razorpay** (payment link or UPI QR). Webhooks confirm them, and a 15-min poller plus a nightly reconciliation catch missed webhooks.
 - After payment, background jobs create the **tax invoice** (number `BB/HD/{FY}/{SEQ:4}`, e.g. `BB/HD/26-27/0001`), save the PDF and email a receipt. The invoice is billed to the dealer (B2B, GSTIN). Zoho Books integration is planned (Step 4, parked).
-- Bookings are entered by hand by the BrightBlu team. **Tata Power CRM may later push bookings through the API** (`bookings.source = 'API'`).
+- Bookings are entered by hand by the BRIGHTBLU team. **Tata Power CRM may later push bookings through the API** (`bookings.source = 'API'`).
 - Dealers get every email for a booking in **one email thread** from a no-reply address.
 
 ### Where commissioning fits
@@ -64,7 +64,7 @@ A booking is ready for installation/commissioning when its **Installation Kit st
 
 ## 4. Roles and access today
 
-Current users are BrightBlu staff with one role each (`users.role`):
+Current users are BRIGHTBLU staff with one role each (`users.role`):
 
 | Action | ADMIN | MANAGER | OPERATIONS | ACCOUNTANT |
 |---|---|---|---|---|
@@ -116,7 +116,7 @@ All endpoints use JSON, zod validation and a central error format: `{ "error": {
 ## 6. How the new Flutter app should connect (guidance from the existing design)
 
 - **Do not let the mobile app connect to PostgreSQL directly.** The database is on a private droplet, and every write must go through the audit trail and business rules (interlock, statuses). The Flutter app should call the API: either new endpoints in this same API, or a separate service that uses the same DB through the same Prisma schema and rules.
-- **Booking lookup by ID** already exists as `GET /bookings/:id`. It returns more than a technician needs (payments, refunds, GST, timeline), and only for BrightBlu roles. A slimmer, role-checked endpoint for the commissioning app is likely needed.
+- **Booking lookup by ID** already exists as `GET /bookings/:id`. It returns more than a technician needs (payments, refunds, GST, timeline), and only for BRIGHTBLU roles. A slimmer, role-checked endpoint for the commissioning app is likely needed.
 - **Gate commissioning on the kit stage**: only bookings whose `INSTALLATION_KIT` status is `INITIATE_INSTALLATION` should be ready to commission (to be confirmed in planning).
 - **New data belongs in new tables.** For example a `commissionings` table linked to `bookings.booking_id`, with technician, dates, charger serial, photos and sign-off, plus its own migration and audit actions. Do not reuse payment tables.
 - **Files** (photos, signatures) need a storage decision: the droplet disk behind the API, as invoices do today, or object storage.
@@ -544,7 +544,7 @@ Relations / constraints: `dealerId` → `Dealer.id` · `bookingId` → `Booking.
 
 These are **not decided yet**. The planning conversation should answer them.
 
-1. **Users and login:** who uses the app (Tata Power technicians, supervisors, BrightBlu staff)? Does it use Firebase Auth (planned for the web app too)? Which new role(s), e.g. `TATA_POWER_TECHNICIAN`?
+1. **Users and login:** who uses the app (Tata Power technicians, supervisors, BRIGHTBLU staff)? Does it use Firebase Auth (planned for the web app too)? Which new role(s), e.g. `TATA_POWER_TECHNICIAN`?
 2. **What a technician may see:** only bookings assigned to them / their region, or any booking by ID? Which customer details can they see (phone, address)?
 3. **Readiness rule:** can commissioning start only when the kit stage is `INITIATE_INSTALLATION`? What happens if a refund later re-locks the kit?
 4. **Commissioning data:** which fields are needed (charger serial, installation date, photos, earthing/load readings, customer sign-off, OTP)? Must anything be written back to the booking or shown in the web app?

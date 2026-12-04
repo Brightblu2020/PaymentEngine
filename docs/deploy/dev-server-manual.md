@@ -10,7 +10,7 @@ common problems. The one-time server setup is in [dev-server.md](dev-server.md).
 | App | https://64.227.172.247.sslip.io | Test data only |
 | Emails | https://64.227.172.247.sslip.io/mailpit | Every email stops here. Nothing reaches a real dealer. |
 | Payments | Razorpay **test mode** | No real money moves |
-| Accounting | Zoho Books **test organisation** (Intensera) | Never BrightBlu's live Zoho org |
+| Accounting | Zoho Books **test organisation** (Intensera) | Never BRIGHTBLU's live Zoho org |
 | Code | `dev` branch on GitHub | Every push deploys automatically |
 
 Rules:

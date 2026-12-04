@@ -1,4 +1,6 @@
-# BrightBlu Payment Engine v0.1 – project context
+# BLUOps Payments Engine v0.1 – project context
+
+Shown name: **BLUOps Payments Engine**; the company in display text is **BRIGHTBLU** (Step 7a). Email addresses, domains, code names, env vars and DB names keep `brightblu`.
 
 Token budget is limited: read only the files you need, don't print whole files back, keep summaries short.
 
@@ -14,7 +16,7 @@ Bookings are entered by hand by our team (one at a time, no bulk upload). Later,
 - Firebase Firestore = backup copy of every record (added in a later step, via an outbox).
 - Web app and invoice PDFs are served only from the droplet.
 
-## Roles (test logins now, Firebase Auth later behind the same AuthProvider interface)
+## Roles (password login with invites since Step 7a; Firebase Auth later behind the same AuthProvider interface)
 Since Step 5i the table below is only the **default** permissions of each role (see "Permissions" in Step 5i); an Admin can change role defaults and give or take single permissions per user.
 admin@ / manager@ / operations@ / accountant@brightblu.com and oemuser.honda@ / oemuser.hyundai@brightblu.com, password from TEST_USER_PASSWORD.
 | Action | Admin | Manager | Ops | Accountant | OEM user |
@@ -55,7 +57,7 @@ Accountant sees only Dashboard, Invoices, Accounts, Settlements, Reports, Paymen
 
 ## OEM-specific settings, organisations, OEM-owned dealers (Step 5h)
 - **Global settings** (Admin): OEMs (list, create → setup wizard, unlock, suspend), Company & GST (GST rate only), Charger SKU master, BrightBlu users, default email templates (only copied into new OEMs, never sent), System (read source). **OEM settings** (`/settings/oems/:id`): Profile · Pricing · Email templates · Dealers · Charger SKUs · Users. The new-OEM wizard walks the same steps, then the unlock checklist.
-- **Users** have `org_type` BRIGHTBLU / OEM / DEALER. BrightBlu roles unchanged. **OEM_USER**: read-only, exactly their own OEM (no switcher; top bar shows their OEM). **OEM_ADMIN is on hold** (enum only; login 403 "role not enabled"); its work (OEM users, OEM settings) is done by the BrightBlu ADMIN. DEALER_USER: enum + `dealer_id` only, login refused. Test-mode "invite" = create the user with TEST_USER_PASSWORD. Every user/access change is audited.
+- **Users** have `org_type` BRIGHTBLU / OEM / DEALER. BrightBlu roles unchanged. **OEM_USER**: read-only, exactly their own OEM (no switcher; top bar shows their OEM). **OEM_ADMIN is on hold** (enum only; login 403 "role not enabled"); its work (OEM users, OEM settings) is done by the BrightBlu ADMIN. DEALER_USER: enum + `dealer_id` only, login refused. Users are invited by email (Step 7a). Every user/access change is audited.
 - **Central access scope** (`lib/db.ts`): requireAuth runs each request in an AsyncLocalStorage store; a Prisma client extension adds `oem_id IN allowed` to every query on bookings, stages, requests, payments, zoho documents, refunds, dealers, follow-ups, commissionings, dealer imports. Code outside a request (jobs, webhooks, poller, mobile app) is unscoped; `unscoped()` is for access checks (another OEM → 403, missing → 404). Raw SQL must use `scopeSql()`. Non-BrightBlu users get 403 READ_ONLY on every write. `test/step5hGuard.test.ts` calls every GET route as users limited to one OEM and fails on a leak.
 - **Dealers are OEM-owned**: `dealers.oem_id` required, `dealer_code` unique per OEM, the same GSTIN may exist under several OEMs; `oem_dealers` is gone. Bookings reference (dealer_id, oem_id).
 - **Pricing per OEM only** (`oem_pricing`, required to unlock; no global amounts). GST rate and company GST stay global.
@@ -112,7 +114,7 @@ Accountant sees only Dashboard, Invoices, Accounts, Settlements, Reports, Paymen
 - GST 18% on both stages; Admin sets the OEM's amounts and mode (OEM settings → Pricing) and the global rate: INCLUSIVE (default, taxable = amount ÷ 1.18) or EXCLUSIVE (GST on top). Save mode/rate on each request. CGST 9% + SGST 9% if dealer in our state, else IGST 18%. Invoices billed to the dealer (B2B, GSTIN).
 - Document numbers (quote, tax invoice, payment, sales return, credit note) come only from **Zoho Books auto-numbering**. Our own series (BB/HD/26-27/0001) is retired.
 - Zoho PDFs are saved at /var/lib/brightblu-payments/zoho/<type>/<FY>/<zoho_number>.pdf (dev: ./storage/zoho/...) and downloaded only through the API.
-- Emails to dealers come from "BrightBlu Accounts <accounts.receivable@brightblu.com>" (env ACCOUNTS_FROM; display name per OEM) with Reply-To the same address, always to the dealer's current emails. **One email thread per booking**: the first dealer email (normally the Survey request) starts the thread, and its Message-ID and subject are saved on the booking (`email_thread_*`). Every later email replies in it: Survey/Kit requests, resends, failed, cancelled, received, receipt and refund. Each uses In-Reply-To = the thread's last Message-ID, References = root + recent (max 10), Subject = "Re: <thread subject>". All sending goes through `sendBookingEmail()` (services/emailThread.ts), with a per-booking lock. If the invoice is not ready 30 min after payment, "payment received" goes first and the invoice follows in a second reply.
+- Emails to dealers come from "BRIGHTBLU Accounts <accounts.receivable@brightblu.com>" (env ACCOUNTS_FROM; display name per OEM) with Reply-To the same address, always to the dealer's current emails. **One email thread per booking**: the first dealer email (normally the Survey request) starts the thread, and its Message-ID and subject are saved on the booking (`email_thread_*`). Every later email replies in it: Survey/Kit requests, resends, failed, cancelled, received, receipt and refund. Each uses In-Reply-To = the thread's last Message-ID, References = root + recent (max 10), Subject = "Re: <thread subject>". All sending goes through `sendBookingEmail()` (services/emailThread.ts), with a per-booking lock. If the invoice is not ready 30 min after payment, "payment received" goes first and the invoice follows in a second reply.
 - Cancellation email: only on a **manual** cancel ("this link is no longer valid"; the reason is included only when "include reason in email" is ticked). Automatic closes (e.g. a kit link cancelled when the survey is refunded) send no cancellation email.
 - Refund emails: REFUND_PROCESSED is always sent (from the webhook), with the Zoho credit note PDF when ready (Step 6d). "Refund initiated" is sent on approval only when enabled in Settings (off by default). FAILED or REJECTED refunds send no dealer email.
 - Steps after payment run as jobs per payment allocation (tax invoice → Zoho payment entry → save PDF → send receipt) with retries; never lose a payment. Every Zoho create is looked up by reference number first, so a retry never duplicates a document.
@@ -125,6 +127,18 @@ Accountant sees only Dashboard, Invoices, Accounts, Settlements, Reports, Paymen
 - Reuse the shared UI components (Button, Input, Card, KpiTile, StatusChip, Table, Sidebar, TopBar, Banner); don't duplicate styles.
 - Tests: Vitest + supertest for API rules (especially interlock, roles, invoice numbering). They share one `_test` DB and run in a single fork (vitest.config.ts); never run two test commands at once.
 
+## Tata Power partner API v1: FROZEN
+Live on DEV for Tata Power (docs/api/partner-v1.md, Postman collection). **Do not change** without the user's explicit OK: `/api/partner/v1/*` routes, paths, fields, response texts (incl. "BrightBlu will send…"), status codes, `X-API-Key` auth, idempotency; code in `routes/partner.ts`, `src/partner/*`, `services/partnerCases.ts`, `services/apiClients.ts`, `services/bookingCreate.ts`; tables/columns `api_clients`, `api_keys`, `idempotency_keys`, `outbound_webhooks*`, `bookings.case_id / expected_delivery_date / status / cancel* / site_readiness* / api_client_id / source`; migration 20261211100000_partner_api_v1. Each client acts as a non-login service user (`users.is_service`). `test/partnerApi.test.ts` must pass unchanged. Keys: `npm run partner:client -w apps/api`.
+
+## Accounts: invite, set and reset password (Step 7a)
+- `AUTH_MODE=password` (default): email + password against `users.password_hash`. `AUTH_MODE=test` only adds TEST_USER_PASSWORD for seeded users and is refused when NODE_ENV=production. Everything stays behind `AuthProvider` (`auth/passwordProvider.ts`).
+- Users: `status` INVITED / ACTIVE / DISABLED (`active` kept in sync), `phone`, `designation`, `invited_by/at`, `password_set_at`, `failed_login_count`, `locked_until`, `session_version`. Only ACTIVE users sign in; INVITED see "set your password using the link in your invite email"; service users never.
+- Add user (Settings → Users & access for every org type; OEM → Users; Dealer → Users): name, email, 10-digit mobile, designation, role (+ OEM / dealer); no password. → INVITED + invite email. Actions: Resend invite (old link dies), Revoke invite, Edit, Disable/Enable. Disable bumps `session_version` (sessions end on the next request) and revokes open links. Last-admin and self guards apply.
+- `auth_tokens` (INVITE 72 h, RESET 60 min): single use, newest link per type wins, only SHA-256 stored; tokens never in logs, audit or errors. Links: `${APP_BASE_URL}/set-password?token=…` and `/reset-password?token=…`; `GET /auth/link`, `POST /auth/set-password`, `/auth/forgot-password` (same answer for every email; 3 per email and 10 per IP per hour), `/auth/reset-password` (ends every session, "password changed" email).
+- Password: 10+ characters, a letter and a number, not the email; bcrypt cost 12. Login: 5 wrong → locked 15 min (423 ACCOUNT_LOCKED).
+- Account emails (global, Settings → Email → Account emails; `account_email_templates`): Invite, Reset password, Password changed; placeholders {name} {link} {expiry_hours} {expiry_minutes} {app_name} {support_contact}; sender AUTH_EMAIL_FROM or "BRIGHTBLU – BLUOps Payments Engine" at the accounts address; not booking threads.
+- `test/branding.test.ts` fails on "BrightBlu" or "Payment Engine" in UI, email or PDF strings (comments and the frozen partner code are skipped).
+
 ## Build order
 1. Foundation, test login, Login + Dashboard ✅
 2. Bookings list, New booking, Booking detail ✅
@@ -135,4 +149,5 @@ Accountant sees only Dashboard, Invoices, Accounts, Settlements, Reports, Paymen
 5h. OEM-specific settings (Global vs OEM settings, wizard), OEM users (read-only), OEM-owned dealers, central access scope + guard test ✅
 5i. Dealer portal + dealer scope, payment allocations, bulk payment (Razorpay Orders), per-user permissions ✅
 6a–6f. Accounting flow: Zoho foundation, quote with link, tax invoice on payment, refund documents, Razorpay settlements, accounts team view ✅ in mock mode (docs/prompts/00-accounting-plan.md); to verify against the Zoho test org once credentials arrive
-7. Firestore dual write + read-source switch, Firebase Auth, deployment
+7a. Invites with set-password link, forgot password, lockout, rename to BLUOps Payments Engine / BRIGHTBLU ✅
+7. Firestore dual write + read-source switch, Firebase Auth, deployment (DEV server + CI done: docs/deploy/)

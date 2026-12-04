@@ -22,9 +22,9 @@ export function Sidebar() {
     <aside className="fixed left-0 top-0 h-screen w-64 bg-surface-container-low z-50 flex flex-col justify-between overflow-y-auto">
       <div className="flex flex-col">
         <div className="h-16 px-space-md flex items-center gap-space-sm bg-surface-container-lowest">
-          <img alt="BrightBlu" src="/brightblu-mark.svg" className="h-8 w-8" />
+          <img alt="BRIGHTBLU" src="/brightblu-mark.svg" className="h-8 w-8" />
           <div className="flex flex-col min-w-0">
-            <span className="font-label-ui text-label-ui uppercase tracking-wider text-primary truncate">Payment Engine</span>
+            <span className="font-label-ui text-label-ui uppercase tracking-wider text-primary truncate">BLUOps Payments Engine</span>
             <span className="font-label-caps text-label-caps text-secondary-container truncate">{headerOem ? `${headerOem.name} EV` : 'EV CHARGING'} {user.orgType === 'OEM' ? 'VIEW' : user.orgType === 'DEALER' ? 'DEALER' : 'OPERATIONS'}</span>
           </div>
         </div>

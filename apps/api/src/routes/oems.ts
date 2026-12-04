@@ -12,7 +12,8 @@ import { skuView } from '../services/chargerSkus.js';
 import { defaultTemplateRows, loadOemTemplates, PLACEHOLDERS, TEMPLATE_KEYS, TEMPLATE_LABELS, THREAD_STARTERS, IN_THREAD_SUBJECT, unknownPlaceholders, type TemplateKey } from '../services/email.js';
 import { sendTestThread, SUBJECT_WARNING } from '../services/emailThread.js';
 import { getGstRate } from '../services/settings.js';
-import { testPasswordHash, userView } from '../services/users.js';
+import { AccountFields, IndianMobile, userView } from '../services/users.js';
+import { createInvitedUserTx, deliverInvite, LATEST_INVITE, revokeOpenLinks, statusChange } from '../services/accounts.js';
 import { Template } from './settings.js';
 import { INVOICE_CLIENT_CODE_RE, oemChecklist, oemView, openRequestCount } from '../services/oems.js';
 import { assertOemAllowed, getOemScope } from '../services/oemScope.js';
@@ -83,9 +84,10 @@ const OemTestEmailBody = z.object({ template: z.enum(TEMPLATE_KEYS), to: z.strin
 const UserParams = z.object({ id: z.string().uuid(), userId: z.string().uuid() }).strict();
 const DealerParams = z.object({ id: z.string().uuid(), dealerId: z.string().uuid() }).strict();
 const DealerUserParams = DealerParams.extend({ userId: z.string().uuid() }).strict();
-const NewOemUserBody = z.object({ email: z.string().trim().toLowerCase().email().max(200), name: z.string().trim().min(1, 'Required').max(120) }).strict();
+/** Step 7a: name, email, mobile and designation; no password (the user sets it from the invite email). */
+const NewOemUserBody = z.object(AccountFields).strict();
 const OemUserPatch = z
-  .object({ name: z.string().trim().min(1).max(120), active: z.boolean() })
+  .object({ name: z.string().trim().min(1).max(120), phone: IndianMobile, designation: z.string().trim().min(1).max(80), active: z.boolean() })
   .partial()
   .strict()
   .refine((o) => Object.keys(o).length > 0, 'Nothing to update');
@@ -379,22 +381,23 @@ oemRouter.post('/:id/email/test', EMAIL, validate({ params: IdParams, body: OemT
 
 oemRouter.get('/:id/users', USERS, validate({ params: IdParams, query: none }), async (req, res) => {
   const o = await loadOem(String(req.params.id));
-  const users = await prisma.user.findMany({ where: { oemId: o.id, orgType: 'OEM' }, orderBy: [{ active: 'desc' }, { name: 'asc' }] });
+  const users = await prisma.user.findMany({ where: { oemId: o.id, orgType: 'OEM' }, orderBy: [{ active: 'desc' }, { name: 'asc' }], include: LATEST_INVITE });
   res.json({ items: users.map(userView) });
 });
 
-/** "Invite" in test mode = create the user; they sign in with TEST_USER_PASSWORD. OEM_ADMIN is on hold. */
+/** Add an OEM user as INVITED and email the set-password link. OEM_ADMIN is on hold. */
 oemRouter.post('/:id/users', USERS, validate({ params: IdParams, body: NewOemUserBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof NewOemUserBody>;
   const o = await loadOem(String(req.params.id));
-  const passwordHash = await testPasswordHash();
   try {
-    const u = await prisma.$transaction(async (tx) => {
-      const created = await tx.user.create({ data: { email: b.email, name: b.name, role: 'OEM_USER', orgType: 'OEM', oemId: o.id, passwordHash } });
-      await audit(tx, req, 'USER_CREATED', 'user', created.id, null, { email: created.email, name: created.name, role: created.role, orgType: created.orgType, oemId: o.id });
-      return created;
+    const { user, token } = await prisma.$transaction(async (tx) => {
+      const out = await createInvitedUserTx(tx, { ...b, role: 'OEM_USER', orgType: 'OEM', oemId: o.id }, req.user!, req.ip);
+      const c = out.user;
+      await audit(tx, req, 'USER_CREATED', 'user', c.id, null, { email: c.email, name: c.name, phone: c.phone, designation: c.designation, role: c.role, orgType: c.orgType, oemId: o.id, status: c.status });
+      return out;
     });
-    res.status(201).json(userView(u));
+    const inviteEmail = await deliverInvite(user, token, req.user!, req.ip);
+    res.status(201).json({ ...userView(await prisma.user.findUniqueOrThrow({ where: { id: user.id }, include: LATEST_INVITE })), inviteEmail });
   } catch (e) {
     if (isUnique(e)) throw new HttpError(409, 'DUPLICATE_EMAIL', 'A user with this email already exists');
     throw e;
@@ -407,8 +410,11 @@ oemRouter.patch('/:id/users/:userId', USERS, validate({ params: UserParams, body
   const u = await prisma.$transaction(async (tx) => {
     const current = await tx.user.findFirst({ where: { id: String(req.params.userId), oemId, orgType: 'OEM' } });
     if (!current) throw new HttpError(404, 'NOT_FOUND', 'User not found for this OEM');
-    const updated = await tx.user.update({ where: { id: current.id }, data: b });
-    const keys = (['name', 'active'] as const).filter((k) => k in b && current[k] !== updated[k]);
+    const { active, ...fields } = b;
+    const activeChanged = active !== undefined && active !== current.active;
+    const updated = await tx.user.update({ where: { id: current.id }, data: { ...fields, ...(activeChanged ? statusChange(current, active!) : {}) }, include: LATEST_INVITE });
+    if (activeChanged && !active) await revokeOpenLinks(tx, current.id);
+    const keys = (['name', 'phone', 'designation', 'active', 'status'] as const).filter((k) => current[k] !== updated[k]);
     if (keys.length) {
       const action = keys.includes('active') ? (updated.active ? 'USER_ACTIVATED' : 'USER_DEACTIVATED') : 'USER_UPDATED';
       await audit(tx, req, action, 'user', current.id, Object.fromEntries(keys.map((k) => [k, current[k]])), Object.fromEntries(keys.map((k) => [k, updated[k]])));
@@ -428,22 +434,23 @@ async function loadOemDealer(oemId: string, dealerId: string) {
 
 oemRouter.get('/:id/dealers/:dealerId/users', USERS, validate({ params: DealerParams, query: none }), async (req, res) => {
   const d = await loadOemDealer(String(req.params.id), String(req.params.dealerId));
-  const users = await prisma.user.findMany({ where: { dealerId: d.id, orgType: 'DEALER' }, orderBy: [{ active: 'desc' }, { name: 'asc' }] });
+  const users = await prisma.user.findMany({ where: { dealerId: d.id, orgType: 'DEALER' }, orderBy: [{ active: 'desc' }, { name: 'asc' }], include: LATEST_INVITE });
   res.json({ dealer: { id: d.id, name: d.name, dealerCode: d.dealerCode }, items: users.map(userView) });
 });
 
-/** Test-mode "invite" = create the user; they sign in with TEST_USER_PASSWORD and see only this dealer. */
+/** Add a dealer user as INVITED and email the set-password link; they see only this dealer. */
 oemRouter.post('/:id/dealers/:dealerId/users', USERS, validate({ params: DealerParams, body: NewOemUserBody, query: none }), async (req, res) => {
   const b = req.body as z.infer<typeof NewOemUserBody>;
   const d = await loadOemDealer(String(req.params.id), String(req.params.dealerId));
-  const passwordHash = await testPasswordHash();
   try {
-    const u = await prisma.$transaction(async (tx) => {
-      const created = await tx.user.create({ data: { email: b.email, name: b.name, role: 'DEALER_USER', orgType: 'DEALER', oemId: d.oemId, dealerId: d.id, passwordHash } });
-      await audit(tx, req, 'USER_CREATED', 'user', created.id, null, { email: created.email, name: created.name, role: created.role, orgType: created.orgType, oemId: d.oemId, dealerId: d.id });
-      return created;
+    const { user, token } = await prisma.$transaction(async (tx) => {
+      const out = await createInvitedUserTx(tx, { ...b, role: 'DEALER_USER', orgType: 'DEALER', oemId: d.oemId, dealerId: d.id }, req.user!, req.ip);
+      const c = out.user;
+      await audit(tx, req, 'USER_CREATED', 'user', c.id, null, { email: c.email, name: c.name, phone: c.phone, designation: c.designation, role: c.role, orgType: c.orgType, oemId: d.oemId, dealerId: d.id, status: c.status });
+      return out;
     });
-    res.status(201).json(userView(u));
+    const inviteEmail = await deliverInvite(user, token, req.user!, req.ip);
+    res.status(201).json({ ...userView(await prisma.user.findUniqueOrThrow({ where: { id: user.id }, include: LATEST_INVITE })), inviteEmail });
   } catch (e) {
     if (isUnique(e)) throw new HttpError(409, 'DUPLICATE_EMAIL', 'A user with this email already exists');
     throw e;
@@ -456,8 +463,11 @@ oemRouter.patch('/:id/dealers/:dealerId/users/:userId', USERS, validate({ params
   const u = await prisma.$transaction(async (tx) => {
     const current = await tx.user.findFirst({ where: { id: String(req.params.userId), dealerId: d.id, orgType: 'DEALER' } });
     if (!current) throw new HttpError(404, 'NOT_FOUND', 'User not found for this dealer');
-    const updated = await tx.user.update({ where: { id: current.id }, data: b });
-    const keys = (['name', 'active'] as const).filter((k) => k in b && current[k] !== updated[k]);
+    const { active, ...fields } = b;
+    const activeChanged = active !== undefined && active !== current.active;
+    const updated = await tx.user.update({ where: { id: current.id }, data: { ...fields, ...(activeChanged ? statusChange(current, active!) : {}) }, include: LATEST_INVITE });
+    if (activeChanged && !active) await revokeOpenLinks(tx, current.id);
+    const keys = (['name', 'phone', 'designation', 'active', 'status'] as const).filter((k) => current[k] !== updated[k]);
     if (keys.length) {
       const action = keys.includes('active') ? (updated.active ? 'USER_ACTIVATED' : 'USER_DEACTIVATED') : 'USER_UPDATED';
       await audit(tx, req, action, 'user', current.id, Object.fromEntries(keys.map((k) => [k, current[k]])), Object.fromEntries(keys.map((k) => [k, updated[k]])));
