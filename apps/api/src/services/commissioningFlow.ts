@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { mobileAudit } from '../mobile/audit.js';
-import { ACTIVE_COMMISSIONING_STATUSES, computeReadiness, getCommissioningConfig, resolveMobileBooking, type CommissioningConfig } from './commissioning.js';
+import { computeReadiness, getCommissioningConfig, resolveMobileBooking, type CommissioningConfig } from './commissioning.js';
 import { enqueueJob } from './jobs.js';
 import { deleteStored, saveFile } from './storage.js';
 
@@ -31,7 +31,10 @@ async function loadOwn(db: Tx | typeof prisma, id: string, deviceId: string, opt
   const c = await db.commissioning.findUnique({ where: { id } });
   if (!c) throw new HttpError(404, 'COMMISSIONING_NOT_FOUND', 'Commissioning not found');
   if (c.deviceId.toLowerCase() !== deviceId.toLowerCase()) throw new HttpError(403, 'NOT_YOUR_COMMISSIONING', 'This commissioning was started on another device');
-  if (opts.draftOnly && c.status !== 'DRAFT') throw new HttpError(409, 'NOT_DRAFT', `Only a DRAFT can be changed (status is ${c.status})`, { status: c.status });
+  if (opts.draftOnly && c.status !== 'DRAFT') {
+    // failureReason SUPERSEDED tells the old phone that another engineer took the booking over.
+    throw new HttpError(409, 'NOT_DRAFT', `Only a DRAFT can be changed (status is ${c.status})`, { status: c.status, ...(c.failureReason ? { failureReason: c.failureReason } : {}) });
+  }
   return c;
 }
 
@@ -39,7 +42,7 @@ async function loadOwn(db: Tx | typeof prisma, id: string, deviceId: string, opt
 async function readinessInTx(tx: Tx, bookingId: string, deviceId: string) {
   await tx.$queryRaw`SELECT id FROM booking_stages WHERE booking_id = ${bookingId}::uuid FOR UPDATE`;
   const stages = await tx.bookingStage.findMany({ where: { bookingId }, select: { stage: true, status: true } });
-  const commissionings = await tx.commissioning.findMany({ where: { bookingId }, select: { id: true, status: true, deviceId: true } });
+  const commissionings = await tx.commissioning.findMany({ where: { bookingId }, select: { id: true, status: true, deviceId: true, engineerName: true, engineerMobile: true } });
   const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true, siteReadinessStatus: true } });
   const readiness = computeReadiness({
     bookingStatus: booking.status,
@@ -71,11 +74,22 @@ export async function startCommissioning(req: Request, body: z.infer<typeof Star
   try {
     return await prisma.$transaction(async (tx) => {
       const { readiness, commissionings } = await readinessInTx(tx, ref.id, m.deviceId);
-      if (readiness !== 'READY') throw new HttpError(409, 'BOOKING_NOT_READY', 'This booking cannot be commissioned now', { readiness });
+      const device = m.deviceId.toLowerCase();
+      const sameDevice = (c: { deviceId: string }) => c.deviceId.toLowerCase() === device;
+      const open = commissionings.filter((c) => c.status === 'DRAFT' || c.status === 'SUBMITTED');
+      // A DRAFT elsewhere no longer blocks (it is superseded below); a SUBMITTED one elsewhere still does.
+      const draftOnlyElsewhere = readiness === 'IN_PROGRESS_ELSEWHERE' && !open.some((c) => c.status === 'SUBMITTED' && !sameDevice(c));
+      if (readiness !== 'READY' && !draftOnlyElsewhere) throw new HttpError(409, 'BOOKING_NOT_READY', 'This booking cannot be commissioned now', { readiness });
 
-      // READY can also mean "a DRAFT/SUBMITTED from this same device exists": resume it instead of a second one.
-      const own = commissionings.find((c) => ACTIVE_COMMISSIONING_STATUSES.includes(c.status));
+      // Resume only for the same engineer on the same phone (a SUBMITTED one on this phone is always returned).
+      const own = open.find((c) => sameDevice(c) && (c.status === 'SUBMITTED' || c.engineerMobile === m.engineerMobile));
       if (own) return { status: 200, body: { id: own.id, status: own.status } };
+
+      // Anyone else replaces the half-done DRAFT. Cancel it before the insert (partial unique index).
+      const superseded = open.filter((c) => c.status === 'DRAFT');
+      for (const old of superseded) {
+        await tx.commissioning.update({ where: { id: old.id }, data: { status: 'CANCELLED', failureReason: 'SUPERSEDED' } });
+      }
 
       const c = await tx.commissioning.create({
         data: {
@@ -89,6 +103,15 @@ export async function startCommissioning(req: Request, body: z.infer<typeof Star
         },
       });
       await mobileAudit(req, { action: 'commissioning.start', entityType: 'commissioning', entityId: c.id, after: { bookingId: c.bookingId, clientId: c.clientId, status: c.status } }, tx);
+      for (const old of superseded) {
+        await mobileAudit(req, {
+          action: 'commissioning.supersede',
+          entityType: 'commissioning',
+          entityId: old.id,
+          before: { status: 'DRAFT', deviceId: old.deviceId, engineerName: old.engineerName, engineerMobile: old.engineerMobile },
+          after: { status: 'CANCELLED', reason: 'SUPERSEDED', supersededById: c.id, by: { deviceId: m.deviceId, engineerName: m.engineerName, engineerMobile: m.engineerMobile } },
+        }, tx);
+      }
       return { status: 201, body: { id: c.id, status: c.status } };
     });
   } catch (e) {
@@ -293,7 +316,7 @@ export async function submitCommissioning(req: Request, id: string) {
   const outcome = await prisma.$transaction(async (tx) => {
     const c = await loadOwn(tx, id, deviceId, { lock: true });
     if (c.status === 'SUBMITTED' || c.status === 'COMPLETED') return { kind: 'ok' as const, status: c.status }; // retried submit
-    if (c.status !== 'DRAFT') throw new HttpError(409, 'NOT_DRAFT', `Only a DRAFT can be submitted (status is ${c.status})`, { status: c.status });
+    if (c.status !== 'DRAFT') throw new HttpError(409, 'NOT_DRAFT', `Only a DRAFT can be submitted (status is ${c.status})`, { status: c.status, ...(c.failureReason ? { failureReason: c.failureReason } : {}) });
 
     // 1. Readiness re-check (kit refunded since start -> FAILED).
     const { readiness, kitStatus } = await readinessInTx(tx, c.bookingId, deviceId);

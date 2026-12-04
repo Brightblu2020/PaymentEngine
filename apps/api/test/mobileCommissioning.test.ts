@@ -128,7 +128,7 @@ describe('GET /bookings/:bookingId', () => {
     });
     const r = await get('/bookings/HND-2026-0001');
     expect(r.body.readiness).toBe('IN_PROGRESS_ELSEWHERE');
-    expect(r.body.existingCommissioning).toEqual({ id: c.id, status: 'DRAFT', completedAt: null, engineerName: 'Other Engineer', reportNumber: null });
+    expect(r.body.existingCommissioning).toEqual({ id: c.id, status: 'DRAFT', startedAt: (c.startedAt ?? c.createdAt).toISOString(), completedAt: null, engineerName: 'Other Engineer', reportNumber: null });
     // A second active commissioning on the same booking is blocked by the partial unique index.
     await expect(
       prisma.commissioning.create({ data: { clientId: randomUUID(), bookingId: await bid('HND-2026-0001'), engineerName: 'X', engineerMobile: '9000000001', deviceId: DEVICE, appVersion: '1.0.0' } }),
@@ -156,6 +156,20 @@ describe('GET /bookings/:bookingId', () => {
     const s = await request(app).post('/api/v1/mobile/commissioning').set(headers()).send({ bookingId: 'HND-2026-0004', clientId: randomUUID() });
     expect(s.status).toBe(409);
     expect(s.body.error.details.readiness).toBe('BOOKING_CANCELLED');
+  });
+
+  it('HND-2026-0001, Hnd-2026-0001 and " hnd-2026-0001 " find the same booking (lookup and start)', async () => {
+    const ids = [];
+    for (const typed of ['HND-2026-0001', 'Hnd-2026-0001', ' hnd-2026-0001 ']) {
+      const r = await get(`/bookings/${encodeURIComponent(typed)}`);
+      expect(r.status).toBe(200);
+      ids.push(r.body.bookingId);
+    }
+    expect(new Set(ids)).toEqual(new Set(['HND-2026-0001']));
+    // Start finds the same booking too.
+    const start = await request(app).post('/api/v1/mobile/commissioning').set(headers()).send({ bookingId: ' Hnd-2026-0001 ', clientId: randomUUID() });
+    expect(start.status).toBe(201);
+    expect((await prisma.commissioning.findUniqueOrThrow({ where: { id: start.body.id } })).bookingId).toBe(await bid('HND-2026-0001'));
   });
 
   it('unknown booking -> 404 BOOKING_NOT_FOUND', async () => {

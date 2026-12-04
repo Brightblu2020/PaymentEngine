@@ -122,9 +122,9 @@ describe('start', () => {
     const r = await start('CM-PAUSE');
     expect(r.status).toBe(409);
     expect(r.body.error).toMatchObject({ code: 'BOOKING_NOT_READY', details: { readiness: 'SURVEY_PENDING' } });
-    const other = await start('CM-1', DEV_B);
-    expect(other.status).toBe(409);
-    expect(other.body.error.details.readiness).toBe('IN_PROGRESS_ELSEWHERE');
+    // The lookup still warns another device (the start itself would take over: see commissioningTakeover.test.ts).
+    const other = await request(app).get(`${BASE}/bookings/CM-1`).set(h(DEV_B));
+    expect(other.body.readiness).toBe('IN_PROGRESS_ELSEWHERE');
     expect((await start('NOPE-1')).status).toBe(404);
   });
 });
@@ -281,10 +281,10 @@ describe('staff panel + release', () => {
     await prisma.bookingStage.update({ where: { bookingId_stage: { bookingId: await bid('CM-1'), stage: 'INSTALLATION_KIT' } }, data: { status: 'KIT_PAYMENT_PENDING' } });
     expect((await request(app).get('/api/v1/commissionings/by-booking/CM-1').set('Cookie', staff.cookie)).body.refundedAfterCommissioning).toBe(true);
 
-    // Release: DEV_A holds a DRAFT on CM-2's sibling; DEV_B is blocked until staff release it.
+    // Release: DEV_A holds a DRAFT on CM-2; staff can still release it (DEV_B's lookup warns until then).
     await prisma.commissioning.updateMany({ where: { booking: { oemBookingId: 'CM-2' } }, data: { status: 'CANCELLED' } });
     const draft = (await start('CM-2')).body.id;
-    expect((await start('CM-2', DEV_B)).status).toBe(409);
+    expect((await request(app).get(`${BASE}/bookings/CM-2`).set(h(DEV_B))).body.readiness).toBe('IN_PROGRESS_ELSEWHERE');
     const rel = await request(app).post(`/api/v1/commissionings/${draft}/release`).set('Cookie', staff.cookie).send({ reason: 'Engineer left' });
     expect(rel.body).toEqual({ id: draft, status: 'CANCELLED' });
     expect(await prisma.auditLog.count({ where: { action: 'commissioning.release', entityId: draft, actorId: staff.id } })).toBe(1);

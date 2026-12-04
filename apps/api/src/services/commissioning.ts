@@ -83,6 +83,7 @@ export const BookingLookupResponse = z
       .object({
         id: z.string(),
         status: z.enum(['DRAFT', 'SUBMITTED', 'COMPLETED', 'FAILED', 'CANCELLED']),
+        startedAt: z.string(),
         completedAt: z.string().nullable(),
         engineerName: z.string(),
         reportNumber: z.string().nullable(),
@@ -131,7 +132,7 @@ export async function lookupBookingForMobile(bookingId: string, deviceId: string
       dealer: { select: { name: true } },
       stages: { select: { stage: true, status: true, paidAt: true } },
       commissionings: {
-        select: { id: true, status: true, deviceId: true, completedAt: true, engineerName: true, reportNumber: true, createdAt: true },
+        select: { id: true, status: true, deviceId: true, startedAt: true, completedAt: true, engineerName: true, reportNumber: true, createdAt: true },
         orderBy: { createdAt: 'desc' },
       },
     },
@@ -157,7 +158,7 @@ export async function lookupBookingForMobile(bookingId: string, deviceId: string
     kitPaidAt: kit?.paidAt?.toISOString() ?? null,
     readiness,
     existingCommissioning: active
-      ? { id: active.id, status: active.status, completedAt: active.completedAt?.toISOString() ?? null, engineerName: active.engineerName, reportNumber: active.reportNumber }
+      ? { id: active.id, status: active.status, startedAt: (active.startedAt ?? active.createdAt).toISOString(), completedAt: active.completedAt?.toISOString() ?? null, engineerName: active.engineerName, reportNumber: active.reportNumber }
       : null,
   });
 }
