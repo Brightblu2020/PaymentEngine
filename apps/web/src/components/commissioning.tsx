@@ -1,10 +1,17 @@
 import { useState } from 'react';
-import { api, ApiError, type CommissioningStatus, type CommissioningView } from '../lib/api';
+import { api, ApiError, type CommissioningCheck, type CommissioningStatus, type CommissioningView } from '../lib/api';
 import { formatDate, formatDateTime } from '../lib/format';
 import { Button, Card, CardHeader, Icon, StatusChip, type ChipTone } from './ui';
 
 const STATUS_TONE: Record<CommissioningStatus, ChipTone> = { DRAFT: 'info', SUBMITTED: 'primary', COMPLETED: 'success', FAILED: 'danger', CANCELLED: 'muted' };
 const PHOTO_LABEL: Record<string, string> = { EARTHING_PIT: 'Earthing pit', INPUT_TERMINAL: 'Input terminal', SERIAL_PLATE: 'Serial plate', CHARGER_FRONT: 'Charger front', OTHER: 'Other' };
+
+const CHECK_TONE: Record<CommissioningCheck['result'], { tone: ChipTone; icon: string; text: string }> = {
+  PASS: { tone: 'success', icon: 'check', text: 'PASS' },
+  WARNING: { tone: 'warning', icon: 'warning', text: 'WARNING' },
+  NOT_MET: { tone: 'danger', icon: 'close', text: 'NOT MET' },
+  INFO: { tone: 'muted', icon: 'info', text: 'INFO' },
+};
 
 export const CommissioningStatusChip = ({ status }: { status: CommissioningStatus }) => <StatusChip tone={STATUS_TONE[status]}>{status}</StatusChip>;
 
@@ -18,6 +25,14 @@ function Field({ label, value, mono }: { label: string; value: string | number |
       </span>
     </div>
   );
+}
+
+/** "• 1 NOT MET • 2 WARNINGS", or "• ALL PASS". */
+function checkSummary(items: CommissioningCheck[]) {
+  const notMet = items.filter((i) => i.result === 'NOT_MET').length;
+  const warnings = items.filter((i) => i.result === 'WARNING').length;
+  const parts = [notMet ? `${notMet} NOT MET` : null, warnings ? `${warnings} WARNING${warnings > 1 ? 'S' : ''}` : null].filter(Boolean);
+  return parts.length ? `• ${parts.join(' • ')}` : '• ALL PASS';
 }
 
 const phaseValues = (arr: (number | null)[], unit: string, three: boolean) =>
@@ -91,6 +106,8 @@ export function CommissioningPanel({ data, canRelease, onChanged }: { data: Comm
             )}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-space-sm">
               <Field label="ENGINEER" value={`${c.engineerName} • ${c.engineerMobile}`} />
+              <Field label="COMPANY" value={c.engineerCompany} />
+              <Field label="EMPLOYEE ID" value={c.engineerEmployeeId} mono />
               <Field label="DEVICE" value={c.deviceId} mono />
               <Field label="STARTED" value={formatDateTime(c.startedAt)} />
               <Field label="SUBMITTED" value={formatDateTime(c.submittedAt)} />
@@ -108,17 +125,58 @@ export function CommissioningPanel({ data, canRelease, onChanged }: { data: Comm
               <Field label="WARRANTY START" value={c.warrantyStartDate ? formatDate(`${c.warrantyStartDate}T12:00:00+05:30`) : null} />
             </div>
 
+            {c.customerEntered && (
+              <div className="flex flex-col gap-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-label-caps text-label-caps text-on-surface-variant">CUSTOMER DETAILS</span>
+                  <StatusChip tone="info" icon="edit">ENTERED BY ENGINEER</StatusChip>
+                </div>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-space-sm">
+                  <Field label="NAME" value={c.customerEntered.name} />
+                  <div className="col-span-2 md:col-span-3">
+                    <Field label="ADDRESS" value={[c.customerEntered.address, c.customerEntered.city, [c.customerEntered.state, c.customerEntered.pincode].filter(Boolean).join(' ')].filter(Boolean).join(', ')} />
+                  </div>
+                </div>
+                <span className="font-body-sm text-body-sm text-on-surface-variant">Used on the report only where the booking has no value. The booking itself is not changed.</span>
+              </div>
+            )}
+
+            <div className="flex flex-col gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-label-caps text-label-caps text-on-surface-variant">SITE LOCATION</span>
+                {c.siteLocation?.lowAccuracy && <StatusChip tone="warning" icon="warning">LOW ACCURACY</StatusChip>}
+              </div>
+              {!c.siteLocation ? (
+                <span className="font-body-sm text-body-sm text-on-surface-variant">Site location was not captured.</span>
+              ) : (
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-space-sm">
+                  <div className="col-span-2">
+                    <Field label="ADDRESS" value={c.siteLocation.address ?? 'Address unavailable'} />
+                  </div>
+                  <Field label="LAT / LONG" value={c.siteLocation.lat != null && c.siteLocation.lng != null ? `${c.siteLocation.lat.toFixed(6)}, ${c.siteLocation.lng.toFixed(6)}` : c.siteLocation.piiHidden ? '••• hidden •••' : null} mono />
+                  <Field label="ACCURACY" value={c.siteLocation.accuracyM != null ? `±${Math.round(c.siteLocation.accuracyM)} m` : null} mono />
+                  <Field label="CAPTURED" value={c.siteLocation.capturedAt ? formatDateTime(c.siteLocation.capturedAt) : null} />
+                  {c.siteLocation.mapsUrl && (
+                    <a href={c.siteLocation.mapsUrl} target="_blank" rel="noreferrer" className="self-end font-label-ui text-label-ui text-bb-blue-bright hover:underline flex items-center gap-1">
+                      <Icon name="map" className="text-base" />
+                      Open in Google Maps
+                    </a>
+                  )}
+                </div>
+              )}
+            </div>
+
             {c.checks && (
               <div className="flex flex-col gap-1.5">
-                <span className="font-label-caps text-label-caps text-on-surface-variant">CHECKS {c.checks.warnings ? `• ${c.checks.warnings} WARNING${c.checks.warnings > 1 ? 'S' : ''}` : '• ALL PASS'}</span>
+                <span className="font-label-caps text-label-caps text-on-surface-variant">CHECKS {checkSummary(c.checks.items)}</span>
                 <ul className="flex flex-col gap-1">
                   {c.checks.items.map((it) => (
                     <li
                       key={it.key}
-                      className={`flex flex-wrap items-center gap-2 rounded-md px-space-sm py-1 font-body-sm text-body-sm ${it.result === 'WARNING' ? 'bg-bb-status-preparing/10 text-on-surface' : 'text-on-surface-variant'}`}
+                      className={`flex flex-wrap items-center gap-2 rounded-md px-space-sm py-1 font-body-sm text-body-sm ${it.result === 'WARNING' ? 'bg-bb-status-preparing/10 text-on-surface' : it.result === 'NOT_MET' ? 'bg-bb-status-faulted/10 text-on-surface' : 'text-on-surface-variant'}`}
                     >
-                      <StatusChip tone={it.result === 'PASS' ? 'success' : 'warning'} icon={it.result === 'PASS' ? 'check' : 'warning'}>
-                        {it.result}
+                      <StatusChip tone={(CHECK_TONE[it.result] ?? CHECK_TONE.WARNING).tone} icon={(CHECK_TONE[it.result] ?? CHECK_TONE.WARNING).icon}>
+                        {(CHECK_TONE[it.result] ?? CHECK_TONE.WARNING).text}
                       </StatusChip>
                       <span>{it.label}</span>
                       {it.value != null && <span className="font-data-mono text-data-mono">{it.value}</span>}

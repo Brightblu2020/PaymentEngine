@@ -162,21 +162,89 @@ export const UpdateBody = z
     rawReadings: z.record(z.unknown()).nullable(),
     gpsLat: z.number().min(-90).max(90).nullable(),
     gpsLng: z.number().min(-180).max(180).nullable(),
+    // Report v2 (the app sends these only when /config says features.reportV2). Never a customer phone or email.
+    customerEntered: z
+      .object({
+        name: short(120).nullable(),
+        address: short(300).nullable(),
+        city: short(80).nullable(),
+        state: short(80).nullable(),
+        pincode: z.string().regex(/^[1-9]\d{5}$/).nullable(),
+        source: z.literal('ENGINEER'),
+      })
+      .strict()
+      .nullable(),
+    siteLocation: z
+      .object({
+        lat: z.number().min(-90).max(90),
+        lng: z.number().min(-180).max(180),
+        accuracyM: z.number().min(0).max(100000),
+        capturedAt: z.string().datetime({ offset: true }),
+        address: short(300).nullable(),
+        lowAccuracy: z.boolean(),
+      })
+      .strict()
+      .nullable(),
+    engineer: z
+      .object({
+        name: short(60),
+        mobile: z.string().regex(/^[6-9]\d{9}$/),
+        company: short(60).nullable(),
+        employeeId: short(30).nullable(),
+      })
+      .strict()
+      .nullable(),
+    startedAt: z.string().datetime({ offset: true }).nullable(),
   })
   .partial()
   .strict();
 export type UpdateInput = z.infer<typeof UpdateBody>;
 
+/**
+ * Report v2 blocks -> columns. A block left out changes nothing; null clears it.
+ * - customerEntered is stored on the commissioning only; the booking's customer is never touched.
+ * - engineer: name and mobile stay what start stored from the headers. Company and employee ID are taken
+ *   only when the block's mobile is the stored one; otherwise the block is ignored (no error).
+ * - startedAt: the server's value stays, unless the app's is earlier and not in the future.
+ */
+function reportV2Data(c: Commissioning, b: Pick<UpdateInput, 'customerEntered' | 'siteLocation' | 'engineer' | 'startedAt'>, now = new Date()): Prisma.CommissioningUpdateInput {
+  const data: Prisma.CommissioningUpdateInput = {};
+  if (b.customerEntered !== undefined) data.customerEntered = b.customerEntered === null ? Prisma.DbNull : b.customerEntered;
+  if (b.siteLocation !== undefined) {
+    const s = b.siteLocation;
+    data.siteLat = s?.lat ?? null;
+    data.siteLng = s?.lng ?? null;
+    data.siteAccuracyM = s?.accuracyM ?? null;
+    data.siteCapturedAt = s ? new Date(s.capturedAt) : null;
+    data.siteAddress = s?.address || null;
+    data.siteLowAccuracy = s?.lowAccuracy ?? null;
+  }
+  if (b.engineer === null) {
+    data.engineerCompany = null;
+    data.engineerEmployeeId = null;
+  } else if (b.engineer && b.engineer.mobile === c.engineerMobile) {
+    data.engineerCompany = b.engineer.company || null;
+    data.engineerEmployeeId = b.engineer.employeeId || null;
+  }
+  if (b.startedAt) {
+    const app = new Date(b.startedAt);
+    const server = c.startedAt ?? c.createdAt;
+    if (app < server && app <= now) data.startedAt = app;
+  }
+  return data;
+}
+
 export async function updateCommissioning(req: Request, id: string, body: UpdateInput) {
   return prisma.$transaction(async (tx) => {
-    await loadOwn(tx, id, req.mobile!.deviceId, { draftOnly: true, lock: true });
-    const { warrantyStartDate, rawReadings, ...rest } = body;
+    const own = await loadOwn(tx, id, req.mobile!.deviceId, { draftOnly: true, lock: true });
+    const { warrantyStartDate, rawReadings, customerEntered, siteLocation, engineer, startedAt, ...rest } = body;
     const c = await tx.commissioning.update({
       where: { id },
       data: {
         ...rest,
         ...(warrantyStartDate !== undefined ? { warrantyStartDate: warrantyStartDate ? new Date(`${warrantyStartDate}T00:00:00Z`) : null } : {}),
         ...(rawReadings !== undefined ? { rawReadings: rawReadings === null ? Prisma.DbNull : (rawReadings as Prisma.InputJsonObject) } : {}),
+        ...reportV2Data(own, { customerEntered, siteLocation, engineer, startedAt }),
       },
     });
     await mobileAudit(req, { action: 'commissioning.update', entityType: 'commissioning', entityId: id, after: { fields: Object.keys(body) } }, tx);
@@ -253,7 +321,8 @@ export const safeSegment = (s: string) => s.replace(/[^A-Za-z0-9_-]/g, '-');
 
 // ---- Submit ----
 
-type CheckItem = { key: string; label: string; result: 'PASS' | 'WARNING'; value?: string | number | null; detail?: string };
+export type CheckResult = 'PASS' | 'WARNING' | 'NOT_MET' | 'INFO';
+export type CheckItem = { key: string; label: string; result: CheckResult; value?: string | number | null; detail?: string };
 export type Checks = { items: CheckItem[]; warnings: number; config: { voltageRange: { min: number; max: number }; neLimitV: number }; evaluatedAt: string };
 
 const num = (d: Prisma.Decimal | null) => (d == null ? null : Number(d));
@@ -278,6 +347,8 @@ export function findMissing(c: Commissioning, photoTypes: CommissioningPhotoType
   if (c.phase === 'THREE') req.push(['voltageL2', 'voltageL2'], ['voltageL3', 'voltageL3'], ['currentL2', 'currentL2'], ['currentL3', 'currentL3']);
   for (const [k, name] of req) if (c[k] == null || c[k] === '') missing.push(name);
   for (const t of REQUIRED_PHOTOS(c.model)) if (!photoTypes.includes(t)) missing.push(`photo:${t}`);
+  // Report v2: old app versions never send a site location, so it is required only once the feature is on.
+  if (config.features.reportV2 && (c.siteLat == null || c.siteLng == null)) missing.push('siteLocation');
   if (c.chargerState && /^faulted$/i.test(c.chargerState.trim())) missing.push('chargerState:not_faulted');
   if (c.sku && c.model) {
     const sku = config.skus.find((s) => s.code === c.sku);
@@ -286,6 +357,9 @@ export function findMissing(c: Commissioning, photoTypes: CommissioningPhotoType
   }
   return missing;
 }
+
+/** Above this GPS accuracy the site location is marked LOW ACCURACY. */
+export const SITE_ACCURACY_LIMIT_M = 50;
 
 export function buildChecks(c: Commissioning, config: CommissioningConfig, duplicateSerialOf: string[], now = new Date()): Checks {
   const { min, max } = config.voltageRange;
@@ -307,6 +381,19 @@ export function buildChecks(c: Commissioning, config: CommissioningConfig, dupli
     result: duplicateSerialOf.length ? 'WARNING' : 'PASS',
     detail: duplicateSerialOf.length ? `Also on booking ${duplicateSerialOf.join(', ')}` : undefined,
   });
+  // Site location (report v2): missing = not met, accuracy above 50 m = warning. Left out for old app versions.
+  const hasSite = c.siteLat != null && c.siteLng != null;
+  if (hasSite || config.features.reportV2) {
+    const acc = num(c.siteAccuracyM);
+    const low = c.siteLowAccuracy === true || (acc != null && acc > SITE_ACCURACY_LIMIT_M);
+    items.push({
+      key: 'site_location',
+      label: 'Site location',
+      value: hasSite && acc != null ? `±${Math.round(acc)} m` : null,
+      result: !hasSite ? 'NOT_MET' : low ? 'WARNING' : 'PASS',
+      detail: !hasSite ? 'Not captured' : low ? `Accuracy is above ${SITE_ACCURACY_LIMIT_M} m` : 'Captured',
+    });
+  }
   return { items, warnings: items.filter((i) => i.result === 'WARNING').length, config: { voltageRange: { min, max }, neLimitV: config.neLimitV }, evaluatedAt: now.toISOString() };
 }
 

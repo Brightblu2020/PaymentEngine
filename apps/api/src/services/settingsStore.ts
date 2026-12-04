@@ -15,6 +15,7 @@ export const DEFAULT_COMMISSIONING_CONFIG = {
     { code: 'JH11SBB-W-E', label: 'Jolt Home 11 kW, Wi-Fi', models: ['JOLTHOME11', 'JOLT11'] },
   ],
   photoRules: { maxBytes: 2097152 },
+  features: { reportV2: false },
 };
 
 export const DEFAULTS: Record<string, Prisma.InputJsonValue> = {

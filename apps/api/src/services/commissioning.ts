@@ -184,6 +184,11 @@ export const CommissioningConfigSchema = z
       .max(100)
       .refine((s) => new Set(s.map((x) => x.code)).size === s.length, 'SKU codes must be unique'),
     photoRules: z.object({ maxBytes: z.number().int().positive().max(20 * 1024 * 1024) }).strict(),
+    /**
+     * reportV2: the app sends customerEntered, siteLocation, engineer and startedAt in the PATCH only when this is
+     * true, and submit then needs a site location. A config saved before this field existed reads as false.
+     */
+    features: z.object({ reportV2: z.boolean() }).strict().default({ reportV2: false }),
   })
   .strict();
 export type CommissioningConfig = z.infer<typeof CommissioningConfigSchema>;

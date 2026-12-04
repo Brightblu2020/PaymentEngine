@@ -1081,10 +1081,13 @@ model Commissioning {
   bookingId String              @map("booking_id") @db.Uuid
   status    CommissioningStatus @default(DRAFT)
 
-  engineerName   String @map("engineer_name")
-  engineerMobile String @map("engineer_mobile")
-  deviceId       String @map("device_id")
-  appVersion     String @map("app_version")
+  engineerName       String  @map("engineer_name")
+  engineerMobile     String  @map("engineer_mobile")
+  /// Report v2: sent by the app in the PATCH `engineer` block (name and mobile stay what start stored).
+  engineerCompany    String? @map("engineer_company")
+  engineerEmployeeId String? @map("engineer_employee_id")
+  deviceId           String  @map("device_id")
+  appVersion         String  @map("app_version")
 
   chargerBleName    String?       @map("charger_ble_name")
   chargerId         String?       @map("charger_id")
@@ -1115,6 +1118,17 @@ model Commissioning {
   checks      Json?
   gpsLat      Decimal? @map("gps_lat") @db.Decimal(9, 6)
   gpsLng      Decimal? @map("gps_lng") @db.Decimal(9, 6)
+
+  /// Report v2: customer details typed by the engineer ({ name, address, city, state, pincode, source: 'ENGINEER' }).
+  /// Kept apart from the booking's own customer columns, which are never overwritten.
+  customerEntered Json?     @map("customer_entered")
+  /// Report v2: where the engineer stood at the site.
+  siteLat         Decimal?  @map("site_lat") @db.Decimal(9, 6)
+  siteLng         Decimal?  @map("site_lng") @db.Decimal(9, 6)
+  siteAccuracyM   Decimal?  @map("site_accuracy_m") @db.Decimal(9, 2)
+  siteCapturedAt  DateTime? @map("site_captured_at") @db.Timestamptz(6)
+  siteAddress     String?   @map("site_address")
+  siteLowAccuracy Boolean?  @map("site_low_accuracy")
 
   reportNumber  String? @unique @map("report_number")
   reportPdfPath String? @map("report_pdf_path")

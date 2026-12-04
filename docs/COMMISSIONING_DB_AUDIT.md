@@ -9,10 +9,8 @@ case-insensitive Booking ID check (Part B).
 (`commissionings.booking_id` → `bookings.id`, the booking's uuid; the app sends the OEM booking ID, the BK- reference
 or, since 04 Dec, the Tata Power case ID, and the server resolves it). Charger readings, serial, SKU, N-E voltage,
 warranty date, engineer name and mobile, device, GPS, checks, photos (files on disk + metadata) and the server-made
-report PDF are all saved, and every write is in `audit_logs`. Not saved today: the **engineer's company**, **customer
-details typed by the engineer**, and a full **site location** (only lat/lng on the record; accuracy and time only on
-photos; no address). A half-done draft on another phone **blocks** a new start (`IN_PROGRESS_ELSEWHERE`) until staff
-release it. The local dev DB has no commissionings yet (0 rows), so nothing could be checked on real data.
+report PDF are all saved, and every write is in `audit_logs`. The gaps found by this audit (engineer's company, customer details typed by the engineer, a full site location)
+were closed the same day: see section 7. A half-done draft on another phone no longer blocks: another engineer's start takes it over. The local dev DB has no commissionings yet (0 rows), so nothing could be checked on real data.
 
 ## 2. Schema: what exists vs what the app needs
 
@@ -47,11 +45,11 @@ All three tables are in `schema.prisma` and in applied migrations (`202611291000
 | N-E value | Yes | `ne_voltage` |
 | Warranty start date | Yes | `warranty_start_date` |
 | Engineer name / mobile | Yes | `engineer_name`, `engineer_mobile` (from headers at start) |
-| Engineer company | **No** | – |
+| Engineer company, employee ID | Yes (since report v2) | `engineer_company`, `engineer_employee_id` |
 | Device ID | Yes | `device_id`, `app_version` |
 | Photos (file + metadata) | Yes | `commissioning_photos.*` |
-| GPS / site location | **Partly** | `gps_lat`, `gps_lng` on the record; accuracy and time only per photo; no address, no Maps link |
-| Customer details entered by the engineer | **No** | – (the report reads them from `bookings`) |
+| GPS / site location | Yes (since report v2) | `site_lat`, `site_lng`, `site_accuracy_m`, `site_captured_at`, `site_address`, `site_low_accuracy` (old rows: only `gps_lat`, `gps_lng`) |
+| Customer details entered by the engineer | Yes (since report v2) | `customer_entered` (jsonb); the booking's own value wins on the report |
 | Checks | Yes | `checks` (json, built by the server at submit) |
 | Report number | Yes | `report_number` |
 | Report PDF path | Yes | `report_pdf_path`, `report_sha256` |
@@ -108,18 +106,15 @@ The DEV server was not queried (no direct DB access from here).
 
 ## 7. Gaps for the upcoming requirements: build plan
 
-1. **(d) Engineer company** (S). Migration: `commissionings.engineer_company text`. Header `X-Engineer-Company`
-   (optional at first, required after an app release + `minAppVersion`), saved at start, shown in the panel and the
-   PDF. Test: saved and audited.
-2. **(a) Customer details from the engineer** (M). Migration: `commissionings.customer_name, customer_phone,
-   customer_address, customer_city, customer_state, customer_pincode` (nullable), never copied into `bookings`.
-   `PATCH /:id` accepts them (same format rules as bookings); the lookup sends which booking fields are missing.
-   Report and panel show "from booking" or "entered by engineer". Phone is PII: mask it for users without
-   `customer_pii.view`. Tests: stored on the commissioning only, the booking unchanged.
-3. **(b) Site location** (S–M). Migration: `commissionings.gps_accuracy_m, gps_captured_at, site_address`
-   (keep `gps_lat/lng`). `PATCH /:id` accepts them; the Maps link is built (`https://maps.google.com/?q=lat,lng`),
-   not stored. Report: a Site location block with address, coordinates, accuracy, time and the link. Test: values
-   round-trip; the PDF has the link.
+1. **(d) Engineer company**: **done (04 Dec 2026).** `commissionings.engineer_company`, `engineer_employee_id`, from the
+   PATCH `engineer` block (name and mobile stay what start stored; a block with another mobile is ignored).
+2. **(a) Customer details from the engineer**: **done.** `commissionings.customer_entered` (jsonb: name, address, city,
+   state, pincode, source ENGINEER), never copied into `bookings`. The report and the staff panel use the booking's
+   value first and mark the engineer's as "entered by engineer". No phone or email is accepted.
+3. **(b) Site location**: **done.** `site_lat`, `site_lng`, `site_accuracy_m`, `site_captured_at`, `site_address`,
+   `site_low_accuracy` from the PATCH `siteLocation` block. The Maps link is built, not stored. Required at submit once
+   `features.reportV2` is on (422 `INCOMPLETE`, missing `siteLocation`); check `site_location` (missing = NOT_MET,
+   above 50 m = WARNING). The staff view hides the address, coordinates and link without `customer_pii.view`.
 4. **(c) Takeover by another engineer**: **done (04 Dec 2026).** `POST /` supersedes a DRAFT from another device, or
    from the same device with another engineer mobile: in one transaction under the booking lock the old row becomes
    CANCELLED with `failure_reason = SUPERSEDED`, then the new DRAFT is created; audit `commissioning.supersede` holds
@@ -127,14 +122,16 @@ The DEV server was not queried (no direct DB access from here).
    (`IN_PROGRESS_ELSEWHERE`). The lookup keeps `IN_PROGRESS_ELSEWHERE` and now returns
    `existingCommissioning.startedAt`. The old phone's PATCH, photo upload and submit get `409 NOT_DRAFT` with
    `details.failureReason = SUPERSEDED`. Tests: `test/commissioningTakeover.test.ts`.
-5. **(e) Redesigned report PDF** (M–L). Keep pdfkit and the job; replace `renderReportPdf()` with a layout per the
-   app's DESIGN.md: header band with logo and report number, a booking/customer/site summary card, readings table,
-   photo grid with captions and GPS stamps, checks with colour chips, signature/engineer block, footer with page
-   numbers and SHA-256. Bump a `report_version` in the row so old reports stay as they were. Test: renders with and
-   without optional data, page count.
+5. **(e) Redesigned report PDF**: **done.** `services/commissioningReportPdf.ts` draws the layout of the app's
+   `docs/REPORT_LAYOUT.md` with pdfkit (Poppins and Inter from `apps/api/assets/fonts`, the logo with svg-to-pdfkit,
+   a vector QR code of the Maps link, "Page X of Y" on every page). Old commissionings render with "Site location was
+   not captured.". Reports already saved keep their old PDF. The checks table shows the server's stored checks.
 
-Suggested order: 1 → 3 → 2 → 4 → 5 (small schema additions first, then the rule change, then the PDF that shows
-it all). Each needs an app release; raise `minAppVersion` only after the phones are updated.
+Migration `20261213100000_commissioning_report_v2`. The app sends the new blocks only when `GET /config` returns
+`features.reportV2: true` (setting `commissioning_config`, default false). Turn it on only after every phone has the
+new app, because submit then needs a site location. Tests: `test/commissioningReportV2.test.ts`.
+
+Raise `minAppVersion` only after the phones are updated.
 
 ## 8. Part B: case-insensitive Booking ID
 

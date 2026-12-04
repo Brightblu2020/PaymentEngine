@@ -7,6 +7,8 @@ import { HttpError } from '../lib/errors.js';
 import { none, validate } from '../lib/validate.js';
 import { assertAccessTo, resolveBookingFor } from '../services/bookingRef.js';
 import { releaseDraft, reportFileName } from '../services/commissioningFlow.js';
+import { mapsUrl } from '../services/commissioningReportPdf.js';
+import { canSeePii, maskPii } from '../services/pii.js';
 import { readStored } from '../services/storage.js';
 
 const IdParams = z.object({ id: z.string().uuid() }).strict();
@@ -29,6 +31,21 @@ commissioningRouter.get('/by-booking/:bookingId', validate({ params: BookingPara
   // Show the active one (DRAFT/SUBMITTED/COMPLETED) when there is one, else the latest attempt.
   const c = rows.find((r) => ['DRAFT', 'SUBMITTED', 'COMPLETED'].includes(r.status)) ?? rows[0] ?? null;
   const completed = rows.some((r) => r.status === 'COMPLETED');
+  // Report v2 data. The site is the customer's home: its address and coordinates follow the customer PII rule.
+  const pii = canSeePii(req);
+  const entered = (c?.customerEntered ?? null) as { name?: string | null; address?: string | null; city?: string | null; state?: string | null; pincode?: string | null } | null;
+  const site =
+    c && c.siteLat != null && c.siteLng != null
+      ? {
+          lat: pii ? Number(c.siteLat) : null,
+          lng: pii ? Number(c.siteLng) : null,
+          mapsUrl: pii ? mapsUrl(Number(c.siteLat), Number(c.siteLng)) : null,
+          accuracyM: num(c.siteAccuracyM),
+          capturedAt: c.siteCapturedAt,
+          lowAccuracy: c.siteLowAccuracy === true,
+          ...maskPii(req, { address: c.siteAddress }),
+        }
+      : null;
   res.json({
     kitStatus: kit.status,
     refundedAfterCommissioning: completed && kit.status !== 'INITIATE_INSTALLATION',
@@ -40,6 +57,10 @@ commissioningRouter.get('/by-booking/:bookingId', validate({ params: BookingPara
       hasReport: !!c.reportPdfPath,
       engineerName: c.engineerName,
       engineerMobile: c.engineerMobile,
+      engineerCompany: c.engineerCompany,
+      engineerEmployeeId: c.engineerEmployeeId,
+      customerEntered: entered ? maskPii(req, { name: entered.name ?? null, address: entered.address ?? null, city: entered.city ?? null, state: entered.state ?? null, pincode: entered.pincode ?? null }) : null,
+      siteLocation: site,
       deviceId: c.deviceId,
       appVersion: c.appVersion,
       chargerId: c.chargerId,

@@ -373,7 +373,7 @@ export type BookingDetail = {
 };
 
 export type CommissioningStatus = 'DRAFT' | 'SUBMITTED' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
-export type CommissioningCheck = { key: string; label: string; result: 'PASS' | 'WARNING'; value?: string | number | null; detail?: string };
+export type CommissioningCheck = { key: string; label: string; result: 'PASS' | 'WARNING' | 'NOT_MET' | 'INFO'; value?: string | number | null; detail?: string };
 export type CommissioningView = {
   kitStatus: StageStatus;
   refundedAfterCommissioning: boolean;
@@ -385,6 +385,12 @@ export type CommissioningView = {
     hasReport: boolean;
     engineerName: string;
     engineerMobile: string;
+    engineerCompany: string | null;
+    engineerEmployeeId: string | null;
+    /** Typed by the engineer when the booking had no customer details. Address and pincode are masked without customer_pii.view. */
+    customerEntered: null | { name: string | null; address: string | null; city: string | null; state: string | null; pincode: string | null; piiHidden?: boolean };
+    /** lat, lng and mapsUrl are null (and the address masked) without customer_pii.view. */
+    siteLocation: null | { lat: number | null; lng: number | null; mapsUrl: string | null; accuracyM: number | null; capturedAt: string | null; lowAccuracy: boolean; address: string | null; piiHidden?: boolean };
     deviceId: string;
     appVersion: string;
     chargerId: string | null;
