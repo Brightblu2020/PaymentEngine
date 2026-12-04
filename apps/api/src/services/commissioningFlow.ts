@@ -3,10 +3,9 @@ import { Prisma, type Commissioning, type CommissioningPhotoType } from '@prisma
 import type { Request } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/db.js';
-import { resolveBooking } from './bookingRef.js';
 import { HttpError } from '../lib/errors.js';
 import { mobileAudit } from '../mobile/audit.js';
-import { ACTIVE_COMMISSIONING_STATUSES, computeReadiness, getCommissioningConfig, type CommissioningConfig } from './commissioning.js';
+import { ACTIVE_COMMISSIONING_STATUSES, computeReadiness, getCommissioningConfig, resolveMobileBooking, type CommissioningConfig } from './commissioning.js';
 import { enqueueJob } from './jobs.js';
 import { deleteStored, saveFile } from './storage.js';
 
@@ -41,7 +40,10 @@ async function readinessInTx(tx: Tx, bookingId: string, deviceId: string) {
   await tx.$queryRaw`SELECT id FROM booking_stages WHERE booking_id = ${bookingId}::uuid FOR UPDATE`;
   const stages = await tx.bookingStage.findMany({ where: { bookingId }, select: { stage: true, status: true } });
   const commissionings = await tx.commissioning.findMany({ where: { bookingId }, select: { id: true, status: true, deviceId: true } });
+  const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true, siteReadinessStatus: true } });
   const readiness = computeReadiness({
+    bookingStatus: booking.status,
+    siteReadiness: booking.siteReadinessStatus,
     surveyStatus: stages.find((s) => s.stage === 'SURVEY')?.status ?? null,
     kitStatus: stages.find((s) => s.stage === 'INSTALLATION_KIT')?.status ?? null,
     commissionings,
@@ -54,7 +56,7 @@ async function readinessInTx(tx: Tx, bookingId: string, deviceId: string) {
 
 export const StartBody = z
   .object({
-    bookingId: z.string().trim().toUpperCase().regex(/^[A-Z0-9\-/_]{1,40}$/, 'Invalid booking ID'),
+    bookingId: z.string().trim().toUpperCase().regex(/^[A-Z0-9\-/_.]{1,40}$/, 'Invalid booking ID'),
     clientId: z.string().trim().min(8).max(100).regex(/^[A-Za-z0-9-_]+$/),
   })
   .strict();
@@ -62,10 +64,7 @@ export const StartBody = z
 export async function startCommissioning(req: Request, body: z.infer<typeof StartBody>): Promise<{ status: number; body: { id: string; status: string } }> {
   const m = req.mobile!;
   // The app sends the OEM booking ID (or the public_id); everything below uses the booking uuid.
-  const ref = await resolveBooking(body.bookingId).catch((e: unknown) => {
-    if (e instanceof HttpError && e.status === 404) throw new HttpError(404, 'BOOKING_NOT_FOUND', 'No booking with this ID');
-    throw e;
-  });
+  const ref = await resolveMobileBooking(body.bookingId);
   const existing = await prisma.commissioning.findUnique({ where: { clientId: body.clientId } });
   if (existing) return replayStart(existing, ref.id);
 
@@ -299,8 +298,10 @@ export async function submitCommissioning(req: Request, id: string) {
     // 1. Readiness re-check (kit refunded since start -> FAILED).
     const { readiness, kitStatus } = await readinessInTx(tx, c.bookingId, deviceId);
     if (kitStatus !== 'INITIATE_INSTALLATION' || readiness !== 'READY') {
-      await tx.commissioning.update({ where: { id }, data: { status: 'FAILED', failureReason: 'KIT_REFUNDED' } });
-      await mobileAudit(req, { action: 'commissioning.fail', entityType: 'commissioning', entityId: id, after: { status: 'FAILED', failureReason: 'KIT_REFUNDED', readiness } }, tx);
+      // Why it can no longer be commissioned: cancelled booking, site not ready (NG), or the kit refunded.
+      const failureReason = readiness === 'BOOKING_CANCELLED' || readiness === 'SITE_NOT_READY' ? readiness : 'KIT_REFUNDED';
+      await tx.commissioning.update({ where: { id }, data: { status: 'FAILED', failureReason } });
+      await mobileAudit(req, { action: 'commissioning.fail', entityType: 'commissioning', entityId: id, after: { status: 'FAILED', failureReason, readiness } }, tx);
       return { kind: 'not_ready' as const, readiness };
     }
 

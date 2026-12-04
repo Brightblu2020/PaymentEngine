@@ -28,6 +28,19 @@ describe('computeReadiness', () => {
   it('kit paid, nothing else -> READY', () => {
     expect(computeReadiness(base)).toBe('READY');
   });
+  it('cancelled booking -> BOOKING_CANCELLED, even with the kit paid', () => {
+    expect(computeReadiness({ ...base, bookingStatus: 'CANCELLED' })).toBe('BOOKING_CANCELLED');
+    expect(computeReadiness({ ...base, bookingStatus: 'CANCELLED', surveyStatus: 'PAUSE' })).toBe('BOOKING_CANCELLED');
+  });
+  it('site readiness NG -> SITE_NOT_READY; OK or never sent -> READY', () => {
+    expect(computeReadiness({ ...base, siteReadiness: 'NG' })).toBe('SITE_NOT_READY');
+    expect(computeReadiness({ ...base, siteReadiness: 'OK' })).toBe('READY');
+    expect(computeReadiness({ ...base, siteReadiness: null })).toBe('READY');
+  });
+  it('NG does not hide unpaid stages or a finished commissioning', () => {
+    expect(computeReadiness({ ...base, siteReadiness: 'NG', kitStatus: 'LOCKED' })).toBe('KIT_PENDING');
+    expect(computeReadiness({ ...base, siteReadiness: 'NG', commissionings: [{ status: 'COMPLETED', deviceId: ME }] })).toBe('ALREADY_COMMISSIONED');
+  });
   it('kit paid + DRAFT from the same device -> READY (resume)', () => {
     expect(computeReadiness({ ...base, commissionings: [{ status: 'DRAFT', deviceId: ME.toUpperCase() }] })).toBe('READY');
   });

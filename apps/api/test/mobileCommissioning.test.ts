@@ -47,6 +47,19 @@ beforeAll(async () => {
       },
     },
   });
+  const paidStages = { create: [
+    { stage: 'SURVEY' as const, status: 'INITIATE_SURVEY' as const, amountPaise: 177000n, paidAt },
+    { stage: 'INSTALLATION_KIT' as const, status: 'INITIATE_INSTALLATION' as const, amountPaise: 5723000n, paidAt },
+  ] };
+  // Tata Power case with the kit paid but the site marked NG, and a cancelled case with the kit paid.
+  await prisma.booking.create({
+    data: { chargerSkuId: EXAMPLE_SKU_ID, oemId: HONDA_OEM_ID, oemBookingId: 'HND-2026-0003', dealerId: dealer.id, caseId: 'TP-Case.77',
+      expectedDeliveryDate: new Date('2026-12-20T00:00:00Z'), siteReadinessStatus: 'NG', siteReadinessAt: new Date('2026-12-03T08:41:00Z'), siteReadinessComments: 'Meter board not ready',
+      stages: paidStages },
+  });
+  await prisma.booking.create({
+    data: { chargerSkuId: EXAMPLE_SKU_ID, oemId: HONDA_OEM_ID, oemBookingId: 'HND-2026-0004', dealerId: dealer.id, caseId: 'TP-CASE-78', status: 'CANCELLED', cancelledAt: new Date(), cancelReason: 'Customer cancelled', stages: paidStages },
+  });
   await prisma.booking.create({
     data: { chargerSkuId: EXAMPLE_SKU_ID,
       oemId: HONDA_OEM_ID, oemBookingId: 'HND-2026-0002',
@@ -91,6 +104,9 @@ describe('GET /bookings/:bookingId', () => {
       dealerName: 'Mobile Honda',
       carModel: 'Honda Elevate EV',
       customer: { name: 'Asha Rao', address: '12, MG Road', city: 'Bengaluru', state: 'Karnataka', pincode: '560001' },
+      caseId: null,
+      expectedDeliveryDate: null,
+      siteReadiness: null,
       kitPaidAt: '2026-11-20T10:00:00.000Z',
       readiness: 'READY',
       existingCommissioning: null,
@@ -119,6 +135,29 @@ describe('GET /bookings/:bookingId', () => {
     ).rejects.toThrow();
     await prisma.commissioning.update({ where: { id: c.id }, data: { status: 'CANCELLED' } });
   });
+  it('finds a booking by its Tata Power case ID (any letter case) and shows case, delivery date and NG -> SITE_NOT_READY', async () => {
+    const r = await get('/bookings/tp-case.77');
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({
+      bookingId: 'HND-2026-0003',
+      caseId: 'TP-Case.77',
+      expectedDeliveryDate: '2026-12-20',
+      siteReadiness: { status: 'NG', at: '2026-12-03T08:41:00.000Z', comments: 'Meter board not ready' },
+      readiness: 'SITE_NOT_READY',
+    });
+    const s = await request(app).post('/api/v1/mobile/commissioning').set(headers()).send({ bookingId: 'TP-CASE.77', clientId: randomUUID() });
+    expect(s.status).toBe(409);
+    expect(s.body.error.details.readiness).toBe('SITE_NOT_READY');
+  });
+
+  it('cancelled booking -> BOOKING_CANCELLED and cannot be started', async () => {
+    const r = await get('/bookings/TP-CASE-78');
+    expect(r.body).toMatchObject({ bookingId: 'HND-2026-0004', readiness: 'BOOKING_CANCELLED' });
+    const s = await request(app).post('/api/v1/mobile/commissioning').set(headers()).send({ bookingId: 'HND-2026-0004', clientId: randomUUID() });
+    expect(s.status).toBe(409);
+    expect(s.body.error.details.readiness).toBe('BOOKING_CANCELLED');
+  });
+
   it('unknown booking -> 404 BOOKING_NOT_FOUND', async () => {
     const r = await get('/bookings/HND-NOPE-9999');
     expect(r.status).toBe(404);
