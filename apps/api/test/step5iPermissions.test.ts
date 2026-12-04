@@ -64,7 +64,8 @@ describe('route coverage', () => {
     const missing = all.filter((r) => !PUBLIC.some((re) => re.test(r.path)) && r.marks.length === 0).map((r) => `${r.method} ${r.path}`);
     expect(missing, missing.join('\n')).toEqual([]);
     const weakWrites = all
-      .filter((r) => r.method !== 'GET' && !PUBLIC.some((re) => re.test(r.path)) && r.path !== '/api/v1/me/oem')
+      // A user's own choices need no permission: the OEM switcher and the theme preference (Step 7c).
+      .filter((r) => r.method !== 'GET' && !PUBLIC.some((re) => re.test(r.path)) && r.path !== '/api/v1/me/oem' && r.path !== '/api/v1/auth/me/preferences')
       .filter((r) => !r.marks.some((m) => m.some((k) => k !== '*' && !k.endsWith('.view'))))
       .map((r) => `${r.method} ${r.path}`);
     expect(weakWrites, weakWrites.join('\n')).toEqual([]);

@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { ThemeSwitch } from '../theme/ThemeProvider';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Button, Icon, Input } from '../components/ui';
 import { api, ApiError } from '../lib/api';
@@ -40,7 +41,10 @@ export function Login() {
 
   return (
     <main className="min-h-screen w-full flex items-center justify-center p-space-md bg-surface">
-      <div className="flex flex-col w-full items-center justify-center relative overflow-hidden py-12 px-4 selection:bg-secondary selection:text-bb-ink">
+      <div className="fixed top-space-md right-space-md z-10">
+        <ThemeSwitch compact />
+      </div>
+      <div className="flex flex-col w-full items-center justify-center relative overflow-hidden py-12 px-4 selection:bg-secondary selection:text-on-selection">
         {/* Ambient backlight */}
         <div className="absolute -top-40 -left-40 w-96 h-96 rounded-full bg-primary-container/20 blur-[130px] pointer-events-none" />
         <div className="absolute -bottom-40 -right-40 w-[30rem] h-[30rem] rounded-full bg-secondary-container/15 blur-[160px] pointer-events-none" />
@@ -66,26 +70,26 @@ export function Login() {
         </aside>
 
         {/* Card */}
-        <div className="w-full max-w-lg relative bg-bb-surface-card rounded-xl shadow-2xl p-8 sm:p-10">
+        <div className="w-full max-w-lg relative bg-bb-surface-card rounded-xl shadow-overlay p-8 sm:p-10">
           <div className="flex flex-col items-center text-center">
             <div className="relative mb-5 group">
               <div className="absolute inset-0 rounded-full bg-secondary blur-md opacity-40 group-hover:opacity-75 transition-opacity duration-300" />
               <img alt="BRIGHTBLU" src="/brightblu-mark.svg" className="relative w-16 h-16 rounded-xl shadow-md" />
             </div>
             <div className="flex items-center gap-2 mb-2">
-              <span className="font-headline-sm text-headline-sm font-bold tracking-tight text-white">BRIGHTBLU</span>
+              <span className="font-headline-sm text-headline-sm font-bold tracking-tight text-on-surface-strong">BRIGHTBLU</span>
               <span className="px-2 py-0.5 rounded-full bg-primary-container/20 text-bb-blue-bright font-label-caps text-label-caps uppercase">
                 BLUOps Payments Engine
               </span>
             </div>
-            <h1 className="font-headline-md text-headline-md text-white mb-1">EV Charging Operations</h1>
+            <h1 className="font-headline-md text-headline-md text-on-surface-strong mb-1">EV Charging Operations</h1>
             <p className="font-body-sm text-body-sm text-on-surface-variant max-w-sm">
               Internal gateway for EV home-charger survey &amp; installation kit collections from OEM dealerships.
             </p>
           </div>
 
           <div className="my-7 w-full h-[2px] bg-gradient-to-r from-transparent via-bb-border-subtle to-transparent relative">
-            <div className="absolute left-1/2 -translate-x-1/2 -top-[1px] w-12 h-[3px] bg-bb-status-faulted rounded-full shadow-[0_0_8px_rgba(229,32,95,0.8)]" />
+            <div className="absolute left-1/2 -translate-x-1/2 -top-[1px] w-12 h-[3px] bg-bb-status-faulted rounded-full shadow-bar-login" />
           </div>
 
           <form className="space-y-4" onSubmit={onSubmit} noValidate>
@@ -121,7 +125,7 @@ export function Login() {
                   type="button"
                   aria-label={showPwd ? 'Hide password' : 'Show password'}
                   onClick={() => setShowPwd((s) => !s)}
-                  className="text-outline hover:text-white transition-colors flex"
+                  className="text-outline hover:text-on-surface-strong transition-colors flex"
                 >
                   <Icon name={showPwd ? 'visibility_off' : 'visibility'} className="text-[20px]" />
                 </button>

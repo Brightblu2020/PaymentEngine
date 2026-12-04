@@ -1,53 +1,17 @@
-/** Design tokens extracted from the Stitch "BrightBlu Design System" (see /design/stitch). */
+/** Design tokens: spacing and type from the Stitch "BrightBlu Design System" (see /design/stitch); colours from src/theme/tokens.js. */
+import plugin from 'tailwindcss/plugin';
+import { tailwindColors, tailwindTextColors, themeVariables } from './src/theme/tokens.js';
+
 /** @type {import('tailwindcss').Config} */
 export default {
-  darkMode: 'class',
+  darkMode: ['selector', '[data-theme="dark"]'],
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
     extend: {
-      colors: {
-        background: '#040e3a',
-        surface: '#040e3a',
-        'surface-dim': '#040e3a',
-        'surface-bright': '#2d3662',
-        'surface-variant': '#28325d',
-        'surface-container-lowest': '#000836',
-        'surface-container-low': '#0d1843',
-        'surface-container': '#121c47',
-        'surface-container-high': '#1d2752',
-        'surface-container-highest': '#28325d',
-        'on-surface': '#dde1ff',
-        'on-surface-variant': '#c3c6d7',
-        outline: '#8d90a0',
-        'outline-variant': '#434654',
-        primary: '#b4c5ff',
-        'primary-container': '#2160e6',
-        'on-primary-container': '#e7eaff',
-        'primary-fixed': '#dbe1ff',
-        'primary-fixed-dim': '#b4c5ff',
-        secondary: '#4bddff',
-        'secondary-container': '#01c1e3',
-        'secondary-fixed': '#aeecff',
-        tertiary: '#ffb2bd',
-        'tertiary-container': '#d20553',
-        error: '#ffb4ab',
-        'error-container': '#93000a',
-        'bb-navy': '#1b2a6c',
-        'bb-navy-deep': '#101a45',
-        'bb-ink': '#0e1220',
-        'bb-mint': '#9fd8c7',
-        'bb-blue-bright': '#3f7bff',
-        'bb-border-focus': '#3f7bff',
-        'bb-border-subtle': '#1e2b58',
-        'bb-surface-card': '#131b38',
-        'bb-surface-card-hover': '#17234a',
-        'bb-status-available': '#10b981',
-        'bb-status-charging': '#2160e6',
-        'bb-status-preparing': '#f59e0b',
-        'bb-status-finishing': '#f97316',
-        'bb-status-faulted': '#e5205f',
-        'bb-status-offline': '#4b5563',
-      },
+      // Every colour is a CSS variable with a dark and a light value: see src/theme/tokens.js (Step 7c).
+      colors: tailwindColors(),
+      // Text uses the token's text shade (the same colour in dark; a darker, AA-safe shade in light).
+      textColor: tailwindTextColors(),
       borderRadius: { DEFAULT: '0.25rem', lg: '0.5rem', xl: '0.75rem', full: '9999px' },
       spacing: {
         'space-xs': '0.25rem',
@@ -89,12 +53,32 @@ export default {
         rise: 'rise 450ms ease-out both',
       },
       boxShadow: {
-        'glow-primary': '0 0 12px rgba(33,96,230,0.35)',
-        'glow-cyan': '0 0 16px rgba(1,193,227,0.35)',
-        'glow-crimson': '0 0 12px rgba(229,32,95,0.6)',
-        'focus-ring': '0 0 0 2px rgba(63,123,255,0.4)',
+        'glow-primary': 'var(--fx-shadow-glow-primary)',
+        'glow-cyan': 'var(--fx-shadow-glow-cyan)',
+        'glow-crimson': 'var(--fx-shadow-glow-crimson)',
+        'bar-crimson': 'var(--fx-shadow-bar-crimson)',
+        'bar-cyan': 'var(--fx-shadow-bar-cyan)',
+        'bar-tertiary': 'var(--fx-shadow-bar-tertiary)',
+        'bar-login': 'var(--fx-shadow-bar-login)',
+        'btn-primary': 'var(--fx-shadow-btn-primary)',
+        selected: 'var(--fx-shadow-selected)',
+        topbar: 'var(--fx-shadow-topbar)',
+        footer: 'var(--fx-shadow-footer)',
+        // A wrapper that holds a transparent input is the control: the same inset line as inputs get (index.css).
+        control: 'inset 0 0 0 1px var(--fx-control-border)',
+        'focus-ring': 'var(--fx-shadow-focus-ring)',
+        card: 'var(--fx-shadow-card)',
+        overlay: 'var(--fx-shadow-overlay)',
       },
     },
   },
-  plugins: [],
+  plugins: [
+    // The variables of both themes. Dark is also the fallback when no data-theme is set.
+    plugin(({ addBase }) => {
+      addBase({
+        ':root, :root[data-theme="dark"]': themeVariables('dark'),
+        ':root[data-theme="light"]': themeVariables('light'),
+      });
+    }),
+  ],
 };

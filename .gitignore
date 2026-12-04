@@ -7,3 +7,5 @@ coverage
 storage
 .test-storage
 .claude
+# Step 7c: local theme screenshots (npm run theme:shots -w apps/web)
+apps/web/theme-shots/

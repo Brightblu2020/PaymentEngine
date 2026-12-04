@@ -134,10 +134,10 @@ export function Invoices() {
             ))}
           </Select>
         )}
-        <div className="flex items-center gap-1 bg-surface-container rounded-lg px-2 py-2">
+        <div className="flex items-center gap-1 bg-surface-container rounded-lg px-2 py-2 shadow-control">
           <Icon name="calendar_today" className="text-secondary text-base" />
-          <input aria-label="From" type="date" value={params.get('from') ?? ''} onChange={(e) => setFilter('from', e.target.value)} className="bg-transparent text-on-surface font-data-mono text-data-mono outline-none [color-scheme:dark] min-w-0" />
-          <input aria-label="To" type="date" value={params.get('to') ?? ''} onChange={(e) => setFilter('to', e.target.value)} className="bg-transparent text-on-surface font-data-mono text-data-mono outline-none [color-scheme:dark] min-w-0" />
+          <input aria-label="From" type="date" value={params.get('from') ?? ''} onChange={(e) => setFilter('from', e.target.value)} className="bg-transparent text-on-surface font-data-mono text-data-mono outline-none scheme-theme min-w-0" />
+          <input aria-label="To" type="date" value={params.get('to') ?? ''} onChange={(e) => setFilter('to', e.target.value)} className="bg-transparent text-on-surface font-data-mono text-data-mono outline-none scheme-theme min-w-0" />
         </div>
         {FILTERS.some((k) => params.get(k)) && (
           <Button

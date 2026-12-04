@@ -115,10 +115,10 @@ export function Reports() {
               aria-pressed={type === t.key}
               className={cx(
                 'text-left rounded-xl p-space-md flex flex-col gap-space-xs transition-all',
-                type === t.key ? 'bg-surface-container-high ring-1 ring-bb-border-focus shadow-[0_0_16px_rgba(63,123,255,0.2)]' : 'bg-surface-container-low hover:bg-surface-container',
+                type === t.key ? 'bg-surface-container-high ring-1 ring-bb-border-focus shadow-selected' : 'bg-surface-container-low hover:bg-surface-container',
               )}
             >
-              <span className={cx('w-9 h-9 rounded-lg grid place-items-center', type === t.key ? 'bg-primary-container text-white' : 'bg-surface-container-high text-secondary')}>
+              <span className={cx('w-9 h-9 rounded-lg grid place-items-center', type === t.key ? 'bg-primary-container text-on-primary' : 'bg-surface-container-high text-secondary')}>
                 <Icon name={t.icon} className="text-lg" />
               </span>
               <span className="font-headline-sm text-headline-sm text-on-surface">{t.title}</span>
@@ -151,11 +151,11 @@ export function Reports() {
           </div>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-space-sm">
-          <div className="flex items-center gap-1 bg-surface-container rounded-lg px-2 py-2">
+          <div className="flex items-center gap-1 bg-surface-container rounded-lg px-2 py-2 shadow-control">
             <Icon name="calendar_today" className="text-secondary text-base" />
-            <input aria-label="From" type="date" value={from} onChange={(e) => set('from', e.target.value)} className="bg-transparent text-on-surface font-data-mono text-data-mono outline-none [color-scheme:dark] min-w-0" />
+            <input aria-label="From" type="date" value={from} onChange={(e) => set('from', e.target.value)} className="bg-transparent text-on-surface font-data-mono text-data-mono outline-none scheme-theme min-w-0" />
             <span className="text-outline">–</span>
-            <input aria-label="To" type="date" value={to} onChange={(e) => set('to', e.target.value)} className="bg-transparent text-on-surface font-data-mono text-data-mono outline-none [color-scheme:dark] min-w-0" />
+            <input aria-label="To" type="date" value={to} onChange={(e) => set('to', e.target.value)} className="bg-transparent text-on-surface font-data-mono text-data-mono outline-none scheme-theme min-w-0" />
           </div>
           <Select aria-label="Dealer" icon="storefront" value={params.get('dealerId') ?? ''} onChange={(e) => set('dealerId', e.target.value)}>
             <option value="">All dealers</option>

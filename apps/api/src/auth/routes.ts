@@ -6,7 +6,7 @@ import { audit } from '../lib/audit.js';
 import { HttpError } from '../lib/errors.js';
 import { none, validate } from '../lib/validate.js';
 import { authProvider, AuthError } from './index.js';
-import { requireAuth, SESSION_COOKIE } from './middleware.js';
+import { anySignedIn, requireAuth, SESSION_COOKIE } from './middleware.js';
 import { SESSION_TTL_SECONDS } from './passwordProvider.js';
 import { appLink, checkToken, issueToken, linkError, sendAccountEmail, usePasswordLink } from '../services/accounts.js';
 import { prisma } from '../lib/db.js';
@@ -62,8 +62,25 @@ authRouter.post('/login', loginLimiter, validate({ body: LoginBody, query: none 
 });
 
 /** The signed-in user and their effective permissions (the UI hides what they cannot use; the API enforces it). */
-authRouter.get('/me', validate({ query: none }), requireAuth, (req, res) => {
-  res.json({ user: req.user, permissions: [...(req.permissions ?? [])].sort() });
+authRouter.get('/me', validate({ query: none }), requireAuth, async (req, res) => {
+  const own = await prisma.user.findUnique({ where: { id: req.user!.id }, select: { themePreference: true } });
+  // preferences.theme: LIGHT / DARK / SYSTEM, or null when the user never chose one (the web app then shows dark).
+  res.json({ user: req.user, permissions: [...(req.permissions ?? [])].sort(), preferences: { theme: own?.themePreference ?? null } });
+});
+
+/** Step 7c: the signed-in user's own preferences (theme). Any org type; audited like the OEM switcher. */
+const PreferencesBody = z.object({ theme: z.enum(['LIGHT', 'DARK', 'SYSTEM']) }).strict();
+authRouter.patch('/me/preferences', requireAuth, anySignedIn, validate({ body: PreferencesBody, query: none }), async (req, res) => {
+  const { theme } = PreferencesBody.parse(req.body);
+  const user = req.user!;
+  const before = await prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: { themePreference: true } });
+  if (before.themePreference !== theme) {
+    await prisma.$transaction([
+      prisma.user.update({ where: { id: user.id }, data: { themePreference: theme } }),
+      prisma.auditLog.create({ data: { actorId: user.id, actorRole: user.role, action: 'USER_THEME_CHANGED', entityType: 'user', entityId: user.id, before: { theme: before.themePreference }, after: { theme }, ip: req.ip ?? null } }),
+    ]);
+  }
+  res.json({ preferences: { theme } });
 });
 
 authRouter.post('/logout', validate({ query: none }), requireAuth, async (req, res) => {

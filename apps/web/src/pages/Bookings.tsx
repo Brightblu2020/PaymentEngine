@@ -133,7 +133,7 @@ export function Bookings() {
               className="w-full bg-surface-container text-on-surface font-body-sm text-body-sm pl-10 pr-4 py-2.5 rounded-lg outline-none placeholder:text-outline focus:bg-surface-container-high focus:shadow-focus-ring"
             />
           </div>
-          <div className="flex items-center gap-1.5 bg-surface-container rounded-lg px-2 py-1">
+          <div className="flex items-center gap-1.5 bg-surface-container rounded-lg px-2 py-1 shadow-control">
             <Icon name="calendar_today" className="text-secondary text-base" />
             <label className="sr-only" htmlFor="from">
               Created from
@@ -143,7 +143,7 @@ export function Bookings() {
               type="date"
               value={params.get('from') ?? ''}
               onChange={(e) => setFilter('from', e.target.value)}
-              className="bg-transparent text-on-surface font-data-mono text-data-mono outline-none [color-scheme:dark]"
+              className="bg-transparent text-on-surface font-data-mono text-data-mono outline-none scheme-theme"
             />
             <span className="text-outline">–</span>
             <label className="sr-only" htmlFor="to">
@@ -154,7 +154,7 @@ export function Bookings() {
               type="date"
               value={params.get('to') ?? ''}
               onChange={(e) => setFilter('to', e.target.value)}
-              className="bg-transparent text-on-surface font-data-mono text-data-mono outline-none [color-scheme:dark]"
+              className="bg-transparent text-on-surface font-data-mono text-data-mono outline-none scheme-theme"
             />
           </div>
         </div>

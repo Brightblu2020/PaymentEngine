@@ -107,7 +107,7 @@ export function Oems() {
             <Tr key={o.id}>
               <Td>
                 <span className="flex items-center gap-2">
-                  {o.hasLogo ? <img src={logoUrl(o)} alt="" className="w-7 h-7 rounded object-contain bg-white" /> : <Icon name="factory" className="text-secondary" />}
+                  {o.hasLogo ? <img src={logoUrl(o)} alt="" className="w-7 h-7 rounded object-contain bg-paper" /> : <Icon name="factory" className="text-secondary" />}
                   <span className="font-label-ui text-label-ui text-on-surface">{o.name}</span>
                 </span>
               </Td>
@@ -241,7 +241,7 @@ export function OemSettings() {
               OEMs
             </Button>
           </Link>
-          {o.hasLogo && <img src={logoUrl(o)} alt="" className="w-9 h-9 rounded object-contain bg-white" />}
+          {o.hasLogo && <img src={logoUrl(o)} alt="" className="w-9 h-9 rounded object-contain bg-paper" />}
           <h1 className="font-headline-sm text-headline-sm text-on-surface">{wizard ? `Set up ${o.name}` : `${o.name} settings`}</h1>
           <StatusChip tone={STATUS_TONE[o.status]}>{o.status}</StatusChip>
           <span className="font-data-mono text-data-mono text-outline">{o.publicId}</span>
@@ -424,7 +424,7 @@ function ProfileTab({ d, busy, act }: { d: OemDetail; busy: boolean; act: Act })
         </div>
         <div className="flex flex-wrap items-center gap-space-sm pt-space-sm">
           <span className="font-label-ui text-label-ui text-on-surface-variant">Logo</span>
-          {o.hasLogo && <img src={logoUrl(o)} alt={`${o.name} logo`} className="h-10 rounded bg-white p-1 object-contain" />}
+          {o.hasLogo && <img src={logoUrl(o)} alt={`${o.name} logo`} className="h-10 rounded bg-paper p-1 object-contain" />}
           <label className="inline-flex items-center gap-2 cursor-pointer bg-surface-container hover:bg-surface-container-high rounded-lg px-space-md py-2 font-label-ui text-label-ui text-on-surface">
             <Icon name="upload" className="text-secondary text-base" />
             {o.hasLogo ? 'Replace logo' : 'Upload logo'} (PNG, JPEG or WebP, ≤ 300 KB)

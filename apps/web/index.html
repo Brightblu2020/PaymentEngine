@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -9,6 +9,18 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@500;600;700&display=swap" rel="stylesheet" />
     <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
     <title>BLUOps Payments Engine</title>
+    <!-- Theme before the first paint (Step 7c): the saved choice, else dark. Same rule as src/theme/theme.ts. -->
+    <script>
+      (function () {
+        var t = 'dark';
+        try {
+          var c = String(localStorage.getItem('bluops-theme') || '').toLowerCase();
+          if (c === 'light') t = 'light';
+          else if (c === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) t = 'light';
+        } catch (e) {}
+        document.documentElement.setAttribute('data-theme', t);
+      })();
+    </script>
   </head>
   <body class="bg-background font-body-md text-body-md text-on-surface antialiased">
     <div id="root"></div>

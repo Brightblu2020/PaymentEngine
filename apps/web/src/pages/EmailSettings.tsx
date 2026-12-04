@@ -215,13 +215,13 @@ export function EmailSettings({ email, onSaved, oem }: { email: EmailData; onSav
             </ul>
           )}
 
-          <div className="bg-white text-[#0e1220] rounded-lg p-space-md font-body-sm text-body-sm">
+          <div className="bg-paper text-bb-ink rounded-lg p-space-md font-body-sm text-body-sm">
             <div className="font-semibold mb-1">Subject: {effectiveSubject}</div>
             <div className="whitespace-pre-wrap">
               Dear {SAMPLE.dealer_name} team,{'\n\n'}
               {fill(tpl.body)}
             </div>
-            <div className="text-[#6b7280] text-xs mt-2">
+            <div className="text-paper-muted text-xs mt-2">
               {isStarter ? '[Amount table + Pay button are added here] ' : ''}
               Questions: {support}
             </div>

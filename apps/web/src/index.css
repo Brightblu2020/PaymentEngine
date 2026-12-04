@@ -11,6 +11,25 @@
   body {
     overscroll-behavior: none;
   }
+
+  /*
+   * Theme (Step 7c). Every colour comes from the variables that tailwind.config.js writes from
+   * src/theme/tokens.js for :root[data-theme="dark"] and :root[data-theme="light"].
+   *
+   * Form controls: an inset 1px line through Tailwind's shadow variable, so rings and the focus ring still
+   * compose with it. It is transparent in dark (controls are fills there) and a 3:1 border in light.
+   * :where() keeps the specificity at zero: any shadow utility on the control wins. A transparent control sits
+   * inside a styled wrapper, which carries the line instead (`shadow-control`).
+   */
+  :where(input:not([type='checkbox'], [type='radio'], [type='file'], [type='range']), select, textarea):where(:not(.bg-transparent)) {
+    --tw-shadow: inset 0 0 0 1px var(--fx-control-border);
+    box-shadow: var(--tw-ring-offset-shadow, 0 0 transparent), var(--tw-ring-shadow, 0 0 transparent), var(--tw-shadow);
+  }
+}
+
+/* Native pieces of a control (date picker icon and popup) follow the theme. */
+.scheme-theme {
+  color-scheme: var(--fx-color-scheme);
 }
 
 .material-symbols-outlined {

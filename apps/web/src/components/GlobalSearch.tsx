@@ -104,7 +104,7 @@ export function GlobalSearch() {
       />
       <span className="absolute right-3 top-1/2 -translate-y-1/2 font-label-caps text-label-caps text-outline bg-surface-container px-1.5 py-0.5 rounded pointer-events-none">CTRL K</span>
       {open && q.trim().length >= 2 && (
-        <div id="global-search-results" role="listbox" className="absolute z-50 mt-1 w-full max-h-[70vh] overflow-y-auto rounded-xl bg-surface-container-low shadow-2xl p-space-xs">
+        <div id="global-search-results" role="listbox" className="absolute z-50 mt-1 w-full max-h-[70vh] overflow-y-auto rounded-xl bg-surface-container-low shadow-overlay p-space-xs">
           {loading && !data && <p className="px-3 py-2 font-body-sm text-body-sm text-on-surface-variant">Searching…</p>}
           {data && data.groups.every((g) => g.items.length === 0) && <p className="px-3 py-3 font-body-sm text-body-sm text-on-surface-variant">No matches for “{data.q}”.</p>}
           {data?.groups

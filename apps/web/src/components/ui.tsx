@@ -15,10 +15,10 @@ export function Icon({ name, className }: { name: string; className?: string }) 
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'soft';
 const buttonStyles: Record<ButtonVariant, string> = {
   primary:
-    'text-white bg-gradient-to-r from-primary-container via-bb-blue-bright to-secondary-container shadow-lg shadow-primary-container/25 hover:brightness-110 active:translate-y-0.5',
+    'text-on-primary bg-gradient-to-r from-btn-primary-from via-btn-primary-via to-btn-primary-to shadow-btn-primary hover:brightness-110 active:translate-y-0.5',
   secondary: 'bg-surface-container-high hover:bg-surface-bright text-on-surface shadow-sm',
   ghost: 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container',
-  soft: 'bg-primary-container/20 hover:bg-primary-container text-primary hover:text-white',
+  soft: 'bg-primary-container/20 hover:bg-primary-container text-primary hover:text-on-primary',
 };
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -74,7 +74,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input({ l
           aria-invalid={!!error}
           aria-describedby={error ? `${id}-error` : undefined}
           className={cx(
-            'w-full py-2.5 rounded-lg bg-surface-container text-white placeholder:text-outline/60 font-body-md text-body-md transition-all outline-none focus:bg-surface-container-high focus:shadow-focus-ring',
+            'w-full py-2.5 rounded-lg bg-surface-container text-on-surface-strong placeholder:text-placeholder font-body-md text-body-md transition-all outline-none focus:bg-surface-container-high focus:shadow-focus-ring',
             icon ? 'pl-11' : 'pl-4',
             trailing ? 'pr-11' : 'pr-4',
             error && 'ring-2 ring-bb-status-faulted text-error',
@@ -92,7 +92,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input({ l
 /* ---------- Card ---------- */
 
 export function Card({ children, className }: { children: ReactNode; className?: string }) {
-  return <section className={cx('bg-surface-container-low rounded-xl shadow-lg overflow-hidden', className)}>{children}</section>;
+  return <section className={cx('bg-surface-container-low rounded-xl shadow-card overflow-hidden', className)}>{children}</section>;
 }
 
 /** Card header with the coloured "spotlight" bar from the design. */
@@ -109,7 +109,7 @@ export function CardHeader({
   badge?: ReactNode;
   aside?: ReactNode;
 }) {
-  const bar = accent === 'crimson' ? 'bg-bb-status-faulted shadow-[0_0_8px_rgba(229,32,95,0.7)]' : 'bg-secondary-container shadow-[0_0_8px_rgba(1,193,227,0.6)]';
+  const bar = accent === 'crimson' ? 'bg-bb-status-faulted shadow-bar-crimson' : 'bg-secondary-container shadow-bar-cyan';
   return (
     <div className="p-space-md flex flex-wrap items-center justify-between gap-space-sm">
       <div className="flex items-center gap-3">
@@ -407,7 +407,7 @@ export function Tooltip({ text, children }: { text: string; children: ReactNode 
       {children}
       <span
         role="tooltip"
-        className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 whitespace-nowrap rounded bg-surface-bright px-2 py-1 font-body-sm text-body-sm text-on-surface opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus:opacity-100"
+        className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 whitespace-nowrap rounded bg-surface-bright px-2 py-1 font-body-sm text-body-sm text-on-surface opacity-0 shadow-card transition-opacity group-hover:opacity-100 group-focus:opacity-100"
       >
         {text}
       </span>

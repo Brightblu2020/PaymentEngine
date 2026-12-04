@@ -237,37 +237,39 @@ enum SerialSource {
 }
 
 model User {
-  id                 String     @id @default(uuid()) @db.Uuid
-  publicId           String     @unique @default(dbgenerated("gen_public_id('usr'::text)")) @map("public_id")
-  email              String     @unique
+  id                 String           @id @default(uuid()) @db.Uuid
+  publicId           String           @unique @default(dbgenerated("gen_public_id('usr'::text)")) @map("public_id")
+  email              String           @unique
   name               String
-  orgType            OrgType    @default(BRIGHTBLU) @map("org_type")
+  orgType            OrgType          @default(BRIGHTBLU) @map("org_type")
   /// Bumped on every change to this user's effective permissions (cache key, Step 5i).
-  permissionsVersion Int        @default(1) @map("permissions_version")
+  permissionsVersion Int              @default(1) @map("permissions_version")
   /// Required for OEM and DEALER users: the OEM they belong to.
-  oemId              String?    @map("oem_id") @db.Uuid
+  oemId              String?          @map("oem_id") @db.Uuid
   /// Required for DEALER users.
-  dealerId           String?    @map("dealer_id") @db.Uuid
+  dealerId           String?          @map("dealer_id") @db.Uuid
   role               Role
-  passwordHash       String?    @map("password_hash")
+  passwordHash       String?          @map("password_hash")
   /// Kept in sync with status (false only when DISABLED) for older code paths.
-  active             Boolean    @default(true)
+  active             Boolean          @default(true)
   /// Step 7a: invite, set password, lockout and session revocation.
-  status             UserStatus @default(ACTIVE)
+  status             UserStatus       @default(ACTIVE)
   phone              String?
   designation        String?
-  passwordSetAt      DateTime?  @map("password_set_at") @db.Timestamptz(6)
-  invitedById        String?    @map("invited_by") @db.Uuid
-  invitedAt          DateTime?  @map("invited_at") @db.Timestamptz(6)
-  failedLoginCount   Int        @default(0) @map("failed_login_count")
-  lockedUntil        DateTime?  @map("locked_until") @db.Timestamptz(6)
+  passwordSetAt      DateTime?        @map("password_set_at") @db.Timestamptz(6)
+  invitedById        String?          @map("invited_by") @db.Uuid
+  invitedAt          DateTime?        @map("invited_at") @db.Timestamptz(6)
+  failedLoginCount   Int              @default(0) @map("failed_login_count")
+  lockedUntil        DateTime?        @map("locked_until") @db.Timestamptz(6)
   /// Bumped on disable and password reset: sessions signed with an older value end.
-  sessionVersion     Int        @default(1) @map("session_version")
+  sessionVersion     Int              @default(1) @map("session_version")
+  /// Step 7c: the user's own theme choice (follows them across devices). Null = never chosen: the web app shows dark.
+  themePreference    ThemePreference? @map("theme_preference")
   /// A non-login user that acts for an API client (e.g. "Tata Power API"); hidden from user lists.
-  isService          Boolean    @default(false) @map("is_service")
-  lastLoginAt        DateTime?  @map("last_login_at") @db.Timestamptz(6)
-  createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  isService          Boolean          @default(false) @map("is_service")
+  lastLoginAt        DateTime?        @map("last_login_at") @db.Timestamptz(6)
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   oem    Oem?    @relation("OemUsers", fields: [oemId], references: [id], onDelete: Restrict)
   dealer Dealer? @relation("DealerUsers", fields: [dealerId], references: [id], onDelete: Restrict)
@@ -1428,4 +1430,11 @@ model Warranty {
   @@index([serialNumber(ops: raw("gin_trgm_ops"))], type: Gin, map: "warranties_serial_number_trgm")
   @@index([chargerId(ops: raw("gin_trgm_ops"))], type: Gin, map: "warranties_charger_id_trgm")
   @@map("warranties")
+}
+
+/// Step 7c: web app theme chosen by a user.
+enum ThemePreference {
+  LIGHT
+  DARK
+  SYSTEM
 }

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button, Icon, Input } from '../components/ui';
 import { api, ApiError } from '../lib/api';
+import { ThemeSwitch } from '../theme/ThemeProvider';
 
 /*
  * Step 7a public account pages: Forgot password, Set password (invite link) and Reset password (reset link).
@@ -13,14 +14,17 @@ export const APP_NAME = 'BLUOps Payments Engine';
 export function AuthShell({ title, subtitle, children }: { title: string; subtitle?: ReactNode; children: ReactNode }) {
   return (
     <main className="min-h-screen w-full flex items-center justify-center p-space-md bg-surface">
-      <div className="w-full max-w-lg relative bg-bb-surface-card rounded-xl shadow-2xl p-8 sm:p-10">
+      <div className="fixed top-space-md right-space-md z-10">
+        <ThemeSwitch compact />
+      </div>
+      <div className="w-full max-w-lg relative bg-bb-surface-card rounded-xl shadow-overlay p-8 sm:p-10">
         <div className="flex flex-col items-center text-center mb-6">
           <img alt="BRIGHTBLU" src="/brightblu-mark.svg" className="w-14 h-14 rounded-xl shadow-md mb-4" />
           <div className="flex items-center gap-2 mb-2">
-            <span className="font-headline-sm text-headline-sm font-bold tracking-tight text-white">BRIGHTBLU</span>
+            <span className="font-headline-sm text-headline-sm font-bold tracking-tight text-on-surface-strong">BRIGHTBLU</span>
             <span className="px-2 py-0.5 rounded-full bg-primary-container/20 text-bb-blue-bright font-label-caps text-label-caps uppercase">{APP_NAME}</span>
           </div>
-          <h1 className="font-headline-md text-headline-md text-white mb-1">{title}</h1>
+          <h1 className="font-headline-md text-headline-md text-on-surface-strong mb-1">{title}</h1>
           {subtitle && <p className="font-body-sm text-body-sm text-on-surface-variant max-w-sm">{subtitle}</p>}
         </div>
         {children}
@@ -189,7 +193,7 @@ export function PasswordLinkPage({ type }: { type: 'invite' | 'reset' }) {
     }
   };
   const eye = (
-    <button type="button" aria-label={show ? 'Hide password' : 'Show password'} onClick={() => setShow((s) => !s)} className="text-outline hover:text-white transition-colors flex">
+    <button type="button" aria-label={show ? 'Hide password' : 'Show password'} onClick={() => setShow((s) => !s)} className="text-outline hover:text-on-surface-strong transition-colors flex">
       <Icon name={show ? 'visibility_off' : 'visibility'} className="text-[20px]" />
     </button>
   );

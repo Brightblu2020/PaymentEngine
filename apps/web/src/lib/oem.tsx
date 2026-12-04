@@ -53,7 +53,7 @@ export function OemBadge({ oem, size = 20 }: { oem: { id: string; name: string; 
   return (
     <span className="inline-flex items-center gap-1.5 font-label-ui text-label-ui text-on-surface whitespace-nowrap">
       {oem.hasLogo ? (
-        <img src={`/api/v1/oems/${oem.id}/logo${oem.updatedAt ? `?v=${encodeURIComponent(oem.updatedAt)}` : ''}`} alt="" style={{ width: size, height: size }} className="rounded object-contain bg-white" />
+        <img src={`/api/v1/oems/${oem.id}/logo${oem.updatedAt ? `?v=${encodeURIComponent(oem.updatedAt)}` : ''}`} alt="" style={{ width: size, height: size }} className="rounded object-contain bg-paper" />
       ) : (
         <span className="material-symbols-outlined text-secondary" style={{ fontSize: size }} aria-hidden>
           factory

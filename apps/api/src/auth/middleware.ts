@@ -10,6 +10,8 @@ export const SESSION_COOKIE = 'bb_session';
 
 /** The only API paths a dealer user may call. Everything else is staff or OEM API. */
 export const DEALER_PATHS = ['/api/v1/auth', '/api/v1/me', '/api/v1/oems', '/api/v1/dealer'];
+/** A user's own display preferences (Step 7c: theme). The one write every org type may make, besides sign-out. */
+export const OWN_PREFERENCES_PATH = '/api/v1/auth/me/preferences';
 /** The only writes a dealer user may make: its bulk payments. */
 export const DEALER_WRITE_PATHS = ['/api/v1/dealer/payment-batches'];
 
@@ -40,7 +42,7 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
   }
   // OEM and dealer users are read-only everywhere: only sign-out, and for dealers their bulk payments.
   const dealerWrite = req.user.orgType === 'DEALER' && DEALER_WRITE_PATHS.some((p) => url === p || url.startsWith(`${p}/`));
-  if (req.user.orgType !== 'BRIGHTBLU' && !['GET', 'HEAD'].includes(req.method) && !url.startsWith('/api/v1/auth/logout') && !dealerWrite) {
+  if (req.user.orgType !== 'BRIGHTBLU' && !['GET', 'HEAD'].includes(req.method) && !url.startsWith('/api/v1/auth/logout') && url !== OWN_PREFERENCES_PATH && !dealerWrite) {
     return next(new HttpError(403, 'READ_ONLY', 'Your account can view data only'));
   }
   try {

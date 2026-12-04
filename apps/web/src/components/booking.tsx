@@ -264,7 +264,7 @@ export function DealerPicker({
         aria-invalid={!!error}
         onClick={() => setOpen((o) => !o)}
         className={cx(
-          'w-full bg-surface-container rounded-lg p-2.5 flex items-center justify-between text-left hover:bg-surface-container-high transition-colors',
+          'w-full bg-surface-container rounded-lg p-2.5 flex items-center justify-between text-left hover:bg-surface-container-high transition-colors shadow-control',
           error && 'ring-2 ring-bb-status-faulted',
         )}
       >
@@ -275,7 +275,7 @@ export function DealerPicker({
         <Icon name="expand_more" className="text-outline text-base" />
       </button>
       {open && (
-        <div className="absolute z-30 mt-1 w-full rounded-lg bg-surface-container-high shadow-2xl p-2">
+        <div className="absolute z-30 mt-1 w-full rounded-lg bg-surface-container-high shadow-overlay p-2">
           <input
             autoFocus
             value={q}

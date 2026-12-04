@@ -138,7 +138,7 @@ export function Refunds() {
               className={cx('px-space-md py-2 rounded-md font-label-ui text-label-ui flex items-center gap-2', tab === t.key ? 'bg-primary-container text-on-primary-container' : 'text-on-surface-variant hover:text-on-surface')}
             >
               {t.label}
-              {t.count != null && <span className={cx('px-1.5 rounded-full font-label-caps text-label-caps', t.key === 'awaiting' && t.count > 0 ? 'bg-bb-status-faulted text-white' : 'bg-surface-container-highest')}>{t.count}</span>}
+              {t.count != null && <span className={cx('px-1.5 rounded-full font-label-caps text-label-caps', t.key === 'awaiting' && t.count > 0 ? 'bg-danger-solid text-on-primary' : 'bg-surface-container-highest')}>{t.count}</span>}
             </button>
           ))}
       </div>

@@ -99,7 +99,7 @@ export function LogFollowUpPanel({ dealer, bookingId, paymentRequestId, onClose,
       </label>
       <label className="flex flex-col gap-1 max-w-xs">
         <span className="font-label-caps text-label-caps text-on-surface-variant">NEXT FOLLOW-UP (OPTIONAL)</span>
-        <input type="date" value={next} onChange={(e) => setNext(e.target.value)} className="bg-surface-container text-on-surface px-3 py-2 rounded-lg outline-none [color-scheme:dark] focus:shadow-focus-ring" />
+        <input type="date" value={next} onChange={(e) => setNext(e.target.value)} className="bg-surface-container text-on-surface px-3 py-2 rounded-lg outline-none scheme-theme focus:shadow-focus-ring" />
       </label>
       {error && <p className="font-body-sm text-body-sm text-error">{error}</p>}
     </SlideOver>

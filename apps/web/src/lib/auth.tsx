@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { api, type User } from './api';
+import { themeSync } from '../theme/ThemeProvider';
 
 type AuthState = {
   user: User | null;
@@ -25,12 +26,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const r = await api<{ user: User; permissions: string[] }>('/auth/me');
+      const r = await api<{ user: User; permissions: string[]; preferences?: { theme: string | null } }>('/auth/me');
       setUser(r.user);
       setPermissions(new Set(r.permissions ?? []));
+      // Step 7c: the theme follows the user across devices.
+      themeSync.onSession(r.preferences?.theme);
     } catch {
       setUser(null);
       setPermissions(new Set());
+      themeSync.onSignedOut();
     }
   }, []);
 
@@ -55,6 +59,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await api('/auth/logout', { method: 'POST' }).catch(() => undefined);
     setUser(null);
     setPermissions(new Set());
+    themeSync.onSignedOut();
   }, []);
 
   const can = useCallback((...keys: string[]) => keys.some((k) => permissions.has(k)), [permissions]);

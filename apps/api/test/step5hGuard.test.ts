@@ -189,9 +189,10 @@ describe('OEM scope guard (every GET route)', () => {
     expect(leaks, leaks.join("\n")).toEqual([]);
   }, 120_000);
 
-  it('every write route refuses OEM and dealer users (read-only), except sign-out and dealer bulk payments', async () => {
+  it('every write route refuses OEM and dealer users (read-only), except sign-out, their own theme preference and dealer bulk payments', async () => {
     const root = (app as unknown as { router: AnyRouter }).router;
-    const open = [/^\/api\/partner\//, /^\/api\/v1\/auth\/(login|logout|set-password|forgot-password|reset-password)$/, /^\/api\/v1\/webhooks\//, /^\/api\/v1\/mobile\//];
+    // Step 7c: a user's own display preference (theme) is the one other write every org type may make.
+    const open = [/^\/api\/partner\//, /^\/api\/v1\/auth\/(login|logout|set-password|forgot-password|reset-password)$/, /^\/api\/v1\/auth\/me\/preferences$/, /^\/api\/v1\/webhooks\//, /^\/api\/v1\/mobile\//];
     const wrong: string[] = [];
     let checked = 0;
     for (const u of users.filter((x) => !x.label.startsWith('ADMIN'))) {

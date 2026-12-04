@@ -136,11 +136,11 @@ export function AuditLog() {
               className="w-full bg-surface-container text-on-surface font-body-sm text-body-sm pl-10 pr-4 py-2.5 rounded-lg outline-none placeholder:text-outline focus:shadow-focus-ring"
             />
           </div>
-          <div className="flex items-center gap-1 bg-surface-container rounded-lg px-2 py-2">
+          <div className="flex items-center gap-1 bg-surface-container rounded-lg px-2 py-2 shadow-control">
             <Icon name="calendar_today" className="text-secondary text-base" />
-            <input aria-label="From" type="date" value={params.get('from') ?? ''} onChange={(e) => set('from', e.target.value)} className="bg-transparent text-on-surface font-data-mono text-data-mono outline-none [color-scheme:dark]" />
+            <input aria-label="From" type="date" value={params.get('from') ?? ''} onChange={(e) => set('from', e.target.value)} className="bg-transparent text-on-surface font-data-mono text-data-mono outline-none scheme-theme" />
             <span className="text-outline">–</span>
-            <input aria-label="To" type="date" value={params.get('to') ?? ''} onChange={(e) => set('to', e.target.value)} className="bg-transparent text-on-surface font-data-mono text-data-mono outline-none [color-scheme:dark]" />
+            <input aria-label="To" type="date" value={params.get('to') ?? ''} onChange={(e) => set('to', e.target.value)} className="bg-transparent text-on-surface font-data-mono text-data-mono outline-none scheme-theme" />
           </div>
           {FILTERS.some((k) => params.get(k)) && (
             <Button

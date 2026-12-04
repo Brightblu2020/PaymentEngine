@@ -126,6 +126,7 @@ Accountant sees only Dashboard, Invoices, Accounts, Settlements, Reports, Paymen
 - Money as integer paise (bigint). Display ₹ in Indian format (₹1,18,000). Dates DD MMM YYYY, timezone Asia/Kolkata.
 - API under /api/v1, zod on every route, requireAuth + requireRole middleware, central error handler.
 - Reuse the shared UI components (Button, Input, Card, KpiTile, StatusChip, Table, Sidebar, TopBar, Banner); don't duplicate styles.
+- **Theme tokens (Step 7c): no hardcoded colours.** Colours are written only in `apps/web/src/theme/tokens.js` (each with a dark and a light value). Screens use token classes (`bg-surface-container`, `text-on-surface`, `shadow-card` …); never hex, `rgb()`, `text-white`, `bg-gray-900` or a fixed `color-scheme`. Every new screen must be checked in both themes.
 - Tests: Vitest + supertest for API rules (especially interlock, roles, invoice numbering). They share one `_test` DB and run in a single fork (vitest.config.ts); never run two test commands at once.
 
 ## Tata Power partner API v1: FROZEN
@@ -151,6 +152,15 @@ Live on DEV for Tata Power (docs/api/partner-v1.md, Postman collection). **Do no
 - **Permissions:** warranty.view (all org types), warranty.edit (BrightBlu), warranty.export (BrightBlu, OEM). Defaults: Admin and Manager all three, Operations view + edit, Accountant view + export, OEM user view + export, dealer user view. `warranties` is in the central OEM + dealer scope.
 - Seed: per OEM three `<prefix>-WTY-300x` bookings (active, expiring soon, expired); SEED bookings without a commissioning show as not started. Tests: `test/warranty.test.ts` (also asserts the Tata Power rows are unchanged).
 
+## Themes: light and dark (Step 7c)
+- **Tokens** (`apps/web/src/theme/tokens.js`): `COLORS` (name → dark, light, optional `lightText`) and `EFFECTS` (shadows, control border, placeholder, colour scheme). `tailwind.config.js` maps every colour to `rgb(var(--c-<name>) / <alpha>)` (text classes use `--c-<name>-text`) and writes the variables for `:root[data-theme="dark"]` (also the fallback) and `:root[data-theme="light"]`. Dark = the original Stitch values, kept pixel for pixel. Light = DESIGN.md (project root): gray-50 page, white cards with the DESIGN.md card shadow, navy text, Electric Blue for links, buttons and focus, flat blue primary button, no glows.
+- **Not in DESIGN.md, agreed with the product owner:** success `#1e7b4f` and warning `#b45309` (from the Jolt Install Partner report layout). **Darker text shades for AA in light** (`lightText`; fills, bars and borders keep the palette colour): blue `#1b4fbd`, success `#186440`, warning `#8d4107`, crimson `#a41744`, muted text `#5c6585`. Cyan and mint never carry text in light (blue and gray-700 instead).
+- **Form controls:** dark draws them as fills; light adds a 1px gray-500 line (3:1) through one rule in `index.css` (inset shadow via Tailwind's shadow variable, transparent in dark). A transparent input sits in a wrapper that carries `shadow-control`.
+- **Switcher:** Light / Dark / System (`ThemeSwitch`): top bar user menu (name + avatar), and a compact toggle on the login, forgot, set and reset password pages. Default dark. `src/theme/theme.ts` resolves the choice (System follows the OS live); `index.html` runs the same rule inline before the first paint. Saved in `localStorage` key `bluops-theme`.
+- **Per user:** `users.theme_preference` (LIGHT / DARK / SYSTEM, null = never chosen → dark), `PATCH /api/v1/auth/me/preferences` (any signed-in user; the one write OEM and dealer users may make besides sign-out; audit `USER_THEME_CHANGED`), `preferences.theme` in `GET /auth/me`. `src/theme/sync.ts`: a change on the page is saved to the account (after sign-in if made on the login page); otherwise the account's choice is applied.
+- **Not themed:** emails and PDFs; the email preview and OEM logo plates stay white (`bg-paper`).
+- **Tests:** web unit tests `npm run test -w apps/web` (also in `npm test` / CI): theme resolver and sync, contrast of the token pairs (light: all pass; dark: 19 known pairs of the original palette are below 4.5:1, listed in `test/tokens.test.ts`, kept because dark must not change), and `test/noHardcodedColours.test.ts`. API: `test/step7cTheme.test.ts`. Local visual check: `npm run theme:shots -w apps/web -- --url <web> [--base <older build>]` (Playwright screenshots of 7 screens in both themes; dark compared pixel by pixel with the older build).
+
 ## Build order
 1. Foundation, test login, Login + Dashboard ✅
 2. Bookings list, New booking, Booking detail ✅
@@ -163,4 +173,5 @@ Live on DEV for Tata Power (docs/api/partner-v1.md, Postman collection). **Do no
 6a–6f. Accounting flow: Zoho foundation, quote with link, tax invoice on payment, refund documents, Razorpay settlements, accounts team view ✅ in mock mode (docs/prompts/00-accounting-plan.md); to verify against the Zoho test org once credentials arrive
 7a. Invites with set-password link, forgot password, lockout, rename to BLUOps Payments Engine / BRIGHTBLU ✅
 7b. Warranty Tracker (warranties from commissioning, manual entry, KPI tiles, exports, dealer portal) ✅
+7c. Light theme + Light / Dark / System switcher, theme tokens, per-user theme preference ✅
 7. Firestore dual write + read-source switch, Firebase Auth, deployment (DEV server + CI done: docs/deploy/)

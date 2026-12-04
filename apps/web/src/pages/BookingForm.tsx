@@ -286,7 +286,7 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
       />
 
       {duplicateId && (
-        <div role="alert" className="rounded-xl bg-gradient-to-r from-error-container via-surface-container-high to-surface-container-high p-space-md shadow-lg border-l-4 border-bb-status-faulted flex flex-wrap items-center justify-between gap-space-md">
+        <div role="alert" className="rounded-xl bg-gradient-to-r from-error-container via-surface-container-high to-surface-container-high p-space-md shadow-card border-l-4 border-bb-status-faulted flex flex-wrap items-center justify-between gap-space-md">
           <div className="flex items-start gap-space-sm">
             <div className="p-2 bg-bb-status-faulted/20 rounded-lg text-bb-status-faulted">
               <Icon name="gpp_maybe" className="text-xl" />
@@ -495,7 +495,7 @@ export function BookingForm({ mode }: { mode: 'create' | 'edit' }) {
         )}
       </div>
 
-      <div className="bg-surface-container-low rounded-xl px-space-xl py-space-md flex flex-wrap items-center justify-end gap-space-md shadow-lg">
+      <div className="bg-surface-container-low rounded-xl px-space-xl py-space-md flex flex-wrap items-center justify-end gap-space-md shadow-card">
         <Link to={cancelTo}>
           <Button type="button">{isEdit ? 'Discard changes' : 'Cancel'}</Button>
         </Link>
