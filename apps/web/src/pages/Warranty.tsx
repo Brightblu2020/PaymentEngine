@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { SlideOver } from '../components/payments';
-import { Button, Card, EmptyState, Icon, Input, KpiTile, PageHeader, Pagination, Select, SkeletonRows, StatusChip, Table, Td, Th, Tr, cx, type ChipTone } from '../components/ui';
+import { Button, Card, EmptyState, Icon, Input, KpiTile, PageHeader, Pagination, Select, SkeletonRows, Table, Td, Th, cx } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { formatDate, formatDateTime, formatINR } from '../lib/format';
 import { useOem } from '../lib/oem';
+import { DaysLeft, DuplicateChargerNote, W_STATUS, WarrantyChip, type DuplicateCharger, type WStatus } from '../components/warranty';
 
 /*
  * Step 7b: Warranty Tracker. Staff and OEM users at /warranty (API /warranties); dealer users at /dealer/warranty
  * (API /dealer/warranties, their own dealer only, view only). Status and days left come from the API (IST).
  */
 
-type WStatus = 'ACTIVE' | 'EXPIRING_SOON' | 'EXPIRED' | 'NOT_STARTED';
 type Row = {
   bookingId: string;
   publicId: string;
@@ -23,6 +23,7 @@ type Row = {
   dealer: { id: string; name: string; code: string };
   sku: { id: string; code: string; name: string };
   serialNumber: string | null;
+  chargerId: string | null;
   source: 'COMMISSIONING' | 'MANUAL' | null;
   commissionedOn: string | null;
   startDate: string | null;
@@ -43,49 +44,30 @@ type Detail = {
     dealer: { name: string; code: string; city: string | null; gstin: string | null };
   };
   sku: { code: string; name: string; chargerType: string; connectors: { standard: string; type: string }[]; currentWarrantyDays: number; inclusions: string[]; exclusions: string[] };
-  warranty: { id?: string; source?: 'COMMISSIONING' | 'MANUAL'; serialNumber?: string | null; commissionedOn?: string; startDate?: string; endDate?: string; warrantyDays?: number; status: WStatus; daysLeft: number | null; expiredDaysAgo: number | null; used: number | null };
+  warranty: { id?: string; source?: 'COMMISSIONING' | 'MANUAL'; serialNumber?: string | null; chargerId?: string | null; commissionedOn?: string; startDate?: string; endDate?: string; warrantyDays?: number; status: WStatus; daysLeft: number | null; expiredDaysAgo: number | null; used: number | null };
   commissioning: { reportNumber: string | null; completedAt: string | null } | null;
   manualAllowed: boolean;
+  duplicateCharger: DuplicateCharger;
   stages: { stage: 'SURVEY' | 'INSTALLATION_KIT'; status: string; paidAt: string | null; amountPaise: number; invoices: { id: string; number: string | null; status: string; hasPdf: boolean; amountPaise: number }[] }[];
   timeline: { at: string; kind: string; text: string; by: string | null }[];
   expiringSoonDays: number;
 };
 
-const STATUS: Record<WStatus, { label: string; tone: ChipTone; icon: string }> = {
-  ACTIVE: { label: 'Active', tone: 'success', icon: 'verified' },
-  EXPIRING_SOON: { label: 'Expiring soon', tone: 'warning', icon: 'schedule' },
-  EXPIRED: { label: 'Expired', tone: 'danger', icon: 'event_busy' },
-  NOT_STARTED: { label: 'Not started', tone: 'muted', icon: 'hourglass_empty' },
-};
+const STATUS = W_STATUS;
 const STAGE = { SURVEY: 'Survey', INSTALLATION_KIT: 'Installation Kit' } as const;
 const PAGE_SIZE = 50;
 const EMPTY = { oemId: '', dealerId: '', skuId: '', status: '', startFrom: '', startTo: '', endFrom: '', endTo: '', expiringWithin: '', q: '' };
 type Filters = typeof EMPTY;
 
-function DaysLeft({ r }: { r: Pick<Row, 'status' | 'daysLeft' | 'expiredDaysAgo' | 'used'> }) {
-  if (r.status === 'NOT_STARTED') return <span className="text-outline">Commissioning pending</span>;
-  const pct = Math.round((r.used ?? 0) * 100);
-  const bar = r.status === 'EXPIRED' ? 'bg-bb-status-faulted' : r.status === 'EXPIRING_SOON' ? 'bg-bb-status-preparing' : 'bg-bb-status-available';
-  return (
-    <div className="flex flex-col gap-1 min-w-[7rem]">
-      <span className={cx('font-data-mono text-data-mono', r.status === 'EXPIRED' && 'text-bb-status-faulted')}>
-        {r.status === 'EXPIRED' ? `Expired ${r.expiredDaysAgo} day${r.expiredDaysAgo === 1 ? '' : 's'} ago` : `${r.daysLeft} day${r.daysLeft === 1 ? '' : 's'}`}
-      </span>
-      <div className="h-1.5 w-full rounded-full bg-surface-container-highest" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${pct}% of the warranty used`}>
-        <div className={cx('h-1.5 rounded-full', bar)} style={{ width: `${pct}%` }} />
-      </div>
-    </div>
-  );
-}
-
-export const WarrantyChip = ({ status }: { status: WStatus }) => <StatusChip tone={STATUS[status].tone} icon={STATUS[status].icon}>{STATUS[status].label}</StatusChip>;
 
 export function WarrantyTracker({ dealer = false }: { dealer?: boolean }) {
   const { can } = useAuth();
   const { oems } = useOem();
   const base = dealer ? '/dealer/warranties' : '/warranties';
-  const [f, setF] = useState<Filters>(EMPTY);
-  const [q, setQ] = useState('');
+  const [params] = useSearchParams();
+  const initialQ = params.get('q') ?? '';
+  const [f, setF] = useState<Filters>({ ...EMPTY, q: initialQ });
+  const [q, setQ] = useState(initialQ);
   const [page, setPage] = useState(1);
   const [list, setList] = useState<List | null>(null);
   const [options, setOptions] = useState<Options | null>(null);
@@ -191,7 +173,7 @@ export function WarrantyTracker({ dealer = false }: { dealer?: boolean }) {
         <div className="p-space-md flex flex-col gap-space-sm">
           <div className="flex flex-wrap items-end gap-space-sm">
             <div className="min-w-[16rem] flex-1">
-              <Input id="wSearch" label="Search" icon="search" placeholder="Booking ID, serial, customer, dealer" value={q} onChange={(e) => setQ(e.target.value)} />
+              <Input id="wSearch" label="Search" icon="search" placeholder="Booking ID, charger ID, serial, customer, dealer" value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
             {!dealer && (
               <>
@@ -243,7 +225,7 @@ export function WarrantyTracker({ dealer = false }: { dealer?: boolean }) {
               <Th>Booking</Th>
               <Th>Customer</Th>
               {!dealer && <Th>Dealer</Th>}
-              <Th>Charger SKU / serial</Th>
+              <Th>Charger SKU / charger ID / serial</Th>
               <Th>Commissioned</Th>
               <Th>Warranty start</Th>
               <Th>Warranty end</Th>
@@ -276,7 +258,8 @@ export function WarrantyTracker({ dealer = false }: { dealer?: boolean }) {
                 )}
                 <Td>
                   <div className="font-label-ui text-label-ui" title={r.sku.name}>{r.sku.code} – {r.sku.name}</div>
-                  <div className="font-data-mono text-data-mono text-outline">{r.serialNumber ?? '—'}</div>
+                  <div className="font-data-mono text-data-mono text-on-surface-variant" title="Charger ID">{r.chargerId ?? '—'}</div>
+                  <div className="font-data-mono text-data-mono text-outline" title="Serial number">{r.serialNumber ?? '—'}</div>
                 </Td>
                 <Td className="font-data-mono text-data-mono">
                   {r.commissionedOn ? formatDate(r.commissionedOn) : '—'}
@@ -321,6 +304,7 @@ function WarrantyPanel({ refId, dealer, onClose, onChanged }: { refId: string; d
   const [editing, setEditing] = useState(false);
   const [date, setDate] = useState('');
   const [serial, setSerial] = useState('');
+  const [chargerId, setChargerId] = useState('');
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -333,7 +317,7 @@ function WarrantyPanel({ refId, dealer, onClose, onChanged }: { refId: string; d
     setBusy(true);
     setFormError(null);
     try {
-      const next = await api<Detail>(`/warranties/${encodeURIComponent(refId)}/manual`, { method: 'PUT', body: JSON.stringify({ commissionedOn: date, serialNumber: serial.trim() || null }) });
+      const next = await api<Detail>(`/warranties/${encodeURIComponent(refId)}/manual`, { method: 'PUT', body: JSON.stringify({ commissionedOn: date, serialNumber: serial.trim() || null, chargerId: chargerId.trim() || null }) });
       setD(next);
       setEditing(false);
       onChanged();
@@ -346,6 +330,7 @@ function WarrantyPanel({ refId, dealer, onClose, onChanged }: { refId: string; d
   const startEdit = () => {
     setDate(d?.warranty.commissionedOn ?? '');
     setSerial(d?.warranty.serialNumber ?? '');
+    setChargerId(d?.warranty.chargerId ?? '');
     setFormError(null);
     setEditing(true);
   };
@@ -386,9 +371,11 @@ function WarrantyPanel({ refId, dealer, onClose, onChanged }: { refId: string; d
                     <Fact label="WARRANTY START" mono>{formatDate(w.startDate)}</Fact>
                     <Fact label="WARRANTY END" mono>{formatDate(w.endDate)}</Fact>
                     <Fact label="TOTAL DAYS" mono>{w.warrantyDays}</Fact>
+                    <Fact label="CHARGER ID" mono>{w.chargerId ?? '—'}</Fact>
                     <Fact label="SERIAL NUMBER" mono>{w.serialNumber ?? '—'}</Fact>
                     <Fact label="DAYS LEFT"><DaysLeft r={w} /></Fact>
                   </div>
+                  <DuplicateChargerNote d={d.duplicateCharger} linkTo={dealer ? undefined : (p) => `/bookings/${p}`} />
                   {w.warrantyDays !== d.sku.currentWarrantyDays && (
                     <p className="font-body-sm text-body-sm text-on-surface-variant flex items-center gap-1">
                       <Icon name="info" className="text-base" />
@@ -409,12 +396,13 @@ function WarrantyPanel({ refId, dealer, onClose, onChanged }: { refId: string; d
                   </Button>
                 </div>
               )}
-              {!dealer && !d.manualAllowed && w.source === 'COMMISSIONING' && <p className="font-body-sm text-body-sm text-on-surface-variant">Date and serial come from the commissioning app and cannot be changed here.</p>}
+              {!dealer && !d.manualAllowed && w.source === 'COMMISSIONING' && <p className="font-body-sm text-body-sm text-on-surface-variant">Date, charger ID and serial come from the commissioning app and cannot be changed here.</p>}
               {editing && (
                 <form onSubmit={save} className="flex flex-col gap-space-sm border-t border-outline-variant pt-space-sm" noValidate>
                   {formError && <p role="alert" className="font-body-sm text-body-sm text-error">{formError}</p>}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-space-sm">
                     <Input id="wManualDate" label="Commissioned on" type="date" required value={date} max={new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)} onChange={(e) => setDate(e.target.value)} />
+                    <Input id="wManualCharger" label="Charger ID (optional)" value={chargerId} maxLength={100} onChange={(e) => setChargerId(e.target.value)} />
                     <Input id="wManualSerial" label="Serial number (optional)" value={serial} maxLength={60} onChange={(e) => setSerial(e.target.value)} />
                   </div>
                   <p className="font-body-sm text-body-sm text-on-surface-variant">Not in the future, not before the booking date. If the commissioning app records this charger later, its date replaces this one.</p>

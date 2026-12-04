@@ -1399,6 +1399,8 @@ model Warranty {
   dealerId           String         @map("dealer_id") @db.Uuid
   chargerSkuId       String         @map("charger_sku_id") @db.Uuid
   serialNumber       String?        @map("serial_number")
+  /// The charger ID the commissioning app read from the charger (or typed in a manual entry).
+  chargerId          String?        @map("charger_id")
   source             WarrantySource
   /// The COMPLETED commissioning this row was taken from (null for MANUAL).
   commissioningId    String?        @map("commissioning_id") @db.Uuid
@@ -1424,5 +1426,6 @@ model Warranty {
   @@index([chargerSkuId])
   @@index([endDate])
   @@index([serialNumber(ops: raw("gin_trgm_ops"))], type: Gin, map: "warranties_serial_number_trgm")
+  @@index([chargerId(ops: raw("gin_trgm_ops"))], type: Gin, map: "warranties_charger_id_trgm")
   @@map("warranties")
 }

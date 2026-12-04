@@ -14,6 +14,7 @@ import { mockPaymentId } from '../services/razorpay/mock.js';
 import { previewReport, ReportFilters, streamCsv, streamPdf } from '../services/reports.js';
 import { readStored } from '../services/storage.js';
 import { maskPii } from '../services/pii.js';
+import { bookingWarrantySummary } from '../services/warrantyDetail.js';
 
 const IdParams = z.object({ id: z.string().uuid() }).strict();
 const CreateBody = z
@@ -226,6 +227,8 @@ dealerPortalRouter.get('/bookings/:ref', requirePermission('bookings.view'), val
       })),
     })),
     timeline: timeline.sort((x, y) => y.at.getTime() - x.at.getTime()),
+    // Step 7b: commissioned charger ID and warranty (own dealer only, through the central scope).
+    warranty: await bookingWarrantySummary(req, b.id),
   });
 });
 

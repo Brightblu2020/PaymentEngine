@@ -16,6 +16,7 @@ import { resolveChargerSku } from '../services/chargerSkus.js';
 import { canRequestPayment } from '../services/interlock.js';
 import { canDecideRefund } from '../services/refunds.js';
 import { canSeePii, maskPii, PII_FIELDS } from '../services/pii.js';
+import { bookingWarrantySummary } from '../services/warrantyDetail.js';
 import { getPricing } from '../services/settings.js';
 import { assertActiveDealer, assertSkuForOem, createBookingTx, dateOnly, duplicateBooking, duplicateCase } from '../services/bookingCreate.js';
 
@@ -523,6 +524,8 @@ bookingRouter.get('/:id', requirePermission('bookings.view'), validate({ params:
     dealer: { id: b.dealer.id, name: b.dealer.name, dealerCode: b.dealer.dealerCode, state: b.dealer.state, gstin: b.dealer.gstin, active: b.dealer.active },
     stages,
     timeline: events,
+    // Step 7b: commissioned charger ID and warranty (null without warranty.view).
+    warranty: await bookingWarrantySummary(req, b.id),
   });
 });
 

@@ -24,6 +24,8 @@ const ManualBody = z
   .object({
     commissionedOn: z.string().refine(isValidDay, 'Use a real date as YYYY-MM-DD'),
     serialNumber: z.string().trim().max(60).regex(/^[A-Za-z0-9\-/_.]*$/, 'Letters, digits and - / _ . only').nullable().optional(),
+    /** Same length limit as the commissioning app's charger ID. */
+    chargerId: z.string().trim().max(100).regex(/^[A-Za-z0-9\-/_.:]*$/, 'Letters, digits and - / _ . : only').nullable().optional(),
   })
   .strict();
 const SettingBody = z.object({ expiringSoonDays: z.number().int().min(1).max(365) }).strict();

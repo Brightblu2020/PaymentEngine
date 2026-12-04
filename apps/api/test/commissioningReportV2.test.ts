@@ -213,7 +213,7 @@ describe('report PDF', () => {
     expect(bytes.includes(Buffer.from(CUSTOMER_EMAIL))).toBe(false);
     // Step 7b: the finished report starts the warranty (date from the app's warranty start date).
     const w = await prisma.warranty.findUniqueOrThrow({ where: { bookingId: c.bookingId } });
-    expect(w).toMatchObject({ source: 'COMMISSIONING', commissioningId: id, serialNumber: 'V2-SERIAL-1' });
+    expect(w).toMatchObject({ source: 'COMMISSIONING', commissioningId: id, serialNumber: 'V2-SERIAL-1', chargerId: 'CHG-001' });
     expect(w.startDate.toISOString().slice(0, 10)).toBe('2026-12-04');
     await setReportV2(false);
   });

@@ -27,9 +27,9 @@ const warrantyEnding = async (oemBookingId: string, endOffset: number, dealerId 
   const start = addDays(end, -364);
   return prisma.warranty.create({ data: { bookingId: b.id, oemId: HONDA_OEM_ID, dealerId, chargerSkuId: EXAMPLE_SKU_ID, source: 'MANUAL', commissionedOn: start, startDate: start, endDate: end, warrantyPeriodDays: 365 } });
 };
-const completed = (bookingId: string, day: string, serial = 'JL-SERIAL-1') =>
+const completed = (bookingId: string, day: string, serial = 'JL-SERIAL-1', chargerId: string | null = 'BBJH7-00001') =>
   prisma.commissioning.create({
-    data: { clientId: randomUUID(), bookingId, engineerName: 'Ravi', engineerMobile: '9876543210', deviceId: randomUUID(), appVersion: '1.1.08', status: 'COMPLETED', completedAt: new Date(), warrantyStartDate: parseDay(day), chargerSerial: serial },
+    data: { clientId: randomUUID(), bookingId, engineerName: 'Ravi', engineerMobile: '9876543210', deviceId: randomUUID(), appVersion: '1.1.08', status: 'COMPLETED', completedAt: new Date(), warrantyStartDate: parseDay(day), chargerSerial: serial, chargerId },
   });
 
 /** Tata Power partner tables and booking columns: snapshot before, compared after (this feature never writes them). */
@@ -163,11 +163,11 @@ describe('Warranty Tracker list and the expiring-soon setting', () => {
 describe('sync from the commissioning app', () => {
   it('creates the warranty from the COMPLETED commissioning; later SKU edits do not change it', async () => {
     const b = await booking('W-SYNC', dealerA);
-    await completed(b.id, '2026-11-15', 'jl-77 ');
+    await completed(b.id, '2026-11-15', 'jl-77 ', ' BBJH7-77 ');
     const r = await syncAllWarranties();
     expect(r.created).toBeGreaterThanOrEqual(1);
     const w = await prisma.warranty.findUniqueOrThrow({ where: { bookingId: b.id } });
-    expect(w).toMatchObject({ source: 'COMMISSIONING', serialNumber: 'jl-77', warrantyPeriodDays: 365 });
+    expect(w).toMatchObject({ source: 'COMMISSIONING', serialNumber: 'jl-77', chargerId: 'BBJH7-77', warrantyPeriodDays: 365 });
     expect([isoDay(w.commissionedOn), isoDay(w.startDate), isoDay(w.endDate)]).toEqual(['2026-11-15', '2026-11-15', '2027-11-14']);
     expect(await prisma.auditLog.count({ where: { action: 'warranty.create', entityId: w.id } })).toBe(1);
 
@@ -198,9 +198,10 @@ describe('manual entry', () => {
     expect((await put('OPERATIONS', { commissionedOn: '2026-02-30' })).status).toBe(400);
     expect((await put('OPERATIONS', { commissionedOn: '2026-06-01', extra: 1 })).status).toBe(400);
 
-    const ok = await put('OPERATIONS', { commissionedOn: '2026-06-01', serialNumber: 'man-1' });
+    expect((await put('OPERATIONS', { commissionedOn: '2026-06-01', chargerId: 'bad id!' })).status).toBe(400);
+    const ok = await put('OPERATIONS', { commissionedOn: '2026-06-01', serialNumber: 'man-1', chargerId: 'BBJH7-MAN-1' });
     expect(ok.status).toBe(200);
-    expect(ok.body.warranty).toMatchObject({ source: 'MANUAL', commissionedOn: '2026-06-01', startDate: '2026-06-01', endDate: '2027-05-31', serialNumber: 'MAN-1', warrantyDays: 365 });
+    expect(ok.body.warranty).toMatchObject({ source: 'MANUAL', commissionedOn: '2026-06-01', startDate: '2026-06-01', endDate: '2027-05-31', serialNumber: 'MAN-1', chargerId: 'BBJH7-MAN-1', warrantyDays: 365 });
     // Correcting it keeps the period snapshot and logs before/after.
     const fix = await put('MANAGER', { commissionedOn: '2026-06-03', serialNumber: null });
     expect(fix.body.warranty).toMatchObject({ commissionedOn: '2026-06-03', endDate: '2027-06-02', serialNumber: null });
@@ -214,10 +215,10 @@ describe('manual entry', () => {
 
   it('a commissioning value later replaces the manual one (audited), and then the manual entry is refused', async () => {
     const id = await bid('W-MANUAL');
-    await completed(id, '2026-06-05', 'APP-SERIAL-9');
+    await completed(id, '2026-06-05', 'APP-SERIAL-9', 'BBJH7-APP-9');
     expect(await syncWarranty(id)).toBe('replacedManual');
     const w = await prisma.warranty.findUniqueOrThrow({ where: { bookingId: id } });
-    expect(w).toMatchObject({ source: 'COMMISSIONING', serialNumber: 'APP-SERIAL-9', warrantyPeriodDays: 365 });
+    expect(w).toMatchObject({ source: 'COMMISSIONING', serialNumber: 'APP-SERIAL-9', chargerId: 'BBJH7-APP-9', warrantyPeriodDays: 365 });
     expect(isoDay(w.startDate)).toBe('2026-06-05');
     const log = await prisma.auditLog.findFirstOrThrow({ where: { action: 'warranty.replace_manual', entityId: w.id } });
     expect(log.before).toMatchObject({ source: 'MANUAL', commissionedOn: '2026-06-03' });
@@ -245,5 +246,50 @@ describe('dealer scope', () => {
     expect(own.body.timeline.every((t: { by: string | null }) => t.by === null)).toBe(true);
     expect((await get('/warranties', 'DEALER')).body.error.code).toBe('DEALER_PORTAL_ONLY');
     expect((await request(app).put('/api/v1/warranties/W-ACTIVE/manual').set('Cookie', U.DEALER!.cookie).send({ commissionedOn: '2026-06-01' })).status).toBe(403);
+  });
+});
+
+describe('commissioned charger ID', () => {
+  it('fills the charger ID into a warranty made before it was kept (audited update), once', async () => {
+    const b = await booking('W-BACKFILL', dealerA);
+    const c = await completed(b.id, '2026-10-01', 'SN-BF', 'BBJH7-BF-1');
+    // A row as it was saved before charger IDs were stored.
+    const start = parseDay('2026-10-01');
+    const w = await prisma.warranty.create({ data: { bookingId: b.id, oemId: HONDA_OEM_ID, dealerId: dealerA, chargerSkuId: EXAMPLE_SKU_ID, source: 'COMMISSIONING', commissioningId: c.id, serialNumber: 'SN-BF', commissionedOn: start, startDate: start, endDate: warrantyEndDate(start, 365), warrantyPeriodDays: 365 } });
+    const r = await syncAllWarranties();
+    expect(r.updated).toBeGreaterThanOrEqual(1);
+    expect((await prisma.warranty.findUniqueOrThrow({ where: { id: w.id } })).chargerId).toBe('BBJH7-BF-1');
+    const log = await prisma.auditLog.findFirstOrThrow({ where: { action: 'warranty.update', entityId: w.id } });
+    expect(log.before).toMatchObject({ chargerId: null });
+    expect(log.after).toMatchObject({ chargerId: 'BBJH7-BF-1' });
+    await syncAllWarranties();
+    expect(await prisma.auditLog.count({ where: { action: 'warranty.update', entityId: w.id } })).toBe(1);
+  });
+
+  it('is found by the tracker search and the global search, and shows on Booking Detail', async () => {
+    const list = await get('/warranties?q=bbjh7-bf', 'MANAGER');
+    expect(list.body.items.map((i: { oemBookingId: string; chargerId: string }) => [i.oemBookingId, i.chargerId])).toEqual([['W-BACKFILL', 'BBJH7-BF-1']]);
+    const search = await get('/search?q=BBJH7-BF-1', 'OPERATIONS');
+    expect(search.status).toBe(200);
+    const bookings = search.body.groups.find((g: { key: string }) => g.key === 'bookings');
+    expect(bookings.items.map((i: { title: string }) => i.title)).toEqual(['W-BACKFILL']);
+    const detail = await get('/bookings/W-BACKFILL', 'OPERATIONS');
+    expect(detail.status).toBe(200);
+    expect(detail.body.warranty).toMatchObject({ chargerId: 'BBJH7-BF-1', serialNumber: 'SN-BF', startDate: '2026-10-01', endDate: '2027-09-30', warrantyDays: 365, source: 'COMMISSIONING' });
+    // Not commissioned yet: the block says so.
+    expect((await get('/bookings/W-NOT-STARTED', 'OPERATIONS')).body.warranty).toMatchObject({ status: 'NOT_STARTED', chargerId: null });
+    // A dealer sees the same block on its own booking.
+    expect((await get('/dealer/bookings/W-ACTIVE', 'DEALER')).body.warranty).toMatchObject({ status: 'ACTIVE' });
+  });
+
+  it('the same charger ID on two bookings is a warning on both, never a block', async () => {
+    const b = await booking('W-DUP', dealerB);
+    await completed(b.id, '2026-10-02', 'SN-DUP', 'bbjh7-bf-1');
+    expect(await syncWarranty(b.id)).toBe('created');
+    const d = await get('/warranties/W-DUP', 'MANAGER');
+    expect(d.body.duplicateCharger).toEqual({ bookings: [{ oemBookingId: 'W-BACKFILL', publicId: expect.any(String) }], hidden: 0 });
+    expect((await get('/bookings/W-BACKFILL', 'OPERATIONS')).body.warranty.duplicateCharger.bookings.map((x: { oemBookingId: string }) => x.oemBookingId)).toEqual(['W-DUP']);
+    // The dealer of W-BACKFILL may not see W-DUP (another dealer): it is only counted.
+    expect((await get('/dealer/warranties/W-BACKFILL', 'DEALER')).body.duplicateCharger).toEqual({ bookings: [], hidden: 1 });
   });
 });

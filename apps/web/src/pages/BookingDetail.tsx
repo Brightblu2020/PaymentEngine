@@ -221,7 +221,7 @@ export function BookingDetail() {
       )}
 
       {/* Stage cards */}
-      <ChargerCard sku={b.chargerSku} />
+      <ChargerCard sku={b.chargerSku} warranty={data.warranty} trackerLink={`/warranty?q=${encodeURIComponent(b.oemBookingId)}`} bookingLink={(p) => `/bookings/${p}`} />
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-space-lg items-stretch">
         {stages.map((s) => (

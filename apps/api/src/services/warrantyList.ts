@@ -51,7 +51,7 @@ export function warrantyWhere(f: WarrantyFilterInput, ctx: Ctx, status = f.statu
   if (f.skuId) and.push({ chargerSkuId: f.skuId });
   if (f.q) {
     const q = { contains: f.q, mode: 'insensitive' as const };
-    and.push({ OR: [{ oemBookingId: q }, { publicId: q }, { customerName: q }, { dealer: { name: q } }, { warranty: { serialNumber: q } }] });
+    and.push({ OR: [{ oemBookingId: q }, { publicId: q }, { customerName: q }, { dealer: { name: q } }, { warranty: { serialNumber: q } }, { warranty: { chargerId: q } }] });
   }
   if (status === 'NOT_STARTED') {
     if (needsWarranty(f)) return { id: { in: [] } };
@@ -77,7 +77,7 @@ const ROW_SELECT = {
   oem: { select: { id: true, name: true, code: true } },
   dealer: { select: { id: true, name: true, dealerCode: true } },
   chargerSku: { select: { id: true, skuCode: true, modelName: true } },
-  warranty: { select: { publicId: true, serialNumber: true, source: true, commissionedOn: true, startDate: true, endDate: true, warrantyPeriodDays: true } },
+  warranty: { select: { publicId: true, serialNumber: true, chargerId: true, source: true, commissionedOn: true, startDate: true, endDate: true, warrantyPeriodDays: true } },
 } satisfies Prisma.BookingSelect;
 type RowSource = Prisma.BookingGetPayload<{ select: typeof ROW_SELECT }>;
 
@@ -92,6 +92,7 @@ export type WarrantyRow = {
   sku: { id: string; code: string; name: string };
   warrantyId: string | null;
   serialNumber: string | null;
+  chargerId: string | null;
   source: 'COMMISSIONING' | 'MANUAL' | null;
   commissionedOn: string | null;
   startDate: string | null;
@@ -120,6 +121,7 @@ export function toRow(b: RowSource, ctx: Ctx, canSeePii: boolean): WarrantyRow {
     sku: { id: b.chargerSku.id, code: b.chargerSku.skuCode, name: b.chargerSku.modelName },
     warrantyId: w?.publicId ?? null,
     serialNumber: w?.serialNumber ?? null,
+    chargerId: w?.chargerId ?? null,
     source: w?.source ?? null,
     commissionedOn: w ? isoDay(w.commissionedOn) : null,
     startDate: w ? isoDay(w.startDate) : null,

@@ -3,7 +3,7 @@
  *
  * Source (read-only): our own `commissionings` table (Jolt Install Partner app), the COMPLETED row of a booking:
  * commissioned on = its `warranty_start_date` (the IST day the app sends; the report prints the same date), else the
- * IST day of `completed_at`; serial = `charger_serial`. No Tata Power table or column is read or written here.
+ * IST day of `completed_at`; serial = `charger_serial`; charger ID = `charger_id`. No Tata Power table or column is read or written here.
  *
  * Rules:
  * - No warranty yet -> created with a snapshot of the booking's SKU warranty days.
@@ -16,7 +16,7 @@ import { Prisma, type WarrantySource } from '@prisma/client';
 import { prisma } from '../lib/db.js';
 import { isoDay, istDay, warrantyEndDate } from './warranty.js';
 
-type Source = { commissioningId: string; commissionedOn: Date; serialNumber: string | null };
+type Source = { commissioningId: string; commissionedOn: Date; serialNumber: string | null; chargerId: string | null };
 export type SyncResult = { checked: number; created: number; replacedManual: number; updated: number; failed: number };
 
 const isUnique = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
@@ -26,20 +26,21 @@ async function sourceFor(bookingId: string): Promise<Source | null> {
   const c = await prisma.commissioning.findFirst({
     where: { bookingId, status: 'COMPLETED' },
     orderBy: { completedAt: 'desc' },
-    select: { id: true, warrantyStartDate: true, completedAt: true, chargerSerial: true },
+    select: { id: true, warrantyStartDate: true, completedAt: true, chargerSerial: true, chargerId: true },
   });
   if (!c) return null;
   const day = c.warrantyStartDate ?? (c.completedAt ? istDay(c.completedAt) : null);
   if (!day) return null;
-  return { commissioningId: c.id, commissionedOn: day, serialNumber: c.chargerSerial?.trim() || null };
+  return { commissioningId: c.id, commissionedOn: day, serialNumber: c.chargerSerial?.trim() || null, chargerId: c.chargerId?.trim() || null };
 }
 
-const view = (w: { source: WarrantySource; commissionedOn: Date; startDate: Date; endDate: Date; serialNumber: string | null; warrantyPeriodDays: number; commissioningId: string | null }) => ({
+const view = (w: { source: WarrantySource; commissionedOn: Date; startDate: Date; endDate: Date; serialNumber: string | null; chargerId: string | null; warrantyPeriodDays: number; commissioningId: string | null }) => ({
   source: w.source,
   commissionedOn: isoDay(w.commissionedOn),
   startDate: isoDay(w.startDate),
   endDate: isoDay(w.endDate),
   serialNumber: w.serialNumber,
+  chargerId: w.chargerId,
   warrantyPeriodDays: w.warrantyPeriodDays,
   commissioningId: w.commissioningId,
 });
@@ -57,7 +58,7 @@ export async function syncWarranty(bookingId: string, attempt = 0): Promise<'cre
         const w = await tx.warranty.create({
           data: {
             bookingId, oemId: b.oemId, dealerId: b.dealerId, chargerSkuId: b.chargerSkuId,
-            source: 'COMMISSIONING', commissioningId: src.commissioningId, serialNumber: src.serialNumber,
+            source: 'COMMISSIONING', commissioningId: src.commissioningId, serialNumber: src.serialNumber, chargerId: src.chargerId,
             commissionedOn: src.commissionedOn, startDate: src.commissionedOn, warrantyPeriodDays: days, endDate: warrantyEndDate(src.commissionedOn, days),
           },
         });
@@ -65,12 +66,12 @@ export async function syncWarranty(bookingId: string, attempt = 0): Promise<'cre
         return 'created' as const;
       }
       const sameDay = isoDay(existing.commissionedOn) === isoDay(src.commissionedOn);
-      if (existing.source === 'COMMISSIONING' && existing.commissioningId === src.commissioningId && sameDay && existing.serialNumber === src.serialNumber) return 'unchanged' as const;
+      if (existing.source === 'COMMISSIONING' && existing.commissioningId === src.commissioningId && sameDay && existing.serialNumber === src.serialNumber && existing.chargerId === src.chargerId) return 'unchanged' as const;
       // Keep the period snapshot; only the start (and so the end), serial and source follow the commissioning.
       const w = await tx.warranty.update({
         where: { id: existing.id },
         data: {
-          source: 'COMMISSIONING', commissioningId: src.commissioningId, serialNumber: src.serialNumber,
+          source: 'COMMISSIONING', commissioningId: src.commissioningId, serialNumber: src.serialNumber, chargerId: src.chargerId,
           commissionedOn: src.commissionedOn, startDate: src.commissionedOn, endDate: warrantyEndDate(src.commissionedOn, existing.warrantyPeriodDays), updatedById: null,
         },
       });
@@ -97,9 +98,14 @@ export async function syncWarranty(bookingId: string, attempt = 0): Promise<'cre
 export async function syncAllWarranties(): Promise<SyncResult> {
   const rows = await prisma.commissioning.findMany({
     where: { status: 'COMPLETED' },
-    select: { id: true, bookingId: true, booking: { select: { warranty: { select: { source: true, commissioningId: true } } } } },
+    select: { id: true, bookingId: true, chargerId: true, booking: { select: { warranty: { select: { source: true, commissioningId: true, chargerId: true } } } } },
   });
-  const todo = [...new Set(rows.filter((r) => r.booking.warranty?.source !== 'COMMISSIONING' || r.booking.warranty.commissioningId !== r.id).map((r) => r.bookingId))];
+  // Also rows made before the charger ID was kept on the warranty (filled in once, audited as warranty.update).
+  const stale = (r: (typeof rows)[number]) => {
+    const w = r.booking.warranty;
+    return w?.source !== 'COMMISSIONING' || w.commissioningId !== r.id || w.chargerId !== (r.chargerId?.trim() || null);
+  };
+  const todo = [...new Set(rows.filter(stale).map((r) => r.bookingId))];
   const out: SyncResult = { checked: rows.length, created: 0, replacedManual: 0, updated: 0, failed: 0 };
   for (const bookingId of todo) {
     try {

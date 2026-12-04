@@ -3,7 +3,7 @@
  * Bookings, stages and Zoho documents are only read. Every warranty write is audited.
  */
 import type { Request } from 'express';
-import { prisma } from '../lib/db.js';
+import { prisma, unscoped } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { canSeePii, maskPii } from './pii.js';
 import { isoDay, istDay, parseDay, warrantyEndDate, warrantyState } from './warranty.js';
@@ -24,7 +24,7 @@ export async function warrantyDetail(req: Request, bookingId: string, opts: { de
       chargerSku: { select: { id: true, skuCode: true, modelName: true, chargerType: true, connectors: true, warrantyPeriodDays: true, warrantyInclusions: true, warrantyExclusions: true } },
       stages: { select: { id: true, stage: true, status: true, paidAt: true, amountPaise: true }, orderBy: { stage: 'asc' } },
       warranty: true,
-      commissionings: { where: { status: 'COMPLETED' }, select: { id: true, reportNumber: true, completedAt: true, warrantyStartDate: true, chargerSerial: true }, orderBy: { completedAt: 'desc' }, take: 1 },
+      commissionings: { where: { status: 'COMPLETED' }, select: { id: true, reportNumber: true, completedAt: true, warrantyStartDate: true, chargerSerial: true, chargerId: true }, orderBy: { completedAt: 'desc' }, take: 1 },
     },
   });
   if (b.status === 'CANCELLED') throw new HttpError(404, 'BOOKING_NOT_FOUND', 'No warranty for a cancelled booking');
@@ -37,6 +37,7 @@ export async function warrantyDetail(req: Request, bookingId: string, opts: { de
   const pii = canSeePii(req);
   const masked = maskPii(req, { phone: b.phone, email: b.email, address: b.address, pincode: b.pincode });
   const commissioning = b.commissionings[0] ?? null;
+  const duplicates = w?.chargerId ? await sameChargerElsewhere(w.chargerId, b.id) : { bookings: [], hidden: 0 };
 
   // Timeline: commissioned, warranty started, then every warranty change (who and when; the dealer view has no actor).
   const logs = w
@@ -80,11 +81,13 @@ export async function warrantyDetail(req: Request, bookingId: string, opts: { de
     },
     warranty: w
       ? {
-          id: w.publicId, source: w.source, serialNumber: w.serialNumber, commissionedOn: isoDay(w.commissionedOn), startDate: isoDay(w.startDate), endDate: isoDay(w.endDate),
+          id: w.publicId, source: w.source, serialNumber: w.serialNumber, chargerId: w.chargerId, commissionedOn: isoDay(w.commissionedOn), startDate: isoDay(w.startDate), endDate: isoDay(w.endDate),
           warrantyDays: w.warrantyPeriodDays, ...warrantyState(w, ctx.today, ctx.soonDays),
         }
       : { ...warrantyState(null, ctx.today, ctx.soonDays) },
-    commissioning: commissioning ? { reportNumber: commissioning.reportNumber, completedAt: commissioning.completedAt?.toISOString() ?? null, warrantyStartDate: commissioning.warrantyStartDate ? isoDay(commissioning.warrantyStartDate) : null, serial: commissioning.chargerSerial } : null,
+    commissioning: commissioning ? { reportNumber: commissioning.reportNumber, completedAt: commissioning.completedAt?.toISOString() ?? null, warrantyStartDate: commissioning.warrantyStartDate ? isoDay(commissioning.warrantyStartDate) : null, serial: commissioning.chargerSerial, chargerId: commissioning.chargerId } : null,
+    /** Other bookings with the same charger ID: a warning, never a block. `hidden` = ones outside the user's access. */
+    duplicateCharger: duplicates,
     /** Manual entry is possible only while no commissioning has set the date. */
     manualAllowed: !commissioning && w?.source !== 'COMMISSIONING',
     stages: b.stages.map((s) => ({
@@ -100,10 +103,21 @@ export async function warrantyDetail(req: Request, bookingId: string, opts: { de
  * Manual commissioning date (and optional serial) for a booking the commissioning app has not covered.
  * The date may not be in the future (IST) or before the booking date. Refused once a commissioning sets it.
  */
-export async function setManualWarranty(req: Request, bookingId: string, input: { commissionedOn: string; serialNumber?: string | null }) {
+/** Other (not cancelled) bookings whose warranty has this charger ID; ones the user may not see are only counted. */
+export async function sameChargerElsewhere(chargerId: string, bookingId: string) {
+  const where = { chargerId: { equals: chargerId, mode: 'insensitive' as const }, bookingId: { not: bookingId }, booking: { status: { not: 'CANCELLED' as const } } };
+  const [visible, total] = await Promise.all([
+    prisma.warranty.findMany({ where, select: { booking: { select: { oemBookingId: true, publicId: true } } }, take: 10 }),
+    unscoped(() => prisma.warranty.count({ where })),
+  ]);
+  return { bookings: visible.map((v) => v.booking), hidden: Math.max(0, total - visible.length) };
+}
+
+export async function setManualWarranty(req: Request, bookingId: string, input: { commissionedOn: string; serialNumber?: string | null; chargerId?: string | null }) {
   const user = req.user!;
   const day = parseDay(input.commissionedOn);
   const serial = input.serialNumber?.trim() ? input.serialNumber.trim().toUpperCase() : null;
+  const chargerId = input.chargerId?.trim() ? input.chargerId.trim() : null;
   return prisma.$transaction(async (tx) => {
     const b = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { id: true, status: true, createdAt: true, oemId: true, dealerId: true, chargerSkuId: true, chargerSku: { select: { warrantyPeriodDays: true } } } });
     if (b.status === 'CANCELLED') throw new HttpError(409, 'BOOKING_CANCELLED', 'This booking is cancelled');
@@ -116,14 +130,36 @@ export async function setManualWarranty(req: Request, bookingId: string, input: 
     }
     // The period snapshot is taken once, when the warranty first starts.
     const days = existing?.warrantyPeriodDays ?? b.chargerSku.warrantyPeriodDays;
-    const data = { source: 'MANUAL' as const, commissioningId: null, serialNumber: serial, commissionedOn: day, startDate: day, endDate: warrantyEndDate(day, days), updatedById: user.id };
+    const data = { source: 'MANUAL' as const, commissioningId: null, serialNumber: serial, chargerId, commissionedOn: day, startDate: day, endDate: warrantyEndDate(day, days), updatedById: user.id };
     const w = existing
       ? await tx.warranty.update({ where: { id: existing.id }, data })
       : await tx.warranty.create({ data: { ...data, bookingId, oemId: b.oemId, dealerId: b.dealerId, chargerSkuId: b.chargerSkuId, warrantyPeriodDays: days, createdById: user.id } });
-    const v = (x: { commissionedOn: Date; endDate: Date; serialNumber: string | null; warrantyPeriodDays: number }) => ({ commissionedOn: isoDay(x.commissionedOn), endDate: isoDay(x.endDate), serialNumber: x.serialNumber, warrantyPeriodDays: x.warrantyPeriodDays });
+    const v = (x: { commissionedOn: Date; endDate: Date; serialNumber: string | null; chargerId: string | null; warrantyPeriodDays: number }) => ({ commissionedOn: isoDay(x.commissionedOn), endDate: isoDay(x.endDate), serialNumber: x.serialNumber, chargerId: x.chargerId, warrantyPeriodDays: x.warrantyPeriodDays });
     await tx.auditLog.create({
       data: { actorId: user.id, actorRole: user.role, action: 'warranty.manual_set', entityType: 'warranty', entityId: w.id, before: existing ? v(existing) : undefined, after: { ...v(w), source: 'MANUAL', bookingId }, ip: req.ip ?? null },
     });
     return w;
   });
+}
+
+/**
+ * The warranty block on Booking Detail (staff and dealer portal): the commissioned charger ID, serial, dates and
+ * status. null when the user lacks warranty.view; `{ status: 'NOT_STARTED' }` before commissioning.
+ */
+export async function bookingWarrantySummary(req: Request, bookingId: string) {
+  if (!req.permissions?.has('warranty.view')) return null;
+  const [w, ctx] = await Promise.all([prisma.warranty.findUnique({ where: { bookingId } }), warrantyContext()]);
+  const st = warrantyState(w, ctx.today, ctx.soonDays);
+  if (!w) return { ...st, chargerId: null, serialNumber: null, source: null, commissionedOn: null, startDate: null, endDate: null, warrantyDays: null, duplicateCharger: null };
+  return {
+    ...st,
+    chargerId: w.chargerId,
+    serialNumber: w.serialNumber,
+    source: w.source,
+    commissionedOn: isoDay(w.commissionedOn),
+    startDate: isoDay(w.startDate),
+    endDate: isoDay(w.endDate),
+    warrantyDays: w.warrantyPeriodDays,
+    duplicateCharger: w.chargerId ? await sameChargerElsewhere(w.chargerId, bookingId) : null,
+  };
 }

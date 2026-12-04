@@ -370,6 +370,8 @@ export type BookingDetail = {
   oem: { id: string; publicId: string; name: string; code: string; status: 'DRAFT' | 'ACTIVE' | 'SUSPENDED' };
   stages: StageDetail[];
   timeline: TimelineEvent[];
+  /** Step 7b: commissioned charger ID and warranty; null without warranty.view. */
+  warranty: import('../components/warranty').BookingWarranty | null;
 };
 
 export type CommissioningStatus = 'DRAFT' | 'SUBMITTED' | 'COMPLETED' | 'FAILED' | 'CANCELLED';

@@ -39,6 +39,8 @@ searchRouter.get('/', validate({ query: Query }), async (req, res) => {
       { dealer: { name: c } },
       { dealer: { dealerCode: c } },
       { chargerSku: { OR: [{ skuCode: c }, { modelName: c }] } },
+      // Step 7b: the commissioned charger ID and serial number.
+      { warranty: { is: { OR: [{ chargerId: c }, { serialNumber: c }] } } },
       { stages: { some: { paymentRequests: { some: { OR: [{ razorpayLinkId: c }, { referenceId: c }] } } } } },
       { stages: { some: { payments: { some: { razorpayPaymentId: c } } } } },
     ],

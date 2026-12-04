@@ -1,4 +1,5 @@
 import { SettlementChip } from '../../components/payments';
+import { CommissionedWarranty, type BookingWarranty } from '../../components/warranty';
 import type { SettlementStatus } from '../../lib/api';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -171,6 +172,7 @@ type DealerBookingDetailData = {
   booking: { publicId: string; oemBookingId: string; customerName: string | null; phone: string | null; email: string | null; address: string | null; city: string | null; carModel: string | null; chargerSku: { skuCode: string; modelName: string; chargerType: string }; createdAt: string };
   stages: { stage: Stage; status: string; amountPaise: number; paidAt: string | null; openRequest: { id: string; amountPaise: number } | null; payments: { paymentId: string; amountPaise: number; refundedPaise: number; capturedAt: string | null; method: string | null; batch: { publicId: string } | null; invoice: { id: string; invoiceNumber: string; hasPdf: boolean } | null }[] }[];
   timeline: { at: string; kind: string; text: string }[];
+  warranty: BookingWarranty | null;
 };
 
 export function DealerBookingDetail() {
@@ -195,6 +197,7 @@ export function DealerBookingDetail() {
         <div><span className="font-label-caps text-label-caps text-on-surface-variant block">SITE</span>{[b.address, b.city].filter(Boolean).join(', ') || '—'}<div className="font-data-mono text-data-mono text-on-surface-variant">{b.carModel ?? ''}</div></div>
         <div><span className="font-label-caps text-label-caps text-on-surface-variant block">CHARGER</span>{b.chargerSku.modelName} ({b.chargerSku.skuCode})<div className="font-data-mono text-data-mono text-on-surface-variant">{b.chargerSku.chargerType} • booked {formatDate(b.createdAt)}</div></div>
       </Card>
+      {d.warranty && <CommissionedWarranty w={d.warranty} trackerLink={`/dealer/warranty?q=${encodeURIComponent(b.oemBookingId)}`} />}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-space-lg">
         {d.stages.map((s) => (
           <Card key={s.stage} className="p-space-lg flex flex-col gap-space-sm">
