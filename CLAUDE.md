@@ -161,6 +161,14 @@ Live on DEV for Tata Power (docs/api/partner-v1.md, Postman collection). **Do no
 - **Not themed:** emails and PDFs; the email preview and OEM logo plates stay white (`bg-paper`).
 - **Tests:** web unit tests `npm run test -w apps/web` (also in `npm test` / CI): theme resolver and sync, contrast of the token pairs (light: all pass; dark: 19 known pairs of the original palette are below 4.5:1, listed in `test/tokens.test.ts`, kept because dark must not change), and `test/noHardcodedColours.test.ts`. API: `test/step7cTheme.test.ts`. Local visual check: `npm run theme:shots -w apps/web -- --url <web> [--base <older build>]` (Playwright screenshots of 7 screens in both themes; dark compared pixel by pixel with the older build).
 
+## Git branches (agreed 2026-12-04)
+- `main` = production: only what is (or is about to be) live. It moves only by a fast-forward from `dev` at a release, tagged `vX.Y.Z`. The first release (`v1.0.0`) happens when the production server exists; until then `main` stays at the initial commit.
+- `dev` = the DEV server (CI deploys every push). Tata Power uses this server, so only finished, tested work goes in.
+- Every task gets its own short branch from `dev`: `feat/<step-or-topic>` (e.g. `feat/step-7d-...`), or `hotfix/<topic>` from `main` for an urgent production fix (then merged back into `dev` too). Merge into `dev` only after the tests pass and the user says so; delete the branch after the merge.
+- Keep the full history: merge or fast-forward, never squash, never force-push, never rewrite pushed commits.
+- Branch protection on `main` and `dev` (no direct pushes, CI must pass) is set by the user in GitHub settings.
+- Later: when Tata Power's integration grows, add a separate staging server and branch so our testing and theirs stay apart.
+
 ## Build order
 1. Foundation, test login, Login + Dashboard ✅
 2. Bookings list, New booking, Booking detail ✅
