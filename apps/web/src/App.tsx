@@ -16,6 +16,7 @@ import { Settings } from './pages/Settings';
 import { OemSettings } from './pages/Oems';
 import { PaymentBatches } from './pages/PaymentBatches';
 import { Settlements } from './pages/Settlements';
+import { WarrantyTracker } from './pages/Warranty';
 import { Accounts } from './pages/Accounts';
 import { DealerBookingDetail, DealerBookings, DealerDashboard, DealerInvoices, DealerPayments, DealerPending, DealerRefunds, DealerReports } from './pages/dealer/DealerPortal';
 import { Dashboard } from './pages/Dashboard';
@@ -63,6 +64,7 @@ export function App() {
         <Route path="/settings/oems/:id" element={<RequireAuth perms={OEM_SETTINGS_PERMS}><OemSettings /></RequireAuth>} />
         <Route path="/payment-batches" element={<RequireAuth perms={['batches.view']}><PaymentBatches /></RequireAuth>} />
         <Route path="/settlements" element={<RequireAuth perms={['settlements.view']}><Settlements /></RequireAuth>} />
+        <Route path="/warranty" element={<RequireAuth perms={['warranty.view']}><WarrantyTracker /></RequireAuth>} />
         <Route path="/accounts" element={<RequireAuth perms={['accounts.view']}><Accounts /></RequireAuth>} />
         <Route path="/dealer" element={<RequireAuth org="DEALER"><DealerDashboard /></RequireAuth>} />
         <Route path="/dealer/bookings" element={<RequireAuth org="DEALER"><DealerBookings /></RequireAuth>} />
@@ -72,6 +74,7 @@ export function App() {
         <Route path="/dealer/invoices" element={<RequireAuth org="DEALER"><DealerInvoices /></RequireAuth>} />
         <Route path="/dealer/refunds" element={<RequireAuth org="DEALER"><DealerRefunds /></RequireAuth>} />
         <Route path="/dealer/reports" element={<RequireAuth org="DEALER"><DealerReports /></RequireAuth>} />
+        <Route path="/dealer/warranty" element={<RequireAuth org="DEALER"><WarrantyTracker dealer /></RequireAuth>} />
         {NAV_ITEMS.filter((i) => !['/dashboard', '/bookings', '/dealer-dues', '/invoices', '/refunds', '/reconciliation', '/audit-log', '/reports', '/settings', '/payment-batches'].includes(i.path) && !i.path.startsWith('/dealer')).map((i) => (
           <Route
             key={i.path}

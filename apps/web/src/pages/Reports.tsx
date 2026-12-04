@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Button, Card, CardHeader, EmptyState, Icon, PageHeader, Select, SkeletonRows, Table, Td, Th, Tr, cx } from '../components/ui';
 import { Money, Num } from '../components/CountUp';
 import { api } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { formatDate, formatDateTime, formatINR } from '../lib/format';
 
 type Col = { key: string; label: string; type: 'text' | 'date' | 'datetime' | 'money' | 'number' };
@@ -25,6 +26,7 @@ const TYPES = [
   { key: 'settlements', title: 'Razorpay settlements', icon: 'account_balance', text: 'Payouts with fees and UTR, synced by reconciliation.' },
   { key: 'pending', title: 'Pending follow-up', icon: 'schedule', text: 'Requests sent more than 7 days ago and still unpaid.' },
   { key: 'dues', title: 'Dealer dues', icon: 'account_balance_wallet', text: 'Pending per dealer: survey, kit, ageing buckets, follow-ups.' },
+  { key: 'warranty', title: 'Warranty register', icon: 'verified', text: 'Every booking with warranty start, end, days left and status. Dates filter the warranty start.' },
 ] as const;
 
 const cell = (c: Col, v: string | number | null) => {
@@ -49,6 +51,7 @@ function preset(p: 'today' | '7d' | 'mtd' | 'lastMonth') {
 }
 
 export function Reports() {
+  const { can } = useAuth();
   const [params, setParams] = useSearchParams();
   const type = params.get('type') ?? 'collections';
   const [data, setData] = useState<Preview | null>(null);
@@ -94,8 +97,9 @@ export function Reports() {
     setParams(next);
   };
   const exportUrl = (fmt: 'csv' | 'pdf') => `/api/v1/reports/${type}/export.${fmt}${fq ? `?${fq}` : ''}`;
-  const from = params.get('from') ?? data?.period.from ?? '';
-  const to = params.get('to') ?? data?.period.to ?? '';
+  // The warranty register is not a period report: empty dates mean every warranty.
+  const from = params.get('from') ?? (type === 'warranty' ? '' : (data?.period.from ?? ''));
+  const to = params.get('to') ?? (type === 'warranty' ? '' : (data?.period.to ?? ''));
 
   return (
     <div className="flex flex-col p-space-lg gap-space-lg">
@@ -103,8 +107,8 @@ export function Reports() {
 
       <div>
         <span className="font-label-caps text-label-caps text-on-surface-variant">STEP 1: CHOOSE A REPORT</span>
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-6 gap-space-sm mt-space-sm">
-          {TYPES.map((t) => (
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-space-sm mt-space-sm">
+          {TYPES.filter((t) => t.key !== 'warranty' || can('warranty.view')).map((t) => (
             <button
               key={t.key}
               onClick={() => set('type', t.key)}
@@ -169,11 +173,13 @@ export function Reports() {
               </option>
             ))}
           </Select>
-          <Select aria-label="Stage" icon="flag" value={params.get('stage') ?? ''} onChange={(e) => set('stage', e.target.value)}>
-            <option value="">Both stages</option>
-            <option value="SURVEY">Stage 1: Survey</option>
-            <option value="INSTALLATION_KIT">Stage 2: Installation Kit</option>
-          </Select>
+          {type !== 'warranty' && (
+            <Select aria-label="Stage" icon="flag" value={params.get('stage') ?? ''} onChange={(e) => set('stage', e.target.value)}>
+              <option value="">Both stages</option>
+              <option value="SURVEY">Stage 1: Survey</option>
+              <option value="INSTALLATION_KIT">Stage 2: Installation Kit</option>
+            </Select>
+          )}
         </div>
         {data?.note && (
           <p className="font-body-sm text-body-sm text-bb-status-preparing flex items-center gap-1">

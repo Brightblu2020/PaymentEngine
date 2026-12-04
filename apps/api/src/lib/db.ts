@@ -40,9 +40,10 @@ const SCOPED: Record<string, Filter> = {
   FollowUp: (s) => (s.dealerId ? NONE : { dealer: { oemId: { in: s.ids } } }),
   Commissioning: viaBooking,
   DealerImport: (s) => (s.dealerId ? NONE : { oemId: { in: s.ids } }),
+  Warranty: (s) => ({ oemId: { in: s.ids }, ...(s.dealerId ? { dealerId: s.dealerId } : {}) }),
 };
 /** Models created with an oem_id: a create outside the scope is refused. */
-const CREATE_CHECK = new Set(['Booking', 'Dealer', 'ZohoDocument', 'DealerImport']);
+const CREATE_CHECK = new Set(['Booking', 'Dealer', 'ZohoDocument', 'DealerImport', 'Warranty']);
 const WHERE_OPS = new Set(['findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'findMany', 'count', 'aggregate', 'groupBy', 'update', 'updateMany', 'delete', 'deleteMany', 'upsert']);
 
 /** Adds the filter without losing the unique keys at the top level (findUnique/update/delete need them). */

@@ -7,12 +7,13 @@ import { z } from 'zod';
 import { prisma } from '../lib/db.js';
 import { toPaise } from '../lib/money.js';
 import { dealerDues } from './dealerDues.js';
+import { countWarranties, listWarrantyRows, STATUS_TEXT, warrantyContext, type WarrantyFilterInput } from './warrantyList.js';
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 const DAY = 86_400_000;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-export const REPORT_TYPES = ['collections', 'invoices', 'refunds', 'settlements', 'pending', 'dues', 'statement'] as const;
+export const REPORT_TYPES = ['collections', 'invoices', 'refunds', 'settlements', 'pending', 'dues', 'statement', 'warranty'] as const;
 export type ReportType = (typeof REPORT_TYPES)[number];
 
 const DateParam = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -27,7 +28,12 @@ export const ReportFilters = z
   })
   .strict();
 /** Report filters plus the caller's OEM scope (switcher + user access; null = all OEMs). */
-export type Filters = z.infer<typeof ReportFilters> & { oemIds?: string[] | null };
+export type Filters = z.infer<typeof ReportFilters> & {
+  oemIds?: string[] | null;
+  /** Warranty register (Step 7b): the Warranty Tracker's own filters, and whether customer name/city may be shown. */
+  warranty?: WarrantyFilterInput;
+  pii?: boolean;
+};
 
 type ColType = 'text' | 'date' | 'datetime' | 'money' | 'number';
 type Col = { key: string; label: string; type: ColType };
@@ -61,6 +67,8 @@ export function range(f: Filters, now = new Date()) {
 type Def = {
   title: string;
   note?: string;
+  /** Replaces the "Period" line of the PDF header (reports that are not about a date range). */
+  periodText?: (f: Filters) => string;
   columns: Col[];
   totalKeys: string[];
   count(f: Filters): Promise<number>;
@@ -109,7 +117,63 @@ async function statementRows(f: Filters): Promise<StatementRow[]> {
   return rows.sort((a, b) => a.date.localeCompare(b.date));
 }
 
+/** Warranty register filters: the tracker's filters, or from the report filters (from/to = warranty start, only when set). */
+const warrantyFilters = (f: Filters): WarrantyFilterInput =>
+  f.warranty ?? { dealerId: f.dealerId, skuId: f.skuId, ...(f.from ? { startFrom: f.from } : {}), ...(f.to ? { startTo: f.to } : {}) };
+
 const DEFS: Record<ReportType, Def> = {
+  warranty: {
+    title: 'Warranty register',
+    note: 'Every booking that is not cancelled, fewest days left first. Status and days left are as of today (IST).',
+    periodText: (f) => {
+      const w = warrantyFilters(f);
+      const parts = [
+        w.startFrom || w.startTo ? `Warranty start: ${w.startFrom ?? 'any'} to ${w.startTo ?? 'any'}` : null,
+        w.endFrom || w.endTo ? `Warranty end: ${w.endFrom ?? 'any'} to ${w.endTo ?? 'any'}` : null,
+        w.status ? `Status: ${STATUS_TEXT[w.status]}` : null,
+        w.expiringWithin ? `Expiring within ${w.expiringWithin} days` : null,
+        w.q ? `Search: ${w.q}` : null,
+      ].filter(Boolean);
+      return parts.length ? parts.join('  •  ') : 'All warranties';
+    },
+    columns: [
+      { key: 'oem', label: 'OEM', type: 'text' },
+      { key: 'oemBookingId', label: 'OEM booking ID', type: 'text' },
+      { key: 'publicId', label: 'Booking ref', type: 'text' },
+      { key: 'customer', label: 'Customer', type: 'text' },
+      { key: 'city', label: 'City', type: 'text' },
+      { key: 'dealer', label: 'Dealer', type: 'text' },
+      { key: 'sku', label: 'Charger SKU', type: 'text' },
+      { key: 'serial', label: 'Serial number', type: 'text' },
+      { key: 'commissionedOn', label: 'Commissioned on', type: 'date' },
+      { key: 'start', label: 'Warranty start', type: 'date' },
+      { key: 'end', label: 'Warranty end', type: 'date' },
+      { key: 'days', label: 'Warranty days', type: 'number' },
+      { key: 'daysLeft', label: 'Days left', type: 'number' },
+      { key: 'status', label: 'Status', type: 'text' },
+      { key: 'source', label: 'Source', type: 'text' },
+    ],
+    totalKeys: [],
+    count: async (f) => countWarranties(warrantyFilters(f), await warrantyContext()),
+    rows: async (f, skip, take) =>
+      (await listWarrantyRows(warrantyFilters(f), await warrantyContext(), f.pii === true, skip, take)).map((r) => ({
+        oem: r.oem.name,
+        oemBookingId: r.oemBookingId,
+        publicId: r.publicId,
+        customer: r.customerName,
+        city: r.city,
+        dealer: r.dealer.name,
+        sku: `${r.sku.code} – ${r.sku.name}`,
+        serial: r.serialNumber,
+        commissionedOn: r.commissionedOn,
+        start: r.startDate,
+        end: r.endDate,
+        days: r.warrantyDays,
+        daysLeft: r.daysLeft,
+        status: r.status === 'EXPIRED' ? `Expired ${r.expiredDaysAgo} days ago` : STATUS_TEXT[r.status],
+        source: r.source === 'COMMISSIONING' ? 'Commissioning' : r.source === 'MANUAL' ? 'Manual' : null,
+      })),
+  },
   statement: {
     title: 'Dealer statement',
     note: 'Payments, invoices and refunds in the period; open requests are those still unpaid now.',
@@ -510,7 +574,7 @@ export async function streamPdf(type: ReportType, f: Filters, res: Response, gen
     doc.font('Helvetica-Bold').fontSize(14).text('BLUOps Payments Engine', 36, 42);
     doc.font('Helvetica').fontSize(11).text(def.title, 36, 60);
     const filters = [
-      `Period: ${fmtDate(r.from)} to ${fmtDate(new Date(r.to.getTime() - 1))}`,
+      def.periodText ? def.periodText(f) : `Period: ${fmtDate(r.from)} to ${fmtDate(new Date(r.to.getTime() - 1))}`,
       f.stage ? `Stage: ${stageName(f.stage)}` : null,
       skuName ? `Charger SKU: ${skuName}` : null,
       `OEM: ${oemName ?? 'All OEMs'}`,

@@ -5,6 +5,7 @@ import { gatewayErrorMessage } from './razorpay/index.js';
 import { defaultPeriod, runReconciliation } from './reconciliation.js';
 import { getSettlementRules } from './settlementRules.js';
 import { runSettlementCheck } from './settlements.js';
+import { syncAllWarranties } from './warrantySync.js';
 
 /** Nightly reconciliation at 02:00 Asia/Kolkata (RECON_CRON). A second instance finds the run RUNNING and skips. */
 export function startNightlyReconciliation() {
@@ -39,6 +40,28 @@ export function startSettlementChecks() {
         lastDay = day;
         await runSettlementCheck(null);
       })().catch((e) => console.error('[settlements] daily check failed', gatewayErrorMessage(e)));
+    },
+    { timezone: 'Asia/Kolkata' },
+  );
+  return () => task.stop();
+}
+
+/** Warranty sync (Step 7b): every 15 minutes, a safety net for warranties the report job did not create. */
+export function startWarrantySync() {
+  let running = false;
+  const task = cron.schedule(
+    '*/15 * * * *',
+    () => {
+      if (running) return;
+      running = true;
+      syncAllWarranties()
+        .then((r) => {
+          if (r.created || r.replacedManual || r.updated || r.failed) console.log('[warranty] sync', JSON.stringify(r));
+        })
+        .catch((e) => console.error('[warranty] sync failed', e instanceof Error ? e.message : e))
+        .finally(() => {
+          running = false;
+        });
     },
     { timezone: 'Asia/Kolkata' },
   );

@@ -11,6 +11,7 @@ export const SETTINGS_PERMS = ['settings.company', 'settings.skus', 'settings.oe
 export const NAV_ITEMS: NavItem[] = [
   { path: '/dashboard', label: 'Dashboard', icon: 'dashboard', perms: ['dashboard.view'], org: 'STAFF' },
   { path: '/bookings', label: 'Bookings', icon: 'electric_bolt', perms: ['bookings.view'], org: 'STAFF' },
+  { path: '/warranty', label: 'Warranty Tracker', icon: 'verified', perms: ['warranty.view'], org: 'STAFF' },
   { path: '/dealer-dues', label: 'Dealer Dues', icon: 'account_balance_wallet', perms: ['dealer_dues.view'], org: 'STAFF' },
   { path: '/invoices', label: 'Invoices', icon: 'receipt_long', perms: ['invoices.view'], org: 'STAFF' },
   { path: '/accounts', label: 'Accounts', icon: 'menu_book', perms: ['accounts.view'], org: 'STAFF' },
@@ -28,6 +29,7 @@ export const NAV_ITEMS: NavItem[] = [
   { path: '/dealer/payments', label: 'Payments', icon: 'payments', perms: ['payments.view'], org: 'DEALER' },
   { path: '/dealer/invoices', label: 'Invoices', icon: 'receipt_long', perms: ['invoices.view'], org: 'DEALER' },
   { path: '/dealer/refunds', label: 'Refunds', icon: 'currency_exchange', perms: ['refunds.view'], org: 'DEALER' },
+  { path: '/dealer/warranty', label: 'Warranty', icon: 'verified', perms: ['warranty.view'], org: 'DEALER' },
   { path: '/dealer/reports', label: 'Statement', icon: 'insights', perms: ['reports.view'], org: 'DEALER' },
 ];
 

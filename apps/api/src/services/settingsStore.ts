@@ -23,6 +23,8 @@ export const DEFAULTS: Record<string, Prisma.InputJsonValue> = {
   email_templates: {},
   read_source: 'POSTGRES',
   commissioning_config: DEFAULT_COMMISSIONING_CONFIG,
+  // Step 7b: a warranty with this many days left or fewer is EXPIRING_SOON.
+  warranty_expiring_soon_days: 30,
 };
 
 export async function getSettings(keys: string[], db: Db = prisma): Promise<Record<string, Prisma.JsonValue>> {

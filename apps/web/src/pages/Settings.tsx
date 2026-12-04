@@ -11,6 +11,7 @@ import { GstCompany, type CompanyData } from './GstCompany';
 import { Oems } from './Oems';
 import { UsersAccess } from './UsersAccess';
 import { AccountEmails } from './AccountEmails';
+import { WarrantySettings } from './Warranty';
 import { useAuth } from '../lib/auth';
 
 type Data = {
@@ -160,6 +161,7 @@ export function Settings() {
         </>
       )}
       {tab === 'system' && <ZohoHealth />}
+      {tab === 'system' && <WarrantySettings />}
       {tab === 'system' && (
         <Card className="p-space-lg flex flex-col gap-space-md">
           <h2 className="font-headline-sm text-headline-sm text-on-surface">Read source</h2>

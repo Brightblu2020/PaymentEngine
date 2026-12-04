@@ -13,6 +13,7 @@ import { DEFAULT_TEMPLATES } from '../src/services/email.js';
 import { ensurePermissionCatalog } from '../src/services/permissions.js';
 import { syncDealerToZoho } from '../src/services/dealerZoho.js';
 import { zoho } from '../src/services/zoho/index.js';
+import { addDays, istDay, warrantyEndDate } from '../src/services/warranty.js';
 
 const prisma = new PrismaClient();
 const DAY = 24 * 60 * 60 * 1000;
@@ -202,9 +203,43 @@ async function main() {
         { dealerId: dealerIds[1]!, type: 'EMAIL', note: '[seed] Sent a reminder to the dealer accounts team', createdById: users.OPERATIONS!, createdAt: new Date(now - 2 * DAY) },
       ],
     });
+    // Step 7b: commissioned bookings for the Warranty Tracker: active, expiring soon and expired
+    // (the SEED bookings without a commissioning show as not started).
+    bookings += await seedWarranties(oem.id, o, dealerIds, skus.map((x) => x.id), users.OPERATIONS!, now);
   }
 
   console.log(`Seeded ${BRIGHTBLU_USERS.length} BRIGHTBLU users, ${OEMS.length} OEMs (each with dealers, dealer users, SKUs, pricing, invoice pattern, templates and an OEM user), ${bookings} bookings. SKUs: +${imported.add.length} imported.`);
+}
+
+/** Kit-paid bookings with a COMPLETED commissioning and the warranty the sync would create (Step 7b). */
+async function seedWarranties(oemId: string, o: OemSeed, dealerIds: string[], skuIds: string[], createdById: string, now: number) {
+  const today = istDay(new Date(now));
+  const states = [
+    { code: 'ACTIVE', startAgo: (_days: number) => 40 },
+    { code: 'EXPIRING', startAgo: (days: number) => days - 15 },
+    { code: 'EXPIRED', startAgo: (days: number) => days + 12 },
+  ];
+  for (const [k, st] of states.entries()) {
+    const skuId = skuIds[k % skuIds.length]!;
+    const sku = await prisma.chargerSku.findUniqueOrThrow({ where: { id: skuId }, select: { warrantyPeriodDays: true } });
+    const start = addDays(today, -st.startAgo(sku.warrantyPeriodDays));
+    const oemBookingId = `${o.prefix}-WTY-${3001 + k}`;
+    await seedBooking({ oemId, oemBookingId, i: (k + 3) % NAMES.length, s: { kind: 'kit_paid', surveyDays: 20 + k, kitHours: 30 }, now, dealerId: dealerIds[k % dealerIds.length]!, skuId, car: o.cars[k % o.cars.length]!, o, createdById });
+    const b = await prisma.booking.findFirstOrThrow({ where: { oemId, oemBookingId } });
+    // Booked a little before the charger was commissioned.
+    await prisma.booking.update({ where: { id: b.id }, data: { createdAt: new Date(start.getTime() - 30 * DAY) } });
+    const serial = `${o.prefix}SN${3001 + k}`;
+    const c = await prisma.commissioning.create({
+      data: {
+        clientId: `seed-wty-${oemBookingId}`, bookingId: b.id, status: 'COMPLETED', engineerName: 'Seed Engineer', engineerMobile: '9000000000', deviceId: '00000000-0000-4000-8000-00000000d001', appVersion: '1.1.08',
+        chargerSerial: serial, serialSource: 'BARCODE', warrantyStartDate: start, startedAt: start, submittedAt: start, completedAt: new Date(start.getTime() + 2 * HOUR),
+      },
+    });
+    await prisma.warranty.create({
+      data: { bookingId: b.id, oemId, dealerId: b.dealerId, chargerSkuId: skuId, source: 'COMMISSIONING', commissioningId: c.id, serialNumber: serial, commissionedOn: start, startDate: start, warrantyPeriodDays: sku.warrantyPeriodDays, endDate: warrantyEndDate(start, sku.warrantyPeriodDays) },
+    });
+  }
+  return states.length;
 }
 
 async function upsertUser(u: { email: string; name: string; role: Role; orgType: 'BRIGHTBLU' | 'OEM' | 'DEALER'; oemId?: string; dealerId?: string; passwordHash: string }) {

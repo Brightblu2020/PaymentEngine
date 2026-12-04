@@ -3,7 +3,7 @@ import { env } from './env.js';
 import { registerAllJobHandlers } from './services/jobHandlers.js';
 import { startJobRunner } from './services/jobs.js';
 import { startPoller } from './services/poller.js';
-import { startNightlyReconciliation, startSettlementChecks } from './services/scheduler.js';
+import { startNightlyReconciliation, startSettlementChecks, startWarrantySync } from './services/scheduler.js';
 import { ensurePermissionCatalog } from './services/permissions.js';
 
 registerAllJobHandlers();
@@ -13,6 +13,7 @@ if (env.JOBS_ENABLED === 'true') {
   if (env.RAZORPAY_MODE !== 'mock') startPoller();
   startNightlyReconciliation();
   startSettlementChecks();
+  startWarrantySync();
 }
 
 // Permission catalog in line with the code; role defaults inserted only the first time (Step 5i).

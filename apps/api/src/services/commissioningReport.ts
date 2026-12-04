@@ -3,6 +3,7 @@ import { prisma } from '../lib/db.js';
 import { getCommissioningConfig } from './commissioning.js';
 import { safeSegment, SITE_ACCURACY_LIMIT_M, type CheckItem, type Checks } from './commissioningFlow.js';
 import { renderCommissioningReportPdf, type ReportData } from './commissioningReportPdf.js';
+import { syncWarranty } from './warrantySync.js';
 import { financialYear } from '../lib/fy.js';
 import { readStored, saveFile } from './storage.js';
 
@@ -102,8 +103,10 @@ export async function loadReportData(id: string, reportNumber: string, completed
 }
 
 /** Hook for later: notify the dealer when a report is ready. No dealer email in this step. */
-async function onReportCompleted(_commissioningId: string) {
+async function onReportCompleted(commissioningId: string, bookingId: string) {
   // TODO(commissioning emails): send the report to the dealer via sendBookingEmail() once the template is agreed.
+  // Step 7b: the warranty starts now. A failure here never fails the report; the 15-minute sync retries it.
+  await syncWarranty(bookingId).catch((e) => console.error('[warranty] sync after report failed', commissioningId, e instanceof Error ? e.message : e));
 }
 
 /** Job COMMISSIONING_REPORT (ref = commissioning id). Safe to retry. */
@@ -135,7 +138,7 @@ export async function generateCommissioningReport(id: string) {
     }
     return r.count > 0;
   });
-  if (updated) await onReportCompleted(id);
+  if (updated) await onReportCompleted(id, c.bookingId);
 }
 
 /** Last attempt failed: FAILED with REPORT_FAILED. */

@@ -32,6 +32,7 @@ import { chargerSkuRouter } from './routes/chargerSkus.js';
 import { oemRouter } from './routes/oems.js';
 import { meRouter, userRouter } from './routes/users.js';
 import { dealerPortalRouter } from './routes/dealerPortal.js';
+import { dealerWarrantyRouter, warrantyRouter } from './routes/warranties.js';
 import { paymentBatchRouter } from './routes/paymentBatches.js';
 import { partnerRouter } from './routes/partner.js';
 
@@ -79,6 +80,8 @@ export function createApp() {
   app.use('/api/v1/dealers', requireAuth, dealerRouter);
   // Dealer portal: dealer users only (an org-type rule), scoped to their dealer; per-route permissions inside.
   app.use('/api/v1/dealer', requireAuth, requireRole('DEALER_USER'), dealerPortalRouter);
+  app.use('/api/v1/dealer', requireAuth, requireRole('DEALER_USER'), dealerWarrantyRouter); // Step 7b: view only
+  app.use('/api/v1/warranties', requireAuth, warrantyRouter); // warranty.view / .edit / .export per route
   app.use('/api/v1/payment-batches', requireAuth, requirePermission('batches.view'), paymentBatchRouter);
   app.use('/api/v1/charger-skus', requireAuth, chargerSkuRouter);
   app.use('/api/v1/me', requireAuth, anySignedIn, meRouter);

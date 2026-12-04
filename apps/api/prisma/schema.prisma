@@ -288,6 +288,8 @@ model User {
   followUps              FollowUp[]
   chargerSkusCreated     ChargerSku[]             @relation("ChargerSkuCreatedBy")
   chargerSkusUpdated     ChargerSku[]             @relation("ChargerSkuUpdatedBy")
+  warrantiesCreated      Warranty[]               @relation("WarrantyCreatedBy")
+  warrantiesUpdated      Warranty[]               @relation("WarrantyUpdatedBy")
   /// OEM picked in the top bar switcher (null = all OEMs).
   preferredOemId         String?                  @map("preferred_oem_id") @db.Uuid
   preferredOem           Oem?                     @relation("UserPreferredOem", fields: [preferredOemId], references: [id], onDelete: SetNull)
@@ -332,6 +334,7 @@ model Dealer {
 
   oem            Oem            @relation(fields: [oemId], references: [id], onDelete: Restrict)
   bookings       Booking[]
+  warranties     Warranty[]
   zohoDocuments  ZohoDocument[]
   followUps      FollowUp[]
   users          User[]         @relation("DealerUsers")
@@ -401,6 +404,7 @@ model Booking {
   followUps      FollowUp[]
   commissionings Commissioning[]
   zohoDocuments  ZohoDocument[]
+  warranty       Warranty?
 
   @@unique([oemId, oemBookingId])
   @@unique([oemId, caseId])
@@ -845,6 +849,7 @@ model Oem {
   chargerSkuLinks OemChargerSku[]
   pricing         OemPricing?
   bookings        Booking[]
+  warranties      Warranty[]
   zohoDocuments   ZohoDocument[]
   userAccess      UserOemAccess[]
   preferredBy     User[]             @relation("UserPreferredOem")
@@ -1201,10 +1206,11 @@ model ChargerSku {
   updatedAt          DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   version            Int      @default(1)
 
-  bookings  Booking[]
-  oemLinks  OemChargerSku[]
-  createdBy User?           @relation("ChargerSkuCreatedBy", fields: [createdById], references: [id])
-  updatedBy User?           @relation("ChargerSkuUpdatedBy", fields: [updatedById], references: [id])
+  bookings   Booking[]
+  oemLinks   OemChargerSku[]
+  warranties Warranty[]
+  createdBy  User?           @relation("ChargerSkuCreatedBy", fields: [createdById], references: [id])
+  updatedBy  User?           @relation("ChargerSkuUpdatedBy", fields: [updatedById], references: [id])
 
   @@index([skuCode(ops: raw("gin_trgm_ops"))], type: Gin, map: "charger_skus_sku_code_trgm")
   @@index([modelName(ops: raw("gin_trgm_ops"))], type: Gin, map: "charger_skus_model_name_trgm")
@@ -1376,4 +1382,47 @@ model AuthToken {
 
   @@index([userId, type])
   @@map("auth_tokens")
+}
+
+enum WarrantySource {
+  COMMISSIONING
+  MANUAL
+}
+
+/// Step 7b: one warranty per booking. Status and days left are computed on read (IST), never stored.
+/// The period is a snapshot of the SKU's warranty days when the warranty starts, so later SKU edits never change it.
+model Warranty {
+  id                 String         @id @default(uuid()) @db.Uuid
+  publicId           String         @unique @default(dbgenerated("gen_public_id('wty'::text)")) @map("public_id")
+  bookingId          String         @unique @map("booking_id") @db.Uuid
+  oemId              String         @map("oem_id") @db.Uuid
+  dealerId           String         @map("dealer_id") @db.Uuid
+  chargerSkuId       String         @map("charger_sku_id") @db.Uuid
+  serialNumber       String?        @map("serial_number")
+  source             WarrantySource
+  /// The COMPLETED commissioning this row was taken from (null for MANUAL).
+  commissioningId    String?        @map("commissioning_id") @db.Uuid
+  commissionedOn     DateTime       @map("commissioned_on") @db.Date
+  warrantyPeriodDays Int            @map("warranty_period_days")
+  startDate          DateTime       @map("start_date") @db.Date
+  /// start_date + warranty_period_days - 1 (inclusive), see services/warranty.ts.
+  endDate            DateTime       @map("end_date") @db.Date
+  createdById        String?        @map("created_by") @db.Uuid
+  updatedById        String?        @map("updated_by") @db.Uuid
+  createdAt          DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  booking    Booking    @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  oem        Oem        @relation(fields: [oemId], references: [id], onDelete: Restrict)
+  dealer     Dealer     @relation(fields: [dealerId], references: [id], onDelete: Restrict)
+  chargerSku ChargerSku @relation(fields: [chargerSkuId], references: [id], onDelete: Restrict)
+  createdBy  User?      @relation("WarrantyCreatedBy", fields: [createdById], references: [id])
+  updatedBy  User?      @relation("WarrantyUpdatedBy", fields: [updatedById], references: [id])
+
+  @@index([oemId])
+  @@index([dealerId])
+  @@index([chargerSkuId])
+  @@index([endDate])
+  @@index([serialNumber(ops: raw("gin_trgm_ops"))], type: Gin, map: "warranties_serial_number_trgm")
+  @@map("warranties")
 }

@@ -31,7 +31,8 @@ admin@ / manager@ / operations@ / accountant@brightblu.com and oemuser.honda@ / 
 | View/download invoices, export CSV/PDF | ✓ | ✓ | ✓ | ✓ | ✓ own OEM |
 | Global settings and OEM settings, BrightBlu and OEM users | ✓ | – | – | – | – |
 | Audit log (needs access to all OEMs) | ✓ | ✓ | – | – | – |
-Accountant sees only Dashboard, Invoices, Accounts, Settlements, Reports, Payment batches. OEM user sees only Dashboard, Bookings, Invoices, Refunds, Reports. Dealer user (dealer.<name>@brightblu.com in the seed) sees only the dealer portal.
+| Warranty Tracker (view / manual entry, Sync now / export) | ✓ ✓ ✓ | ✓ ✓ ✓ | ✓ ✓ – | ✓ – ✓ | ✓ own OEM, view + export |
+Accountant sees only Dashboard, Invoices, Accounts, Settlements, Reports, Payment batches, Warranty Tracker. OEM user sees only Dashboard, Bookings, Invoices, Refunds, Reports, Warranty Tracker. Dealer user (dealer.<name>@brightblu.com in the seed) sees only the dealer portal (with a view-only Warranty page).
 
 ## Bookings, dealers, search (Step 5b)
 - Only Booking ID, Dealer and **Charger SKU** are required. Customer and site details are optional (nullable) and can be added later. They are still format-checked when present. Bookings missing them show "Details incomplete". Emails and invoices work without them, because the invoice is billed to the dealer.
@@ -139,6 +140,16 @@ Live on DEV for Tata Power (docs/api/partner-v1.md, Postman collection). **Do no
 - Account emails (global, Settings → Email → Account emails; `account_email_templates`): Invite, Reset password, Password changed; placeholders {name} {link} {expiry_hours} {expiry_minutes} {app_name} {support_contact}; sender AUTH_EMAIL_FROM or "BRIGHTBLU – BLUOps Payments Engine" at the accounts address; not booking threads.
 - `test/branding.test.ts` fails on "BrightBlu" or "Payment Engine" in UI, email or PDF strings (comments and the frozen partner code are skipped).
 
+## Warranty Tracker (Step 7b)
+- **Source of the commissioning date (read-only):** our own `commissionings` table (Jolt Install Partner app), the booking's COMPLETED row: commissioned on = `warranty_start_date` (the IST day the app sends; the report prints it), else the IST day of `completed_at`; serial = `charger_serial`. No Tata Power table or column is read for it or written.
+- **Table `warranties`** (one per booking, `wty_` public id): source COMMISSIONING / MANUAL, `commissioning_id`, serial, commissioned_on, `warranty_period_days` = snapshot of the SKU's `warranty_period_days` when the warranty first starts (later SKU edits never change it), start_date = commissioned_on, end_date = start + days − 1 (inclusive; days are counted, so 1095 days from 01 Jan 2027 end on 30 Dec 2029 because 2028 is a leap year). Rules in `services/warranty.ts`.
+- **Status and days left are computed on read in IST, never stored:** NOT_STARTED (no warranty row), ACTIVE, EXPIRING_SOON (days left, today counted, ≤ setting `warranty_expiring_soon_days`, default 30; Settings → System, settings.system), EXPIRED ("Expired N days ago"). The list turns them into end-date conditions (`services/warrantyList.ts`).
+- **Sync** (`services/warrantySync.ts`): when a commissioning report completes, every 15 minutes (scheduler) and "Sync now" (`POST /warranties/sync`, warranty.edit). A MANUAL row is replaced by the commissioning values (audit `warranty.replace_manual`); creates are audited `warranty.create`.
+- **Manual entry** (`PUT /warranties/:ref/manual`, warranty.edit): commissioned on (not in the future, not before the booking date, IST) + optional serial, only while no commissioning has set it (else 409 `WARRANTY_FROM_COMMISSIONING`); audit `warranty.manual_set` with before/after.
+- **Page** `/warranty` (warranty.view): KPI tiles (click to filter), table sorted by fewest days left (not started last), filters (OEM, dealer, SKU, status, start / end range, expiring within N days, search), side panel (booking, customer and site, SKU with connectors and inclusions/exclusions, Survey/Kit with invoice PDFs, timeline), CSV/PDF (warranty.export, audit `WARRANTY_EXPORTED`). Reports → "Warranty register" (needs reports.* and warranty.*; its dates filter the warranty start). Dealer portal `/dealer/warranty` (`/dealer/warranties`). Customer name and city are masked without customer_pii.view.
+- **Permissions:** warranty.view (all org types), warranty.edit (BrightBlu), warranty.export (BrightBlu, OEM). Defaults: Admin and Manager all three, Operations view + edit, Accountant view + export, OEM user view + export, dealer user view. `warranties` is in the central OEM + dealer scope.
+- Seed: per OEM three `<prefix>-WTY-300x` bookings (active, expiring soon, expired); SEED bookings without a commissioning show as not started. Tests: `test/warranty.test.ts` (also asserts the Tata Power rows are unchanged).
+
 ## Build order
 1. Foundation, test login, Login + Dashboard ✅
 2. Bookings list, New booking, Booking detail ✅
@@ -150,4 +161,5 @@ Live on DEV for Tata Power (docs/api/partner-v1.md, Postman collection). **Do no
 5i. Dealer portal + dealer scope, payment allocations, bulk payment (Razorpay Orders), per-user permissions ✅
 6a–6f. Accounting flow: Zoho foundation, quote with link, tax invoice on payment, refund documents, Razorpay settlements, accounts team view ✅ in mock mode (docs/prompts/00-accounting-plan.md); to verify against the Zoho test org once credentials arrive
 7a. Invites with set-password link, forgot password, lockout, rename to BLUOps Payments Engine / BRIGHTBLU ✅
+7b. Warranty Tracker (warranties from commissioning, manual entry, KPI tiles, exports, dealer portal) ✅
 7. Firestore dual write + read-source switch, Firebase Auth, deployment (DEV server + CI done: docs/deploy/)
